@@ -1,1 +1,159 @@
-/** * Persistent event storage using SQLite */import type { DatabaseSync } from "node:sqlite";import type { EventEnvelope, PersistedEvent } from "./events.ts";const TABLE_NAME = "sse_events";interface EventRow {  id: string;  timestamp: number;  eventType: string;  aggregateType: string;  aggregateId: string;  payload: string;  schemaVersion: number;}export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {  if (!row.id || !row.eventType || !row.aggregateId) return false;  const payload = row.payload as any;  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return false;  return true;}export function ensureEventsTable(db: DatabaseSync): void {  // Drop and recreate table to ensure proper indexing  db.exec(`DROP TABLE IF EXISTS ${TABLE_NAME}`);  db.exec(`CREATE TABLE ${TABLE_NAME} (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, event_type TEXT NOT NULL, aggregate_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload TEXT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1)`);  // Create composite index for efficient filtering and ordering  db.exec(`CREATE INDEX IF NOT EXISTS idx_sse_events_timestamp ON ${TABLE_NAME}(timestamp)`);  db.exec(`CREATE INDEX IF NOT EXISTS idx_sse_events_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);  db.exec(`CREATE INDEX IF NOT EXISTS idx_sse_events_timestamp_id ON ${TABLE_NAME}(timestamp, id)`);}export function storeEvent(db: DatabaseSync, event: EventEnvelope): void {  const payloadStr = JSON.stringify(event.payload);  // Use INSERT OR IGNORE to prevent accidental overwrites of existing events  db.prepare(`INSERT OR IGNORE INTO ${TABLE_NAME} (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(event.id, event.timestamp, event.eventType, event.aggregateType, event.aggregateId, payloadStr, event.schemaVersion);}export function storeEventWithTx(tx: DatabaseSync, event: EventEnvelope): void {  const payloadStr = JSON.stringify(event.payload);  // Use INSERT OR IGNORE to prevent accidental overwrites of existing events  tx.prepare(`INSERT OR IGNORE INTO ${TABLE_NAME} (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(event.id, event.timestamp, event.eventType, event.aggregateType, event.aggregateId, payloadStr, event.schemaVersion);}/** * Retrieves events since a given event ID (for replay on reconnection) * When sinceEventId is undefined, returns all events (replay from beginning). * Events are returned in order by timestamp, with id as tie-breaker for identical timestamps. */export function getEventsSince(  db: DatabaseSync | null,  sinceEventId: string | undefined): PersistedEvent[] {  if (!db) return [];  // If sinceEventId is undefined, return ALL events from the beginning  if (sinceEventId === undefined) {    const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} ORDER BY timestamp ASC, id ASC`).all() as unknown as EventRow[];    return rows.map(row => ({      id: row.id,      timestamp: row.timestamp,      eventType: row.eventType,      aggregateType: row.aggregateType,      aggregateId: row.aggregateId,      payload: JSON.parse(row.payload),      schemaVersion: row.schemaVersion    })) as PersistedEvent[];  }  const lastEvent = db.prepare(`SELECT timestamp FROM ${TABLE_NAME} WHERE id = ?`).get(sinceEventId) as Record<string, number> | undefined;  if (!lastEvent || !lastEvent.timestamp) {    const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} ORDER BY timestamp ASC, id ASC`).all() as unknown as EventRow[];    return rows.map(row => ({      id: row.id,      timestamp: row.timestamp,      eventType: row.eventType,      aggregateType: row.aggregateType,      aggregateId: row.aggregateId,      payload: JSON.parse(row.payload),      schemaVersion: row.schemaVersion    })) as PersistedEvent[];  }  // Use event ID comparison for filtering, compound ordering for deterministic results  // Primary sort by timestamp (publication order), secondary by id for tie-breaking  const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} WHERE id > ? ORDER BY timestamp ASC, id ASC`).all(sinceEventId) as unknown as EventRow[];  return rows.map(row => ({    id: row.id,    timestamp: row.timestamp,    eventType: row.eventType,    aggregateType: row.aggregateType,    aggregateId: row.aggregateId,    payload: JSON.parse(row.payload),    schemaVersion: row.schemaVersion  })) as PersistedEvent[];}export function getLastEventId(db: DatabaseSync | null): string | undefined {  if (!db) return undefined;  const result = db.prepare(`SELECT id FROM ${TABLE_NAME} ORDER BY timestamp DESC, id DESC LIMIT 1`).get() as Record<string, string> | undefined;  return result?.id;}export function getEventCount(db: DatabaseSync | null): number {  if (!db) return 0;  const prepared = db.prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`);  return (prepared as any).get().count as number;}export function clearAllEvents(db: DatabaseSync): void {  db.prepare(`DELETE FROM ${TABLE_NAME}`).run();}
+/**
+ * Persistent event storage using SQLite
+ */
+
+import type { DatabaseSync } from "node:sqlite";
+import type { EventEnvelope, PersistedEvent } from "./events.ts";
+
+const TABLE_NAME = "sse_events";
+
+interface EventRow {
+  id: string;
+  timestamp: number;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: string;
+  schemaVersion: number;
+}
+
+export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {
+  if (!row.id || !row.eventType || !row.aggregateId) return false;
+  const payload = row.payload as any;
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return false;
+  return true;
+}
+
+export function ensureEventsTable(db: DatabaseSync): void {
+  // Check if table exists; create with v5 schema if not
+  const existingColumns = db.prepare(`PRAGMA table_info(${TABLE_NAME})`).all() as unknown as { name: string }[];
+
+  if (existingColumns.length > 0) {
+    // Table exists - check for sequence column
+    const hasSequence = existingColumns.some(c => c.name === 'sequence');
+    if (!hasSequence) {
+      // Need to add sequence column - run migration inline
+      db.exec(`ALTER TABLE ${TABLE_NAME} ADD COLUMN sequence INTEGER PRIMARY KEY AUTOINCREMENT`);
+      // Update id to be unique but not primary
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+    }
+    // Ensure indexes exist
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
+  } else {
+    // Create new table with v5 schema
+    db.exec(`CREATE TABLE ${TABLE_NAME} (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      timestamp INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      aggregate_type TEXT NOT NULL,
+      aggregate_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      schema_version INTEGER NOT NULL DEFAULT 1
+    )`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+  }
+}
+
+export function storeEvent(db: DatabaseSync, event: EventEnvelope): void {
+  const payloadStr = JSON.stringify(event.payload);
+  // Use INSERT to allow duplicates (they'll have different sequence values)
+  db.prepare(`INSERT INTO ${TABLE_NAME} (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    event.id,
+    event.timestamp,
+    event.eventType,
+    event.aggregateType,
+    event.aggregateId,
+    payloadStr,
+    event.schemaVersion
+  );
+}
+
+export function storeEventWithTx(tx: DatabaseSync, event: EventEnvelope): void {
+  const payloadStr = JSON.stringify(event.payload);
+  // Use INSERT to allow duplicates (they'll have different sequence values)
+  tx.prepare(`INSERT INTO ${TABLE_NAME} (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    event.id,
+    event.timestamp,
+    event.eventType,
+    event.aggregateType,
+    event.aggregateId,
+    payloadStr,
+    event.schemaVersion
+  );
+}
+
+/**
+ * Retrieves events since a given event ID (for replay on reconnection)
+ * When sinceEventId is undefined, returns all events (replay from beginning).
+ * Events are returned in order by sequence (insertion order), which is the stable
+ * ordering used for event replay and Last-Event-ID handling.
+ */
+export function getEventsSince(
+  db: DatabaseSync | null,
+  sinceEventId: string | undefined
+): PersistedEvent[] {
+  if (!db) return [];
+
+  // If sinceEventId is undefined, return ALL events from the beginning
+  if (sinceEventId === undefined) {
+    const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} ORDER BY sequence ASC`).all() as unknown as EventRow[];
+    return rows.map(row => ({
+      id: row.id,
+      timestamp: row.timestamp,
+      eventType: row.eventType,
+      aggregateType: row.aggregateType,
+      aggregateId: row.aggregateId,
+      payload: JSON.parse(row.payload),
+      schemaVersion: row.schemaVersion
+    })) as PersistedEvent[];
+  }
+
+  // Find the sequence number for the given event ID
+  const result = db.prepare(`SELECT sequence FROM ${TABLE_NAME} WHERE id = ?`).get(sinceEventId) as Record<string, number> | undefined;
+
+  if (!result || !result.sequence) {
+    // Event not found - return all events (replay from beginning)
+    const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} ORDER BY sequence ASC`).all() as unknown as EventRow[];
+    return rows.map(row => ({
+      id: row.id,
+      timestamp: row.timestamp,
+      eventType: row.eventType,
+      aggregateType: row.aggregateType,
+      aggregateId: row.aggregateId,
+      payload: JSON.parse(row.payload),
+      schemaVersion: row.schemaVersion
+    })) as PersistedEvent[];
+  }
+
+  // Use sequence for filtering and ordering - this is the stable, monotonic ordering
+  const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} WHERE sequence > ? ORDER BY sequence ASC`).all(result.sequence) as unknown as EventRow[];
+  return rows.map(row => ({
+    id: row.id,
+    timestamp: row.timestamp,
+    eventType: row.eventType,
+    aggregateType: row.aggregateType,
+    aggregateId: row.aggregateId,
+    payload: JSON.parse(row.payload),
+    schemaVersion: row.schemaVersion
+  })) as PersistedEvent[];
+}
+
+export function getLastEventId(db: DatabaseSync | null): string | undefined {
+  if (!db) return undefined;
+  const result = db.prepare(`SELECT id FROM ${TABLE_NAME} ORDER BY sequence DESC LIMIT 1`).get() as Record<string, string> | undefined;
+  return result?.id;
+}
+
+export function getEventCount(db: DatabaseSync | null): number {
+  if (!db) return 0;
+  const prepared = db.prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`);
+  return (prepared as any).get().count as number;
+}
+
+export function clearAllEvents(db: DatabaseSync): void {
+  db.prepare(`DELETE FROM ${TABLE_NAME}`).run();
+}

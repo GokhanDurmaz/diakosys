@@ -57,9 +57,80 @@ export class ApiError extends Error {
   }
 }
 
+interface HealthApiResponse {
+  status: string;
+  timestamp: number;
+  database: boolean;
+  migrationsApplied: number;
+}
+
+interface ExecutionApiResponse {
+  id: string;
+  startedAt: number;
+  finishedAt: number | null;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  areasTotal: number;
+  areasCompleted: number;
+  rawProposals: number;
+  accepted: number;
+  rejected: number;
+  error: string | null;
+  model: string | null;
+}
+
+export interface ExecutionSummaryView extends ExecutionSummary {
+  startedAt: number;
+  finishedAt: number | null;
+  areasTotal: number;
+  areasCompleted: number;
+  rawProposals: number;
+  accepted: number;
+  rejected: number;
+  error: string | null;
+  model: string | null;
+}
+
+function formatDuration(startedAt: number, finishedAt: number | null): string {
+  if (finishedAt === null) return 'In progress';
+  const elapsedMs = Math.max(0, finishedAt - startedAt);
+  if (elapsedMs < 1000) return '<1s';
+  const seconds = Math.round(elapsedMs / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+}
+
+function mapExecution(run: ExecutionApiResponse): ExecutionSummaryView {
+  return {
+    id: run.id,
+    status: run.status,
+    // Legacy field: the number of discovery areas processed by this run.
+    tasksProcessed: run.areasCompleted,
+    duration: formatDuration(run.startedAt, run.finishedAt),
+    completedAt: run.finishedAt === null ? undefined : new Date(run.finishedAt).toISOString(),
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    areasTotal: run.areasTotal,
+    areasCompleted: run.areasCompleted,
+    rawProposals: run.rawProposals,
+    accepted: run.accepted,
+    rejected: run.rejected,
+    error: run.error,
+    model: run.model,
+  };
+}
+
 export const api = {
   health: {
-    get: () => request<HealthResponse>('/health'),
+    get: async (): Promise<HealthResponse> => {
+      const response = await request<HealthApiResponse>('/health');
+      return {
+        healthy: response.status === 'ok' && response.database,
+        databaseConnected: response.database,
+        migrationCount: response.migrationsApplied,
+        // The backend does not expose uptime; leave it undefined (shown as N/A).
+      };
+    },
   },
   
   tasks: {
@@ -87,7 +158,13 @@ export const api = {
   },
   
   executions: {
-    list: () => request<ExecutionSummary[]>('/executions'),
-    get: (id: string) => request<ExecutionSummary>(`/executions/${encodeURIComponent(id)}`),
+    list: async (): Promise<ExecutionSummaryView[]> => {
+      const runs = await request<ExecutionApiResponse[]>('/executions');
+      return runs.map(mapExecution);
+    },
+    get: async (id: string): Promise<ExecutionSummaryView> => {
+      const run = await request<ExecutionApiResponse>(`/executions/${encodeURIComponent(id)}`);
+      return mapExecution(run);
+    },
   },
 };

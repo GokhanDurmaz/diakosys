@@ -1,1 +1,91 @@
-import { useState } from 'react';import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';import { Sidebar } from './components/layout/sidebar';import { Header } from './components/layout/header';import { Toaster } from './components/ui/toaster';import { OverviewPage } from './pages/Overview';import { BacklogPage } from './pages/Backlog';import { WorkflowPage } from './pages/Workflow';import { ExecutionsPage } from './pages/Executions';import { AgentsPage } from './pages/Agents';import { AnalyticsPage } from './pages/Analytics';import { EventsPage } from './pages/Events';import { SettingsPage } from './pages/Settings';function Layout({ children }: { children: React.ReactNode }) {  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);  return (    <div className="flex h-screen overflow-hidden bg-background">      <Sidebar collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />      <div className="flex flex-1 flex-col overflow-hidden">        <Header sidebarCollapsed={sidebarCollapsed} onSidebarToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />        <main className="flex-1 overflow-y-auto p-6">          {children}        </main>      </div>      <Toaster />    </div>  );}export default function App() {  return (    <BrowserRouter>      <Layout>        <Routes>          <Route path="/" element={<Navigate to="/overview" replace />} />          <Route path="/overview" element={<OverviewPage />} />          <Route path="/backlog" element={<BacklogPage />} />          <Route path="/workflow" element={<WorkflowPage />} />          <Route path="/executions" element={<ExecutionsPage />} />          <Route path="/agents" element={<AgentsPage />} />          <Route path="/analytics" element={<AnalyticsPage />} />          <Route path="/events" element={<EventsPage />} />          <Route path="/settings" element={<SettingsPage />} />        </Routes>      </Layout>    </BrowserRouter>  );}
+import { useEffect, useState } from 'react';import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';import { Sidebar } from './components/layout/sidebar';import { Header } from './components/layout/header';import { Toaster } from './components/ui/toaster';import { OverviewPage } from './pages/Overview';import { BacklogPage } from './pages/Backlog';import { WorkflowPage } from './pages/Workflow';import { ExecutionsPage } from './pages/Executions';import { AgentsPage } from './pages/Agents';import { AnalyticsPage } from './pages/Analytics';import { EventsPage } from './pages/Events';import { SettingsPage } from './pages/Settings';function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(() =>
+    window.matchMedia('(max-width: 1023px)').matches,
+  );
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1023px)');
+    const onChange = () => setIsMobile(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  return isMobile;
+}
+
+const mobileNavigation = [
+  { title: 'Overview', href: '/overview' },
+  { title: 'Backlog', href: '/backlog' },
+  { title: 'Workflow', href: '/workflow' },
+  { title: 'Executions', href: '/executions' },
+  { title: 'Agents', href: '/agents' },
+  { title: 'Analytics', href: '/analytics' },
+  { title: 'Events', href: '/events' },
+  { title: 'Settings', href: '/settings' },
+];
+
+function MobileNav() {
+  return (
+    <nav
+      aria-label="Mobile navigation"
+      className="flex gap-1 overflow-x-auto border-b bg-background px-2 py-1.5"
+    >
+      {mobileNavigation.map((item) => (
+        <Link
+          key={item.href}
+          to={item.href}
+          className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground"
+        >
+          {item.title}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function Layout({ children }: { children: React.ReactNode }) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const location = useLocation();
+
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [location.pathname]);
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-background">
+      {!isMobile && (
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
+        />
+      )}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {isMobile && <MobileNav />}
+        <Header
+          sidebarCollapsed={sidebarCollapsed}
+          onSidebarToggle={() => setMobileSidebarOpen((open) => !open)}
+        />
+        <main className="flex-1 overflow-y-auto p-6">
+          {children}
+        </main>
+      </div>
+      {isMobile && mobileSidebarOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/50"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <Sidebar
+            collapsed={false}
+            mobileOpen
+            onToggle={() => setMobileSidebarOpen(false)}
+          />
+        </>
+      )}
+      <Toaster />
+    </div>
+  );
+}export default function App() {  return (    <BrowserRouter>      <Layout>        <Routes>          <Route path="/" element={<Navigate to="/overview" replace />} />          <Route path="/overview" element={<OverviewPage />} />          <Route path="/backlog" element={<BacklogPage />} />          <Route path="/workflow" element={<WorkflowPage />} />          <Route path="/executions" element={<ExecutionsPage />} />          <Route path="/agents" element={<AgentsPage />} />          <Route path="/analytics" element={<AnalyticsPage />} />          <Route path="/events" element={<EventsPage />} />          <Route path="/settings" element={<SettingsPage />} />        </Routes>      </Layout>    </BrowserRouter>  );}

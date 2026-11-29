@@ -48,7 +48,9 @@ export function OverviewPage() {
       {/* Page Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Overview</h1>
+          <h1 className="text-3xl font-bold tracking-tight bg-background">
+            Overview
+          </h1>
           <p className="text-muted-foreground mt-1">
             Monitor your workflow execution and system health
           </p>
@@ -168,13 +170,24 @@ export function OverviewPage() {
               <EmptyState message="No executions yet" description="Run a workflow to see execution history" />
             ) : (
               <div className="space-y-3">
-                {executionsData?.slice(0, 5).map((execution: any) => (
+                {executionsData?.slice(0, 5).map((execution) => (
                   <div key={execution.id} className="flex items-center justify-between rounded-lg border p-3">
                     <div>
                       <div className="font-medium">{execution.status}</div>
-                      <div className="text-xs text-muted-foreground">{execution.tasksProcessed} tasks</div>
+                      <div className="text-xs text-muted-foreground">
+                        {execution.areasCompleted}/{execution.areasTotal} areas
+                        {execution.accepted > 0 ? ` · ${execution.accepted} accepted` : ''}
+                      </div>
                     </div>
-                    <Badge variant={execution.status === 'completed' ? 'success' : 'secondary'}>
+                    <Badge
+                      variant={
+                        execution.status === 'completed'
+                          ? 'success'
+                          : execution.status === 'failed'
+                            ? 'destructive'
+                            : 'secondary'
+                      }
+                    >
                       {execution.duration}
                     </Badge>
                   </div>

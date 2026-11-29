@@ -1,1 +1,616 @@
-/** * Diakosys HTTP API Server * * A lightweight REST API layer exposing existing CLI functionality. */import fs from "node:fs";import path from "node:path";import Fastify from "fastify";import fastifyCors from "@fastify/cors";import fastifySensible from "@fastify/sensible";import fastifySwagger from "@fastify/swagger";import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";import type { TaskState } from "../types.ts";import type { SupportedEventType } from "../events.ts";import { eventBus, initEventBus } from "../events.ts";// Domain importsimport { openDatabase, closeDatabase, applyMigrations } from "../db.ts";import { TaskStore } from "../store.ts";import { TASK_STATES } from "../types.ts";import { resolveConfig } from "../config.ts";import { DiscoveryRunStore } from "../discovery.ts";// Helper function for default database path (uses same logic as CLI)function defaultDbPath(): string {  if (process.env.DIAKOSYS_ORCHESTRATOR_DB !== undefined && process.env.DIAKOSYS_ORCHESTRATOR_DB !== "") {    return String(process.env.DIAKOSYS_ORCHESTRATOR_DB);  }  const dataHome =    process.env.XDG_DATA_HOME ?? path.join(process.env.HOME ?? ".", ".local", "share");  return path.join(dataHome, "diakosys-orchestrator", "tasks.db");}// Type definitions for API schemasexport interface ApiError {  statusCode: number;  error: string;  message: string;  details?: Record<string, unknown>;}interface TaskListQuery {  state?: (typeof TASK_STATES)[number];  limit?: number;  offset?: number;}interface TaskCreateBody {  title: string;  description?: string;  priority?: number;}interface TaskUpdateBody {  title?: string;  description?: string;  status?: (typeof TASK_STATES)[number];}interface ExecutionSummary {  id?: string;  runId: string;  areasCompleted: number;  areasTotal: number;  accepted: number;  rejected: number;  status: "running" | "completed" | "failed" | "interrupted";  finishedAt?: number;  error?: string;  model: string;}// Health check responseinterface HealthResponse {  status: "ok";  timestamp: number;  database: boolean;  migrationsApplied: number;}/** * Create and configure the Fastify HTTP server. */export async function createApiServer(  host: string = "127.0.0.1",  port: number = 3000,): Promise<FastifyInstance> {  const dbPath = process.env.DIAKOSYS_ORCHESTRATOR_DB ?? defaultDbPath();  // Open database and apply migrations  let db: ReturnType<typeof openDatabase>;  let store: TaskStore;  let runs: DiscoveryRunStore;  let databaseConnected = false;  try {    console.log(`[API] Opening database at: ${dbPath}`);    fs.mkdirSync(path.dirname(dbPath), { recursive: true });    db = openDatabase(dbPath);    applyMigrations(db);    // Initialize event bus with persistent storage    initEventBus(db);    console.log("[API] Event bus initialized with persistent storage");    store = new TaskStore(db);    runs = new DiscoveryRunStore(db);    databaseConnected = true;    console.log("[API] Database connected successfully");  } catch (err) {    console.error("[API] Failed to initialize database:", err instanceof Error ? err.message : String(err));    throw err;  }  const server = Fastify({    logger: {      level: process.env.NODE_ENV === "test" ? "silent" : "info",    },  });  // Register plugins  await server.register(fastifySensible);  await server.register(fastifyCors, {    origin: true,    methods: ["GET", "POST", "PATCH", "DELETE"],  });  // Configure OpenAPI schema  await server.register(fastifySwagger as any, {    openapi: {      info: {        title: "Diakosys API",        description: "REST API for Diakosys Autonomous Engineering Workflow Engine",        version: "0.1.0",      },      servers: [{ url: `http://${host}:${port}`, description: "Diakosys API Server" }],      components: {        schemas: {          ApiError: {            type: "object",            properties: {              statusCode: { type: "integer" },              error: { type: "string" },              message: { type: "string" },              details: { type: "object", additionalProperties: true },            },            required: ["statusCode", "error", "message"],          },          Task: {            type: "object",            properties: {              id: { type: "string" },              title: { type: "string" },              description: { type: "string" },              status: { type: "string", enum: TASK_STATES },              priority: { type: "integer" },              createdAt: { type: "integer" },              updatedAt: { type: "integer" },              attempts: { type: "integer" },              lastRunAt: { type: ["integer", "null"] },              executionMetadata: { type: "object", additionalProperties: true },              execGen: { type: "integer" },              leaseOwner: { type: ["string", "null"] },              leaseExpiresAt: { type: ["integer", "null"] },            },            required: [              "id",              "title",              "description",              "status",              "priority",              "createdAt",              "updatedAt",              "attempts",              "lastRunAt",              "executionMetadata",              "execGen",              "leaseOwner",              "leaseExpiresAt",            ],          },          TaskList: {            type: "object",            properties: {              items: {                type: "array",                items: { $ref: "#/components/schemas/Task" },              },              total: { type: "integer" },              limit: { type: "integer" },              offset: { type: "integer" },            },            required: ["items", "total", "limit", "offset"],          },          TaskCreate: {            type: "object",            properties: {              title: { type: "string" },              description: { type: "string" },              priority: { type: "integer" },            },            required: ["title"],          },          ExecutionSummary: { $ref: "#/components/schemas/ExecutionSummary" },          HealthResponse: { $ref: "#/components/schemas/HealthResponse" },        },      },    },  });  // Manually register OpenAPI docs endpoint since swagger-ui is not compatible with Fastify 5.x  server.get("/api/docs", async (_request, reply) => {    const spec = (server as any).swagger();    return reply.send(spec);  });  // Note: Swagger UI is not registered due to Fastify 5.x compatibility issues  // Documentation is available at /api/docs endpoint (JSON format)  // Middleware: Global error handler  server.setErrorHandler((error, _request, reply) => {    const err = error as any;    const statusCode = err.statusCode ?? 500;    const message = err.message ?? "Internal server error";    return reply.status(statusCode).send({      statusCode,      error: "Error",      message,      ...(err.details !== undefined ? { details: err.details } : {}),    });  });  // Health endpoint  server.get("/api/health", async (_request, reply) => {    const migrationsApplied = (db.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_info").get() as { v: number })?.v ?? 0;    return reply.send({      status: "ok",      timestamp: Date.now(),      database: databaseConnected,      migrationsApplied,    });  });  // Task endpoints  server.get("/api/tasks", async (request: FastifyRequest, reply) => {    try {      const state = (request.query as any).state as (typeof TASK_STATES)[number] | undefined;      const limit = (request.query as any).limit ? parseInt((request.query as any).limit as string, 10) : 100;      const offset = (request.query as any).offset ? parseInt((request.query as any).offset as string, 10) : 0;      const tasks = store.listTasks(state);      return reply.send({        items: tasks.slice(offset, offset + limit),        total: tasks.length,        limit,        offset,      });    } catch (err) {      console.error("[API] Error listing tasks:", err instanceof Error ? err.message : String(err));      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  server.get("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {    const { id } = request.params;    try {      const task = store.getTask(id);      if (!task) {        return reply.status(404).send({          statusCode: 404,          error: "Not Found",          message: `Task ${id} not found`,        });      }      // Return task with events      const events = store.eventsFor(id);      return reply.send({        ...task,        events,      });    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  server.post("/api/tasks", async (request: FastifyRequest<{ Body: TaskCreateBody }>, reply) => {    try {      const body = request.body as TaskCreateBody;      if (!body.title || typeof body.title !== "string" || body.title.trim() === "") {        return reply.status(400).send({          statusCode: 400,          error: "Bad Request",          message: "Title is required and must be a non-empty string",        });      }      const task = store.addTask({        title: body.title.trim(),        description: body.description?.trim() ?? "",        priority: body.priority ?? 0,      });      return reply.status(201).send(task);    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  server.patch("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: TaskUpdateBody }>, reply) => {    const { id } = request.params;    try {      const body = request.body as TaskUpdateBody;      const task = store.getTask(id);      if (!task) {        return reply.status(404).send({          statusCode: 404,          error: "Not Found",          message: `Task ${id} not found`,        });      }      // Only allow updates to non-leased tasks      if (task.leaseOwner !== null) {        return reply.status(403).send({          statusCode: 403,          error: "Forbidden",          message: `Cannot update leased task ${id}`,        });      }      let updatedTask = task;      if (body.title !== undefined) {        if (typeof body.title !== "string" || body.title.trim() === "") {          return reply.status(400).send({            statusCode: 400,            error: "Bad Request",            message: "Title must be a non-empty string",          });        }        updatedTask = { ...updatedTask, title: body.title.trim(), updatedAt: Date.now() };      }      if (body.description !== undefined) {        updatedTask = { ...updatedTask, description: body.description.trim(), updatedAt: Date.now() };      }      if (body.status !== undefined && TASK_STATES.includes(body.status as any)) {        try {          updatedTask = store.transition(id, body.status as TaskState);        } catch (err) {          return reply.status(409).send({            statusCode: 409,            error: "Conflict",            message: err instanceof Error ? err.message : String(err),          });        }      }      return reply.send(updatedTask);    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  server.delete("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {    const { id } = request.params;    try {      const task = store.getTask(id);      if (!task) {        return reply.status(404).send({          statusCode: 404,          error: "Not Found",          message: `Task ${id} not found`,        });      }      // Only allow deletion of non-leased tasks      if (task.leaseOwner !== null) {        return reply.status(403).send({          statusCode: 403,          error: "Forbidden",          message: `Cannot delete leased task ${id}`,        });      }      // Delete task and its events      db.prepare("DELETE FROM task_events WHERE task_id = ?").run(id);      db.prepare("DELETE FROM tasks WHERE id = ?").run(id);      return reply.status(204).send();    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  // Execution endpoints  server.get("/api/executions", async (_request, reply) => {    try {      const runsList = runs.listRuns();      return reply.send(runsList);    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  server.get("/api/executions/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {    const { id } = request.params;    try {      const status = runs.statusOf(id);      const areasCompleted = runs.areaCountOf(id);      const error = runs.errorOf(id);      if (status === "interrupted") {        return reply.status(404).send({          statusCode: 404,          error: "Not Found",          message: `Discovery run ${id} not found`,        });      }      // Build response from available methods      const runsList = runs.listRuns();      const run = runsList.find((r) => r.id === id);      if (!run) {        return reply.status(404).send({          statusCode: 404,          error: "Not Found",          message: `Discovery run ${id} not found`,        });      }      return reply.send({        ...run,        status,        areasCompleted,        error: error ?? null,      });    } catch (err) {      return reply.status(500).send({        statusCode: 500,        error: "Internal Server Error",        message: err instanceof Error ? err.message : String(err),      });    }  });  // Lifecycle events SSE endpoint  const apiEventsHandler = (request: FastifyRequest, reply: FastifyReply) => {    try {      // Support Last-Event-ID for reconnection replay      const lastEventIdHeader = request.headers["last-event-id"];      const lastEventId = typeof lastEventIdHeader === "string" ? lastEventIdHeader : undefined;      console.log(`[SSE] Client connected with Last-Event-ID: ${lastEventId}`);      // Set SSE headers before sending response      reply.header("content-type", "text/event-stream");      reply.header("cache-control", "no-cache");      reply.header("connection", "keep-alive");      // Helper function for formatting SSE messages      const formatSSE = (event: SupportedEventType): string => {        let data = JSON.stringify(event);        return `data: ${data}\n\n`;      };      // Subscribe to events and stream them with Last-Event-ID support      const subscription = eventBus.subscribe((event: SupportedEventType) => {        reply.send(formatSSE(event));      }, lastEventId !== null ? lastEventId : undefined!);      // Send initial connection event      const initEvent = {        id: `init_${Date.now()}`,        timestamp: Date.now(),        eventType: "system.connected",        aggregateType: "system",        aggregateId: "api",        payload: {          message: "SSE connection established",          schemaVersion: 1,        },        schemaVersion: 1,      };      reply.send(`data: ${JSON.stringify(initEvent)}\n\n`);    } catch (err) {      console.error("[API] Error in SSE endpoint:", err instanceof Error ? err.message : String(err));      throw err;    }  };  server.get("/api/events", apiEventsHandler);  // Graceful shutdown handling  // eslint-disable-next-line @typescript-eslint/no-explicit-any  server.addHook<any>("onClose", async (_instance, done) => {    console.log("[API] Server closing...");    if (db && !db.isOpen) {      closeDatabase(db);    }    done();  });  // Start server  try {    await server.listen({ host, port });    console.log(`[API] Server listening at http://${host}:${port}`);    return server;  } catch (err) {    console.error("[API] Failed to start server:", err instanceof Error ? err.message : String(err));    throw err;  }}export default createApiServer;// Direct execution entrypoint - called when running `node src/server/api.ts`if (import.meta.url === `file://${process.argv[1]}`) {  const main = async () => {    try {      await createApiServer();    } catch (err) {      console.error("[API] Fatal error:", err instanceof Error ? err.message : String(err));      process.exit(1);    }  };  main().catch((err) => {    console.error("[API] Unhandled error in main():", err instanceof Error ? err.message : String(err));    process.exit(1);  });}
+/**
+ * Diakosys HTTP API Server
+ *
+ * A lightweight REST API layer exposing existing CLI functionality.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import Fastify from "fastify";
+import fastifyCors from "@fastify/cors";
+import fastifySensible from "@fastify/sensible";
+import fastifySwagger from "@fastify/swagger";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { TaskState } from "../types.ts";
+import type { SupportedEventType, EventBus } from "../events.ts";
+import { eventBus, initEventBus } from "../events.ts";
+
+// Domain imports
+import { openDatabase, closeDatabase, applyMigrations } from "../db.ts";
+import { TaskStore } from "../store.ts";
+import { TASK_STATES } from "../types.ts";
+import { resolveConfig } from "../config.ts";
+import { DiscoveryRunStore } from "../discovery.ts";
+
+// Helper function for default database path (uses same logic as CLI)
+function defaultDbPath(): string {
+  if (process.env.DIAKOSYS_ORCHESTRATOR_DB !== undefined && process.env.DIAKOSYS_ORCHESTRATOR_DB !== "") {
+    return String(process.env.DIAKOSYS_ORCHESTRATOR_DB);
+  }
+  const dataHome =
+    process.env.XDG_DATA_HOME ?? path.join(process.env.HOME ?? ".", ".local", "share");
+  return path.join(dataHome, "diakosys-orchestrator", "tasks.db");
+}
+
+// Type definitions for API schemas
+export interface ApiError {
+  statusCode: number;
+  error: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+interface TaskListQuery {
+  state?: (typeof TASK_STATES)[number];
+  limit?: number;
+  offset?: number;
+}
+
+interface TaskCreateBody {
+  title: string;
+  description?: string;
+  priority?: number;
+}
+
+interface TaskUpdateBody {
+  title?: string;
+  description?: string;
+  status?: (typeof TASK_STATES)[number];
+}
+
+interface ExecutionSummary {
+  id?: string;
+  runId: string;
+  areasCompleted: number;
+  areasTotal: number;
+  accepted: number;
+  rejected: number;
+  status: "running" | "completed" | "failed" | "interrupted";
+  finishedAt?: number;
+  error?: string;
+  model: string;
+}
+
+// Health check response
+interface HealthResponse {
+  status: "ok";
+  timestamp: number;
+  database: boolean;
+  migrationsApplied: number;
+}
+
+/**
+ * Create and configure the Fastify HTTP server.
+ */
+export async function createApiServer(
+  host: string = "127.0.0.1",
+  port: number = 3000,
+): Promise<FastifyInstance> {
+  const dbPath = process.env.DIAKOSYS_ORCHESTRATOR_DB ?? defaultDbPath();
+
+  // Open database and apply migrations
+  let db: ReturnType<typeof openDatabase>;
+  let store: TaskStore;
+  let runs: DiscoveryRunStore;
+  let databaseConnected = false;
+
+  try {
+    console.log(`[API] Opening database at: ${dbPath}`);
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    db = openDatabase(dbPath);
+    applyMigrations(db);
+
+    // Initialize event bus with persistent storage
+    initEventBus(db);
+    console.log("[API] Event bus initialized with persistent storage");
+
+    store = new TaskStore(db);
+    runs = new DiscoveryRunStore(db);
+    databaseConnected = true;
+    console.log("[API] Database connected successfully");
+  } catch (err) {
+    console.error("[API] Failed to initialize database:", err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+
+  const server = Fastify({
+    logger: {
+      level: process.env.NODE_ENV === "test" ? "silent" : "info",
+    },
+  });
+
+  // Register plugins
+  await server.register(fastifySensible);
+  await server.register(fastifyCors, {
+    origin: true,
+    methods: ["GET", "POST", "PATCH", "DELETE"],
+  });
+
+  // Configure OpenAPI schema
+  await server.register(fastifySwagger as any, {
+    openapi: {
+      info: {
+        title: "Diakosys API",
+        description: "REST API for Diakosys Autonomous Engineering Workflow Engine",
+        version: "0.1.0",
+      },
+      servers: [{ url: `http://${host}:${port}`, description: "Diakosys API Server" }],
+      components: {
+        schemas: {
+          ApiError: {
+            type: "object",
+            properties: {
+              statusCode: { type: "integer" },
+              error: { type: "string" },
+              message: { type: "string" },
+              details: { type: "object", additionalProperties: true },
+            },
+            required: ["statusCode", "error", "message"],
+          },
+          Task: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              description: { type: "string" },
+              status: { type: "string", enum: TASK_STATES },
+              priority: { type: "integer" },
+              createdAt: { type: "integer" },
+              updatedAt: { type: "integer" },
+              attempts: { type: "integer" },
+              lastRunAt: { type: ["integer", "null"] },
+              executionMetadata: { type: "object", additionalProperties: true },
+              execGen: { type: "integer" },
+              leaseOwner: { type: ["string", "null"] },
+              leaseExpiresAt: { type: ["integer", "null"] },
+            },
+            required: [
+              "id",
+              "title",
+              "description",
+              "status",
+              "priority",
+              "createdAt",
+              "updatedAt",
+              "attempts",
+              "lastRunAt",
+              "executionMetadata",
+              "execGen",
+              "leaseOwner",
+              "leaseExpiresAt",
+            ],
+          },
+          TaskList: {
+            type: "object",
+            properties: {
+              items: {
+                type: "array",
+                items: { $ref: "#/components/schemas/Task" },
+              },
+              total: { type: "integer" },
+              limit: { type: "integer" },
+              offset: { type: "integer" },
+            },
+            required: ["items", "total", "limit", "offset"],
+          },
+          TaskCreate: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              description: { type: "string" },
+              priority: { type: "integer" },
+            },
+            required: ["title"],
+          },
+          ExecutionSummary: { $ref: "#/components/schemas/ExecutionSummary" },
+          HealthResponse: { $ref: "#/components/schemas/HealthResponse" },
+        },
+      },
+    },
+  });
+
+  // Manually register OpenAPI docs endpoint since swagger-ui is not compatible with Fastify 5.x
+  server.get("/api/docs", async (_request, reply) => {
+    const spec = (server as any).swagger();
+    return reply.send(spec);
+  });
+
+  // Note: Swagger UI is not registered due to Fastify 5.x compatibility issues
+  // Documentation is available at /api/docs endpoint (JSON format)
+
+  // Middleware: Global error handler
+  server.setErrorHandler((error, _request, reply) => {
+    const err = error as any;
+    const statusCode = err.statusCode ?? 500;
+    const message = err.message ?? "Internal server error";
+
+    return reply.status(statusCode).send({
+      statusCode,
+      error: "Error",
+      message,
+      ...(err.details !== undefined ? { details: err.details } : {}),
+    });
+  });
+
+  // Health endpoint
+  server.get("/api/health", async (_request, reply) => {
+    const migrationsApplied = (db.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_info").get() as { v: number })?.v ?? 0;
+
+    return reply.send({
+      status: "ok",
+      timestamp: Date.now(),
+      database: databaseConnected,
+      migrationsApplied,
+    });
+  });
+
+  // Task endpoints
+  server.get("/api/tasks", async (request: FastifyRequest, reply) => {
+    try {
+      const state = (request.query as any).state as (typeof TASK_STATES)[number] | undefined;
+      const limit = (request.query as any).limit ? parseInt((request.query as any).limit as string, 10) : 100;
+      const offset = (request.query as any).offset ? parseInt((request.query as any).offset as string, 10) : 0;
+
+      const tasks = store.listTasks(state);
+
+      return reply.send({
+        items: tasks.slice(offset, offset + limit),
+        total: tasks.length,
+        limit,
+        offset,
+      });
+    } catch (err) {
+      console.error("[API] Error listing tasks:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.get("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const { id } = request.params;
+
+    try {
+      const task = store.getTask(id);
+
+      if (!task) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Task ${id} not found`,
+        });
+      }
+
+      // Return task with events
+      const events = store.eventsFor(id);
+
+      return reply.send({
+        ...task,
+        events,
+      });
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.post("/api/tasks", async (request: FastifyRequest<{ Body: TaskCreateBody }>, reply) => {
+    try {
+      const body = request.body as TaskCreateBody;
+
+      if (!body.title || typeof body.title !== "string" || body.title.trim() === "") {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Title is required and must be a non-empty string",
+        });
+      }
+
+      const task = store.addTask({
+        title: body.title.trim(),
+        description: body.description?.trim() ?? "",
+        priority: body.priority ?? 0,
+      });
+
+      return reply.status(201).send(task);
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.patch("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: TaskUpdateBody }>, reply) => {
+    const { id } = request.params;
+
+    try {
+      const body = request.body as TaskUpdateBody;
+      const task = store.getTask(id);
+
+      if (!task) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Task ${id} not found`,
+        });
+      }
+
+      // Only allow updates to non-leased tasks
+      if (task.leaseOwner !== null) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: "Forbidden",
+          message: `Cannot update leased task ${id}`,
+        });
+      }
+
+      let updatedTask = task;
+
+      if (body.title !== undefined) {
+        if (typeof body.title !== "string" || body.title.trim() === "") {
+          return reply.status(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: "Title must be a non-empty string",
+          });
+        }
+        updatedTask = { ...updatedTask, title: body.title.trim(), updatedAt: Date.now() };
+      }
+
+      if (body.description !== undefined) {
+        updatedTask = { ...updatedTask, description: body.description.trim(), updatedAt: Date.now() };
+      }
+
+      if (body.status !== undefined && TASK_STATES.includes(body.status as any)) {
+        try {
+          updatedTask = store.transition(id, body.status as TaskState);
+        } catch (err) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      return reply.send(updatedTask);
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.delete("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const { id } = request.params;
+
+    try {
+      const task = store.getTask(id);
+
+      if (!task) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Task ${id} not found`,
+        });
+      }
+
+      // Only allow deletion of non-leased tasks
+      if (task.leaseOwner !== null) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: "Forbidden",
+          message: `Cannot delete leased task ${id}`,
+        });
+      }
+
+      // Delete task and its events
+      db.prepare("DELETE FROM task_events WHERE task_id = ?").run(id);
+      db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+
+      return reply.status(204).send();
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Execution endpoints
+  server.get("/api/executions", async (_request, reply) => {
+    try {
+      const runsList = runs.listRuns();
+
+      return reply.send(runsList);
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.get("/api/executions/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const { id } = request.params;
+
+    try {
+      const status = runs.statusOf(id);
+      const areasCompleted = runs.areaCountOf(id);
+      const error = runs.errorOf(id);
+
+      if (status === "interrupted") {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Discovery run ${id} not found`,
+        });
+      }
+
+      // Build response from available methods
+      const runsList = runs.listRuns();
+      const run = runsList.find((r) => r.id === id);
+
+      if (!run) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Discovery run ${id} not found`,
+        });
+      }
+
+      return reply.send({
+        ...run,
+        status,
+        areasCompleted,
+        error: error ?? null,
+      });
+    } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Lifecycle events SSE endpoint
+  const apiEventsHandler = (request: FastifyRequest, reply: FastifyReply) => {
+    // Support Last-Event-ID for reconnection replay
+    const lastEventIdHeader = request.headers["last-event-id"];
+    const lastEventId = typeof lastEventIdHeader === "string" ? lastEventIdHeader : undefined;
+
+    // Helper function for formatting SSE messages. The id line lets EventSource
+    // send Last-Event-ID automatically when it reconnects.
+    const formatSSE = (event: { id?: string }): string => {
+      const idLine = event.id ? `id: ${event.id}\n` : "";
+      return `${idLine}data: ${JSON.stringify(event)}\n\n`;
+    };
+
+    // Send initial connection event
+    const initEvent = {
+      id: `init_${Date.now()}`,
+      timestamp: Date.now(),
+      eventType: "system.connected",
+      aggregateType: "system",
+      aggregateId: "api",
+      payload: {
+        message: "SSE connection established",
+        schemaVersion: 1,
+      },
+      schemaVersion: 1,
+    };
+
+    const acceptsSSE = (request.headers.accept ?? "").includes("text/event-stream");
+
+    // Plain fetch callers are not EventSource clients. Keep the existing
+    // one-shot handshake behavior for them so they do not wait forever.
+    if (!acceptsSSE) {
+      reply.header("content-type", "text/event-stream");
+      reply.header("cache-control", "no-cache");
+      reply.header("connection", "keep-alive");
+      return reply.send(formatSSE(initEvent));
+    }
+
+    console.log(`[SSE] Client connected with Last-Event-ID: ${lastEventId}`);
+
+    // Hijack the response so Fastify does not end the stream after one write.
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    let closed = false;
+    let heartbeat: NodeJS.Timeout | undefined;
+    let subscription: (() => void) | undefined;
+
+    const send = (chunk: string) => {
+      if (closed || raw.writableEnded || raw.destroyed) return;
+      raw.write(chunk);
+    };
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (subscription) subscription();
+      if (heartbeat) clearInterval(heartbeat);
+      if (!raw.writableEnded && !raw.destroyed) raw.end();
+    };
+
+    raw.write("retry: 3000\n\n");
+    send(formatSSE(initEvent));
+
+    heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
+    heartbeat.unref();
+
+    // Subscribe after the handshake so replay events follow system.connected.
+    // The EventBus delivers replay and live events in order and buffers events
+    // published while replay is in progress.
+    // Use eventBus to ensure SSE uses the same DB-backed bus as store.ts
+    subscription = eventBus.subscribe((event: SupportedEventType) => {
+      send(formatSSE(event));
+    }, lastEventId);
+
+    reply.raw.on("close", cleanup);
+    reply.raw.on("error", cleanup);
+    request.raw.on("aborted", cleanup);
+  };
+
+  server.get("/api/events", apiEventsHandler);
+
+  // Graceful shutdown handling
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  server.addHook<any>("onClose", async (_instance, done) => {
+    console.log("[API] Server closing...");
+    // FIX: Close database when it IS open (was inverted before)
+    if (db && db.isOpen) {
+      closeDatabase(db);
+    }
+    done();
+  });
+
+  // Start server
+  try {
+    await server.listen({ host, port });
+    console.log(`[API] Server listening at http://${host}:${port}`);
+
+    return server;
+  } catch (err) {
+    console.error("[API] Failed to start server:", err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+}
+
+export default createApiServer;
+
+// Direct execution entrypoint - called when running `node src/server/api.ts`
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const main = async () => {
+    try {
+      await createApiServer();
+    } catch (err) {
+      console.error("[API] Fatal error:", err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  };
+
+  main().catch((err) => {
+    console.error("[API] Unhandled error in main():", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
