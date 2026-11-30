@@ -1,1 +1,348 @@
-import { Link } from 'react-router-dom';import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';import { Button } from '../components/ui/button';import { ArrowLeft } from 'lucide-react';export function BacklogPage() {  return (    <div className="space-y-6">      <div className="flex items-center justify-between">        <div>          <h1 className="text-3xl font-bold tracking-tight">Backlog</h1>          <p className="text-muted-foreground mt-1">Manage your task queue and priorities</p>        </div>        <Link to="/overview">          <Button variant="outline">            <ArrowLeft className="mr-2 h-4 w-4" />            Back to Overview          </Button>        </Link>      </div>      <Card>        <CardHeader>          <CardTitle>Task Queue</CardTitle>          <CardDescription>No tasks in backlog at the moment</CardDescription>        </CardHeader>        <CardContent>          <div className="rounded-lg border bg-muted/50 p-8 text-center">            <div className="mx-auto mb-4 h-12 w-12 rounded-full bg-muted flex items-center justify-center">              <span className="text-2xl">📋</span>            </div>            <h3 className="font-medium text-lg mb-2">Empty Backlog</h3>            <p className="text-sm text-muted-foreground mb-4">              The backlog is currently empty. All tasks are being processed or have been completed.            </p>            <Link to="/overview">              <Button>View Dashboard</Button>            </Link>          </div>        </CardContent>      </Card>    </div>  );}
+import { useEffect, useRef, useState } from 'react';
+import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from '../api/hooks';
+import type { Task, TaskState } from '../api/types';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Badge } from '../components/ui/badge';
+import { Plus, RefreshCw, AlertCircle } from 'lucide-react';
+import { ConnectionStatus } from '../components/layout/connection-status';
+import { cn } from '../theme/hooks';
+
+// All backend task states displayed in Kanban columns
+const TASK_COLUMN_ORDER = [
+  'DISCOVERED',
+  'BACKLOG',
+  'READY',
+  'IN_PROGRESS',
+  'REVIEW',
+  'VERIFYING',
+  'BLOCKED',
+  'FAILED',
+  'DONE',
+] as const;
+
+const COLUMN_LABELS: Record<TaskState, string> = {
+  DISCOVERED: 'Discovered',
+  BACKLOG: 'Backlog',
+  READY: 'Ready',
+  IN_PROGRESS: 'In Progress',
+  REVIEW: 'Review',
+  VERIFYING: 'Verifying',
+  BLOCKED: 'Blocked',
+  FAILED: 'Failed',
+  DONE: 'Done',
+};
+
+export function BacklogPage() {
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [localTasks, setLocalTasks] = useState<Task[]>([]);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskPriority, setNewTaskPriority] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const isProcessingUpdateRef = useRef<Set<string>>(new Set());
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const { data: tasksData, isLoading: loadingTasks } = useTasks();
+  const createTask = useCreateTask();
+  const updateTask = useUpdateTask();
+  const deleteTask = useDeleteTask();
+
+  useEffect(() => {
+    if (tasksData) {
+      setLocalTasks(tasksData.items.map((task: Task) => ({
+        ...task,
+        state: task.state as TaskState,
+      })));
+    }
+  }, [tasksData]);
+
+  // SSE Connection for real-time synchronization
+  useEffect(() => {
+    abortControllerRef.current = new AbortController();
+
+    const eventSource = new EventSource('/api/events', {
+      withCredentials: false,
+    });
+
+    eventSourceRef.current = eventSource;
+
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+
+        // Only react to task-related events
+        if (data.eventType === 'task.created' ||
+            data.eventType === 'task.transitioned' ||
+            data.eventType === 'task.deleted') {
+
+          if (!isProcessingUpdateRef.current.has(data.aggregateId)) {
+            setLocalTasks(prevTasks => {
+              let changed = false;
+              const updatedTasks = prevTasks.map(task => {
+                if (task.id === data.aggregateId) {
+                  changed = true;
+                  if (data.eventType === 'task.created') {
+                    return { ...task, state: (data.payload.initialStatus as TaskState) };
+                  } else if (data.eventType === 'task.deleted') {
+                    return null;
+                  } else if (data.eventType === 'task.transitioned') {
+                    return { ...task, state: data.payload.toState as TaskState, updatedAt: new Date().toISOString() };
+                  }
+                }
+                return task;
+              }).filter((t): t is Task => !!t);
+
+              if (data.eventType === 'task.created' && !prevTasks.find(t => t.id === data.aggregateId)) {
+                changed = true;
+                updatedTasks.push({
+                  id: data.aggregateId,
+                  title: data.payload.title,
+                  description: data.payload.description || '',
+                  priority: Number(data.payload.priority ?? 0),
+                  state: data.payload.initialStatus as TaskState,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                  events: [],
+                });
+              }
+
+              return changed ? updatedTasks : prevTasks;
+            });
+          }
+        }
+      } catch (e) {
+        console.error('[SSE] Failed to parse event:', e);
+      }
+    };
+
+    eventSource.onerror = (error) => {
+      console.log('[SSE] Error:', error);
+      abortControllerRef.current?.abort();
+      eventSourceRef.current?.close();
+    };
+
+    return () => {
+      console.log('[SSE] Cleaning up SSE connection');
+      abortControllerRef.current?.abort();
+      eventSourceRef.current?.close();
+      isProcessingUpdateRef.current.clear();
+    };
+  }, []);
+
+  const handleDragStart = (e: React.DragEvent<HTMLDivElement>, taskId: string) => {
+    setDraggedTaskId(taskId);
+    setIsDragging(true);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', taskId);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>, targetState: TaskState) => {
+    e.preventDefault();
+    setIsDragging(false);
+    setDraggedTaskId(null);
+
+    if (!draggedTaskId) return;
+
+    isProcessingUpdateRef.current.add(draggedTaskId);
+
+    try {
+      // Update task mutation - use .mutate() method
+      updateTask.mutate?.({ id: draggedTaskId, data: { state: targetState } });
+    } catch (err) {
+      console.error(`Failed to transition task ${draggedTaskId}:`, err);
+      alert(`Failed to move task: ${err instanceof Error ? err.message : String(err)}`);
+      isProcessingUpdateRef.current.delete(draggedTaskId);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTaskId(null);
+    setIsDragging(false);
+  };
+
+  const handleCreateTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTaskTitle.trim()) return;
+
+    // Create task mutation
+    createTask.mutate?.({
+      title: newTaskTitle.trim(),
+      description: '',
+      priority: Number(newTaskPriority),
+    });
+
+    setNewTaskTitle('');
+    setNewTaskPriority(0);
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (!confirm('Are you sure you want to delete this task?')) return;
+    try {
+      await deleteTask.mutateAsync(taskId);
+    } catch (err) {
+      console.error('Failed to delete task:', err);
+      alert(`Failed to delete task: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const getTasksByStatus = () => {
+    const grouped: Record<TaskState, Task[]> = {} as Record<TaskState, Task[]>;
+    TASK_COLUMN_ORDER.forEach((status) => {
+      grouped[status] = localTasks.filter((t) => t.state === status);
+    });
+    return grouped;
+  };
+
+  const tasksByStatus = getTasksByStatus();
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight bg-background">Backlog</h1>
+          <p className="text-muted-foreground mt-1">Manage your tasks across all workflow stages</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <ConnectionStatus />
+          <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {/* Create Task Form */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Add New Task</CardTitle>
+          <CardDescription>Create a new task to add to the backlog</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleCreateTask} className="flex flex-col sm:flex-row gap-3">
+            <div className="flex-1">
+              <Label htmlFor="task-title">Title</Label>
+              <Input
+                id="task-title"
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="Enter task title..."
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="task-priority">Priority (0-10)</Label>
+              <Input
+                id="task-priority"
+                type="number"
+                min="0"
+                max="10"
+                value={newTaskPriority}
+                onChange={(e) => setNewTaskPriority(parseInt(e.target.value, 10))}
+              />
+            </div>
+            <Button type="submit" disabled={createTask.isPending || !newTaskTitle.trim()}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create Task
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Kanban Columns */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        {TASK_COLUMN_ORDER.map((status) => {
+          const columnTasks = tasksByStatus[status];
+
+          return (
+            <div
+              key={status}
+              onDragOver={handleDragOver}
+              onDrop={(e) => handleDrop(e, status)}
+              className={cn(
+                'rounded-lg border p-3 min-h-[200px] bg-card/50',
+                isDragging && 'border-primary/50 bg-primary/5',
+                'transition-colors duration-200'
+              )}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-semibold text-sm uppercase tracking-wide text-muted-foreground">
+                  {COLUMN_LABELS[status]}
+                </h3>
+                <Badge variant="outline" className="text-xs">
+                  {columnTasks.length}
+                </Badge>
+              </div>
+
+              {/* Empty State */}
+              {columnTasks.length === 0 && !loadingTasks && (
+                <div className="py-8 text-center text-sm text-muted-foreground border-2 border-dashed rounded-md">
+                  No tasks
+                </div>
+              )}
+
+              {/* Loading State */}
+              {loadingTasks && (
+                <div className="py-8 text-center">
+                  <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-2 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">Loading...</p>
+                </div>
+              )}
+
+              {/* Task Items */}
+              {!loadingTasks && columnTasks.map((task) => (
+                <div
+                  key={task.id}
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, task.id)}
+                  onDragEnd={handleDragEnd}
+                  className={cn(
+                    'rounded-md border p-3 mb-2 bg-card cursor-move shadow-sm',
+                    'hover:shadow-md transition-shadow duration-200',
+                    draggedTaskId === task.id && 'ring-2 ring-primary/50 opacity-70'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-sm truncate">{task.title}</p>
+                      <div className="flex items-center gap-2 mt-2">
+                        <Badge variant="secondary" className="text-xs">
+                          Priority {task.priority}
+                        </Badge>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Task Actions */}
+                  <div className="flex items-center justify-between mt-3 pt-3 border-t">
+                    <span className="text-xs text-muted-foreground">
+                      {new Date(task.createdAt).toLocaleDateString()}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDeleteTask(task.id)}
+                      className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                      title="Delete task"
+                    >
+                      <AlertCircle className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

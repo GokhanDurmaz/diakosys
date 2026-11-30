@@ -27,19 +27,39 @@ export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {
 export function ensureEventsTable(db: DatabaseSync): void {
   // Check if table exists; create with v5 schema if not
   const existingColumns = db.prepare(`PRAGMA table_info(${TABLE_NAME})`).all() as unknown as { name: string }[];
-
   if (existingColumns.length > 0) {
     // Table exists - check for sequence column
     const hasSequence = existingColumns.some(c => c.name === 'sequence');
     if (!hasSequence) {
-      // Need to add sequence column - run migration inline
-      db.exec(`ALTER TABLE ${TABLE_NAME} ADD COLUMN sequence INTEGER PRIMARY KEY AUTOINCREMENT`);
-      // Update id to be unique but not primary
-      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+      // Need to migrate from v4 schema (id PRIMARY KEY) to v5 (sequence PRIMARY KEY)
+      // Create new table with v5 schema
+      db.exec(`CREATE TABLE ${TABLE_NAME}_new (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        timestamp INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        aggregate_type TEXT NOT NULL,
+        aggregate_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        schema_version INTEGER NOT NULL DEFAULT 1
+      )`);
+      // Copy data preserving order by rowid (insertion order)
+      db.exec(`INSERT INTO ${TABLE_NAME}_new (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version)
+               SELECT id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version
+               FROM ${TABLE_NAME} ORDER BY rowid ASC`);
+      // Drop old table and rename new one
+      db.exec(`DROP TABLE ${TABLE_NAME}`);
+      db.exec(`ALTER TABLE ${TABLE_NAME}_new RENAME TO ${TABLE_NAME}`);
+      // Recreate indexes
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+    } else {
+      // Table has sequence column - ensure indexes exist
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
     }
-    // Ensure indexes exist
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
   } else {
     // Create new table with v5 schema
     db.exec(`CREATE TABLE ${TABLE_NAME} (

@@ -9,11 +9,15 @@ import { LayoutDashboard, ArrowRight, Activity, Database, Clock } from 'lucide-r
 import { cn } from '../theme/hooks';
 
 const taskStateColors: Record<TaskState, string> = {
-  DISCOVERING: 'info',
+  DISCOVERED: 'info',
+  BACKLOG: 'info',
+  READY: 'info',
   IN_PROGRESS: 'warning',
+  REVIEW: 'info',
   VERIFYING: 'secondary',
-  DONE: 'success',
+  BLOCKED: 'destructive',
   FAILED: 'destructive',
+  DONE: 'success',
 };
 
 export function OverviewPage() {

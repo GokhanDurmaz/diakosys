@@ -253,8 +253,15 @@ export async function createApiServer(
 
       const tasks = store.listTasks(state);
 
+      // Transform backend task objects for frontend API compatibility
+      // Backend uses 'status', frontend expects 'state'
+      const transformedTasks = tasks.map(task => ({
+        ...task,
+        state: task.status,
+      }));
+
       return reply.send({
-        items: tasks.slice(offset, offset + limit),
+        items: transformedTasks.slice(offset, offset + limit),
         total: tasks.length,
         limit,
         offset,
@@ -286,8 +293,14 @@ export async function createApiServer(
       // Return task with events
       const events = store.eventsFor(id);
 
-      return reply.send({
+      // Transform backend task object for frontend API compatibility
+      const transformedTask = {
         ...task,
+        state: task.status,
+      };
+
+      return reply.send({
+        ...transformedTask,
         events,
       });
     } catch (err) {
@@ -317,7 +330,13 @@ export async function createApiServer(
         priority: body.priority ?? 0,
       });
 
-      return reply.status(201).send(task);
+      // Transform backend task object for frontend API compatibility
+      const transformedTask = {
+        ...task,
+        state: task.status,
+      };
+
+      return reply.status(201).send(transformedTask);
     } catch (err) {
       return reply.status(500).send({
         statusCode: 500,
@@ -380,7 +399,13 @@ export async function createApiServer(
         }
       }
 
-      return reply.send(updatedTask);
+      // Transform backend task object for frontend API compatibility
+      const transformedTask = {
+        ...updatedTask,
+        state: updatedTask.status,
+      };
+
+      return reply.send(transformedTask);
     } catch (err) {
       return reply.status(500).send({
         statusCode: 500,

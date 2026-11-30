@@ -17,11 +17,15 @@ export interface Task {
 }
 
 export type TaskState =
-  | 'DISCOVERING'
+  | 'DISCOVERED'
+  | 'BACKLOG'
+  | 'READY'
   | 'IN_PROGRESS'
+  | 'REVIEW'
   | 'VERIFYING'
-  | 'DONE'
-  | 'FAILED';
+  | 'BLOCKED'
+  | 'FAILED'
+  | 'DONE';
 
 export interface Event {
   level: 'info' | 'warning' | 'error';
