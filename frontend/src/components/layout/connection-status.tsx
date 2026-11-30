@@ -112,9 +112,9 @@ export function ConnectionStatus({ onStatusChange }: ConnectionStatusProps) {
   };
 
   return (
-    <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
+    <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30" data-testid="connection-status">
       {getStatusIcon()}
-      <Badge variant="outline" className={cn('text-xs', getStatusColor())}>
+      <Badge variant="outline" className={cn('text-xs', getStatusColor())} data-testid="sse-badge">
         {connectionState.message || 'Connecting...'}
       </Badge>
     </div>

@@ -250,7 +250,7 @@ export function BacklogPage() {
                 onChange={(e) => setNewTaskPriority(parseInt(e.target.value, 10))}
               />
             </div>
-            <Button type="submit" disabled={createTask.isPending || !newTaskTitle.trim()}>
+            <Button type="submit" disabled={createTask.isPending || !newTaskTitle.trim()} id="btn-create-task">
               <Plus className="mr-2 h-4 w-4" />
               Create Task
             </Button>
@@ -259,7 +259,7 @@ export function BacklogPage() {
       </Card>
 
       {/* Kanban Columns */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div id="kanban-board" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {TASK_COLUMN_ORDER.map((status) => {
           const columnTasks = tasksByStatus[status];
 
@@ -303,6 +303,8 @@ export function BacklogPage() {
                 <div
                   key={task.id}
                   draggable
+                  data-testid="task-card"
+                  data-id={task.id}
                   onDragStart={(e) => handleDragStart(e, task.id)}
                   onDragEnd={handleDragEnd}
                   className={cn(
@@ -330,6 +332,7 @@ export function BacklogPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      data-testid="btn-delete-task"
                       onClick={() => handleDeleteTask(task.id)}
                       className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                       title="Delete task"

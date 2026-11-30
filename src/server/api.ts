@@ -56,6 +56,7 @@ interface TaskUpdateBody {
   title?: string;
   description?: string;
   status?: (typeof TASK_STATES)[number];
+  state?: (typeof TASK_STATES)[number];
 }
 
 interface ExecutionSummary {
@@ -390,6 +391,19 @@ export async function createApiServer(
       if (body.status !== undefined && TASK_STATES.includes(body.status as any)) {
         try {
           updatedTask = store.transition(id, body.status as TaskState);
+        } catch (err) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      // Also handle 'state' field for frontend API compatibility
+      if (body.state !== undefined && TASK_STATES.includes(body.state as any)) {
+        try {
+          updatedTask = store.transition(id, body.state as TaskState);
         } catch (err) {
           return reply.status(409).send({
             statusCode: 409,
