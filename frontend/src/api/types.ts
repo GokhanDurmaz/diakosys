@@ -83,3 +83,27 @@ export interface Workflow {
   createdAt: number;
   updatedAt: number;
 }
+
+export interface Agent {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface WorkflowExecutionStage {
+  stageIndex: number;
+  status: 'pending' | 'running' | 'success' | 'failed';
+  agentAssignments?: string[];
+  error?: string;
+}
+
+export interface WorkflowExecution {
+  id: string;
+  workflowId: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  currentStage: number;
+  totalStages: number;
+  startedAt: number;
+  completedAt: number | null;
+  stages: WorkflowExecutionStage[];
+}

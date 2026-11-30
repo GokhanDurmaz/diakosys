@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskState } from "./types.ts";
+import { resolveConfig } from "./config.ts";
 
 /**
  * Workflow definition for agent orchestration.
@@ -367,4 +368,206 @@ export function validateWorkflowInput(body: { name?: string; stages?: any[] }): 
     valid: errors.length === 0,
     errors,
   };
+}
+
+/**
+ * Discover available agents from configuration.
+ */
+export async function discoverAvailableAgents(): Promise<{
+  success: boolean;
+  agents: Array<{ id: string; name: string; description?: string }> | null;
+  error?: string;
+}> {
+  try {
+    const config = resolveConfig();
+    
+    if (!config || (typeof config === 'object' && 'then' in config)) {
+      return {
+        success: false,
+        agents: null,
+        error: "No OpenCode configuration found",
+      };
+    }
+
+    const defaultAgents: { id: string; name: string; description?: string }[] = [
+      { id: "default", name: "Default Agent", description: "General-purpose agent for task execution" },
+      { id: "code-review", name: "Code Review Agent", description: "Reviews and validates code changes" },
+      { id: "test-runner", name: "Test Runner Agent", description: "Executes automated test suites" },
+      { id: "build", name: "Build Agent", description: "Handles build and deployment tasks" },
+    ];
+    
+    // Check for custom agents in config - use any to bypass type checking
+    const configAny = config as any;
+    if (configAny.agent && typeof configAny.agent === 'string') {
+      const customAgentName = configAny.agent.split('/').pop() || configAny.agent;
+      return {
+        success: true,
+        agents: [
+          ...defaultAgents,
+          { id: `custom-${Date.now()}`, name: customAgentName, description: `Custom agent: ${configAny.agent}` },
+        ],
+      };
+    }
+    
+    return {
+      success: true,
+      agents: defaultAgents,
+    };
+  } catch (err) {
+    console.error("[Workflow] Agent discovery failed:", err);
+    return {
+      success: false,
+      agents: null,
+      error: err instanceof Error ? err.message : "Failed to discover agents",
+    };
+  }
+}
+
+/**
+ * Workflow execution tracking for orchestration.
+ */
+export interface WorkflowExecution {
+  id: string;
+  workflowId: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  currentStage: number;
+  totalStages: number;
+  startedAt: number;
+  completedAt: number | null;
+  stages: Array<{ stageIndex: number; status: 'pending' | 'running' | 'success' | 'failed'; agentAssignments?: string[]; error?: string }>;
+}
+
+/**
+ * Create workflow execution tracking tables.
+ */
+export function createExecutionTables(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workflow_executions (
+      id TEXT PRIMARY KEY,
+      workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'completed', 'failed', 'cancelled')),
+      current_stage INTEGER NOT NULL DEFAULT 0,
+      total_stages INTEGER NOT NULL,
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      updated_at INTEGER DEFAULT 0
+    )
+  `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS execution_stages (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL REFERENCES workflow_executions(id) ON DELETE CASCADE,
+      stage_index INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'running', 'success', 'failed')),
+      agent_assignments TEXT DEFAULT '[]',
+      started_at INTEGER,
+      completed_at INTEGER
+    )
+  `);
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
+}
+
+/**
+ * Create a workflow execution record.
+ */
+export function createExecution(db: DatabaseSync, workflow: Workflow): WorkflowExecution {
+  const id = `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  
+  const execStmt = db.prepare(`INSERT INTO workflow_executions (id, workflow_id, status, current_stage, total_stages, started_at, completed_at) VALUES (?, ?, 'running', 0, ?, ?, NULL)`);
+  execStmt.run(id, workflow.id, workflow.stages.length, Date.now());
+  
+  const stageStmt = db.prepare(`INSERT INTO execution_stages (execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, 0, 'pending', ?, ?, NULL)`);
+  const firstStageAgentAssignments = workflow.stages[0]?.agentAssignments || [];
+  stageStmt.run(id, JSON.stringify(firstStageAgentAssignments), Date.now());
+  
+  return {
+    id,
+    workflowId: workflow.id,
+    status: 'running' as const,
+    currentStage: 0,
+    totalStages: workflow.stages.length,
+    startedAt: Date.now(),
+    completedAt: null,
+    stages: [{ stageIndex: 0, status: 'pending' }],
+  };
+}
+
+/**
+ * Update an execution record.
+ */
+export function updateExecution(db: DatabaseSync, exec: WorkflowExecution): void {
+  const stmt = db.prepare(`UPDATE workflow_executions SET status = ?, current_stage = ?, updated_at = ? WHERE id = ?`);
+  stmt.run(exec.status, exec.currentStage, Date.now(), exec.id);
+}
+
+/**
+ * Record a stage completion.
+ */
+export function recordStageResult(db: DatabaseSync, executionId: string, stageIndex: number, result: { status: 'success' | 'failed'; error?: string }): void {
+  const completedAt = Date.now();
+  
+  const insertStmt = db.prepare(`INSERT INTO execution_stages (execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)`);
+  insertStmt.run(executionId, stageIndex, result.status, JSON.stringify([]), completedAt, completedAt);
+  
+  const deleteStmt = db.prepare(`DELETE FROM execution_stages WHERE execution_id = ? AND stage_index = ? AND status = 'pending'`);
+  deleteStmt.run(executionId, stageIndex);
+}
+
+/**
+ * Get execution by ID.
+ */
+export function getExecution(db: DatabaseSync, id: string): WorkflowExecution | null {
+  const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id);
+  if (!row) return null;
+  return {
+    id: row.id as string,
+    workflowId: row.workflow_id as string,
+    status: row.status as WorkflowExecution['status'],
+    currentStage: row.current_stage as number,
+    totalStages: row.total_stages as number,
+    startedAt: row.started_at as number,
+    completedAt: row.completed_at ? Number(row.completed_at) : null,
+    stages: [],
+  };
+}
+
+/**
+ * List active executions.
+ */
+export function listActiveExecutions(db: DatabaseSync): WorkflowExecution[] {
+  const rows = db.prepare(`SELECT * FROM workflow_executions WHERE status IN ('running', 'failed')`).all();
+  return (rows as any[]).map((row) => ({
+    id: row.id as string,
+    workflowId: row.workflow_id as string,
+    status: row.status as WorkflowExecution['status'],
+    currentStage: row.current_stage as number,
+    totalStages: row.total_stages as number,
+    startedAt: row.started_at as number,
+    completedAt: row.completed_at ? Number(row.completed_at) : null,
+    stages: [],
+  }));
+}
+
+/**
+ * Cancel an execution.
+ */
+export function cancelExecution(db: DatabaseSync, id: string): boolean {
+  const stmt = db.prepare(`UPDATE workflow_executions SET status = 'cancelled' WHERE id = ?`);
+  const result = stmt.run(id);
+  return result.changes > 0;
+}
+
+/**
+ * Delete an execution and its stages.
+ */
+export function deleteExecution(db: DatabaseSync, id: string): boolean {
+  const stagesStmt = db.prepare(`DELETE FROM execution_stages WHERE execution_id = ?`);
+  stagesStmt.run(id);
+  
+  const execStmt = db.prepare(`DELETE FROM workflow_executions WHERE id = ?`);
+  const result = execStmt.run(id);
+  return result.changes > 0;
 }

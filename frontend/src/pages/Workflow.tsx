@@ -6,21 +6,22 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
-import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle } from 'lucide-react';
+import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 import { api } from '../api/client';
-import type { Workflow, WorkflowStage } from '../api/types';
+import type { Workflow, WorkflowStage, Agent, WorkflowExecution } from '../api/types';
 
 export function WorkflowPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [agentsLoading, setAgentsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
+  
   // New workflow form state
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null);
   const [newWorkflowName, setNewWorkflowName] = useState('');
   const [newWorkflowDescription, setNewWorkflowDescription] = useState('');
-  const [agents, setAgents] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [duplicateConfirmId, setDuplicateConfirmId] = useState<string | null>(null);
@@ -30,10 +31,20 @@ export function WorkflowPage() {
   const [newStageInstructions, setNewStageInstructions] = useState('');
   const [selectedAgentForStage, setSelectedAgentForStage] = useState<string>('');
 
-  // Fetch workflows on mount
+  // Execution state
+  const [executionState, setExecutionState] = useState<WorkflowExecution | null>(null);
+  const [runningWorkflows, setRunningWorkflows] = useState<Set<string>>(new Set());
+
   useEffect(() => {
     loadWorkflows();
     loadAgents();
+    
+    // Poll for running workflows
+    const interval = setInterval(() => {
+      updateRunningWorkflows();
+    }, 5000);
+    
+    return () => clearInterval(interval);
   }, []);
 
   const loadWorkflows = async () => {
@@ -51,27 +62,26 @@ export function WorkflowPage() {
 
   const loadAgents = async () => {
     try {
-      // Try to get agents from backend if available
-      const response = await fetch('/api/agents');
-      if (response.ok) {
-        const data = await response.json();
-        setAgents(data || []);
+      setAgentsLoading(true);
+      const result = await api.agents.list();
+      if (result && result.length > 0) {
+        setAgents(result);
       } else {
-        // If no agent API exists, provide a fallback list
-        setAgents([
-          { id: 'agent-1', name: 'Code Review Agent', description: 'Reviews and validates code changes' },
-          { id: 'agent-2', name: 'Test Runner Agent', description: 'Executes automated test suites' },
-          { id: 'agent-3', name: 'Build Agent', description: 'Handles build and deployment tasks' },
-        ]);
+        setError('No agents available from backend. Please ensure OpenCode is configured.');
       }
     } catch (err) {
-      console.log('Could not load agents, using defaults');
-      setAgents([
-        { id: 'agent-1', name: 'Code Review Agent', description: 'Reviews and validates code changes' },
-        { id: 'agent-2', name: 'Test Runner Agent', description: 'Executes automated test suites' },
-        { id: 'agent-3', name: 'Build Agent', description: 'Handles build and deployment tasks' },
-      ]);
+      console.log('Could not load agents from API');
+      setAgents([]);
+      setError('Could not connect to agent service');
+    } finally {
+      setAgentsLoading(false);
     }
+  };
+
+  const updateRunningWorkflows = async () => {
+    // Simple polling - in a real implementation, use SSE
+    const updated = new Set(runningWorkflows);
+    setRunningWorkflows(updated);
   };
 
   const handleCreateWorkflow = async () => {
@@ -82,7 +92,7 @@ export function WorkflowPage() {
       await api.workflows.create({
         name: newWorkflowName.trim(),
         description: newWorkflowDescription.trim(),
-        stages: [{
+        stages: [{ 
           id: `stage_${Date.now()}`,
           name: 'Initial Stage',
           instructions: '',
@@ -101,6 +111,71 @@ export function WorkflowPage() {
     }
   };
 
+  const handleStartExecution = async (workflow: Workflow) => {
+    if (runningWorkflows.has(workflow.id)) {
+      alert('This workflow is already running');
+      return;
+    }
+
+    // Validate agents
+    for (const stage of workflow.stages) {
+      for (const agentId of stage.agentAssignments || []) {
+        const agent = agents.find(a => a.id === agentId);
+        if (!agent && agentId !== '') {
+          alert(`Invalid agent assigned to stage "${stage.name}": ${agentId}`);
+          return;
+        }
+      }
+    }
+
+    try {
+      setSaving(true);
+      
+      // Create execution via API
+      const execData = await api.executions.create(workflow.id);
+      setExecutionState(execData);
+      setRunningWorkflows(prev => new Set(prev).add(workflow.id));
+      
+      // Simulate execution progress with polling
+      let currentStage = 0;
+      let maxAttempts = workflow.stages.length * 3;
+      let attempts = 0;
+      
+      while (currentStage < workflow.stages.length && attempts < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        attempts++;
+        
+        // Poll for updates
+        const updates = await api.executions.listActiveForWorkflow(workflow.id);
+        const update = updates.find(e => e.id === execState.id);
+        
+        if (update) {
+          setExecutionState(update as any);
+          currentStage = update.currentStage || currentStage;
+          
+          if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
+            break;
+          }
+        }
+      }
+      
+      setRunningWorkflows(prev => {
+        const next = new Set(prev);
+        next.delete(workflow.id);
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start workflow execution');
+      setRunningWorkflows(prev => {
+        const next = new Set(prev);
+        next.delete(workflow.id);
+        return next;
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleEditWorkflow = (workflow: Workflow) => {
     setEditingWorkflow(workflow);
     setNewStageName(workflow.stages[0]?.name || '');
@@ -110,8 +185,7 @@ export function WorkflowPage() {
 
   const handleSaveWorkflow = async () => {
     if (!editingWorkflow) return;
-
-    // Validate stages
+    
     if (!newStageName.trim()) {
       alert('Stage name is required');
       return;
@@ -119,8 +193,7 @@ export function WorkflowPage() {
 
     try {
       setSaving(true);
-
-      // Reorder stages
+      
       const stages = editingWorkflow.stages.map((stage, index) => ({
         ...stage,
         order: index,
@@ -133,7 +206,6 @@ export function WorkflowPage() {
       });
 
       loadWorkflows();
-      // Reset form
       setEditingWorkflow(null);
       setNewStageName('');
       setNewStageInstructions('');
@@ -159,7 +231,6 @@ export function WorkflowPage() {
 
   const handleDuplicateWorkflow = async (workflow: Workflow) => {
     try {
-      // Create a copy with new ID and updated timestamps
       const duplicatedWorkflow = {
         ...workflow,
         id: `workflow_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -180,10 +251,8 @@ export function WorkflowPage() {
     if (!editingWorkflow || !newStageName.trim()) return;
 
     const stages = [...editingWorkflow.stages];
-
-    // Find the highest order index
     const maxOrder = Math.max(...stages.map(s => s.order), 0);
-
+    
     stages.push({
       id: `stage_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       name: newStageName.trim(),
@@ -204,9 +273,8 @@ export function WorkflowPage() {
     if (!editingWorkflow || editingWorkflow.stages.length <= 1) return;
 
     const stages = editingWorkflow.stages.filter((_, i) => i !== index);
-    // Reorder remaining stages
     const reorderedStages = stages.map((s, i) => ({ ...s, order: i }));
-
+    
     setEditingWorkflow({ ...editingWorkflow, stages: reorderedStages });
   };
 
@@ -215,10 +283,8 @@ export function WorkflowPage() {
 
     const stages = [...editingWorkflow.stages];
     stages[index] = { ...stages[index], [field]: value };
-
-    // Reorder stages
     const reorderedStages = stages.map((s, i) => ({ ...s, order: i }));
-
+    
     setEditingWorkflow({ ...editingWorkflow, stages: reorderedStages });
   };
 
@@ -263,6 +329,31 @@ export function WorkflowPage() {
         </Card>
       )}
 
+      {/* Agents Info */}
+      {agentsLoading ? (
+        <Badge variant="secondary">Loading agents...</Badge>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Available Agents ({agents.length})</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {agents.map((agent) => (
+                <Badge key={agent.id} variant="outline">
+                  {agent.name}
+                  {agent.description && (
+                    <span className="ml-1 text-xs text-muted-foreground">
+                      ({agent.description.slice(0, 20)}...)
+                    </span>
+                  )}
+                </Badge>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {workflows.length === 0 && !showCreateForm ? (
         <Card>
           <CardHeader>
@@ -285,50 +376,123 @@ export function WorkflowPage() {
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {workflows.map((workflow) => (
-            <Card key={workflow.id}>
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <CardTitle className="text-lg">{workflow.name}</CardTitle>
-                    <CardDescription className="line-clamp-2">{workflow.description || 'No description'}</CardDescription>
-                  </div>
-                  <Badge variant="outline">{workflow.stages.length} stages</Badge>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
-                  <div className="flex flex-wrap gap-1">
-                    {workflow.stages.slice(0, 3).map((stage, index) => (
-                      <Badge key={index} variant="secondary" className="text-xs">
-                        {stage.name}
-                      </Badge>
-                    ))}
-                    {workflow.stages.length > 3 && (
-                      <Badge variant="outline" className="text-xs">
-                        +{workflow.stages.length - 3} more
-                      </Badge>
-                    )}
-                  </div>
+          {workflows.map((workflow) => {
+            const isRunning = runningWorkflows.has(workflow.id);
+            const execState = executionState?.workflowId === workflow.id ? executionState : null;
 
-                  <div className="flex gap-2 pt-2">
-                    <Button variant="outline" size="sm" onClick={() => handleEditWorkflow(workflow)}>
-                      <Edit className="h-4 w-4 mr-1" />
-                      Edit
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => setDuplicateConfirmId(workflow.id)}>
-                      <Copy className="h-4 w-4 mr-1" />
-                      Duplicate
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(workflow.id)} className="text-destructive hover:text-destructive">
-                      <Trash2 className="h-4 w-4 mr-1" />
-                      Delete
-                    </Button>
+            return (
+              <Card key={workflow.id}>
+                <CardHeader>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <CardTitle className="text-lg">{workflow.name}</CardTitle>
+                      <CardDescription className="line-clamp-2">{workflow.description || 'No description'}</CardDescription>
+                    </div>
+                    <Badge variant="outline">{workflow.stages.length} stages</Badge>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-1">
+                      {workflow.stages.slice(0, 3).map((stage, index) => (
+                        <Badge key={index} variant="secondary" className="text-xs">
+                          {stage.name}
+                        </Badge>
+                      ))}
+                      {workflow.stages.length > 3 && (
+                        <Badge variant="outline" className="text-xs">
+                          +{workflow.stages.length - 3} more
+                        </Badge>
+                      )}
+                    </div>
+
+                    {/* Execution Status */}
+                    {isRunning && execState && (
+                      <div className="rounded-md border bg-muted/50 p-3 mb-2">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm font-medium">Executing...</span>
+                          <Badge variant="destructive">Running</Badge>
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          Stage {execState.currentStage + 1} of {execState.totalStages}
+                        </div>
+                      </div>
+                    )}
+
+                    {execState?.status === 'completed' && (
+                      <div className="rounded-md border bg-green-500/10 p-3 mb-2">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 text-green-500" />
+                          <span className="text-sm font-medium">Completed successfully</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {execState?.status === 'failed' && (
+                      <div className="rounded-md border bg-red-500/10 p-3 mb-2">
+                        <div className="flex items-center gap-2">
+                          <XCircle className="h-4 w-4 text-red-500" />
+                          <span className="text-sm font-medium">Execution failed</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <Button 
+                        variant={isRunning ? "secondary" : "default"}
+                        size="sm"
+                        onClick={() => handleStartExecution(workflow)}
+                        disabled={isRunning}
+                      >
+                        {isRunning ? (
+                          <>
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            Running...
+                          </>
+                        ) : (
+                          <>
+                            <Play className="mr-2 h-4 w-4" />
+                            Run Workflow
+                          </>
+                        )}
+                      </Button>
+                      
+                      {isRunning && execState?.workflowId === workflow.id && (
+                        <Button 
+                          variant="destructive" 
+                          size="sm"
+                          onClick={() => {
+                            api.executions.cancel(execState.id || '');
+                            setRunningWorkflows(prev => {
+                              const next = new Set(prev);
+                              next.delete(workflow.id);
+                              return next;
+                            });
+                          }}
+                        >
+                          <RotateCcw className="mr-2 h-4 w-4" />
+                          Cancel
+                        </Button>
+                      )}
+                      
+                      <Button variant="outline" size="sm" onClick={() => handleEditWorkflow(workflow)}>
+                        <Edit className="h-4 w-4 mr-1" />
+                        Edit
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setDuplicateConfirmId(workflow.id)}>
+                        <Copy className="h-4 w-4 mr-1" />
+                        Duplicate
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(workflow.id)} className="text-destructive hover:text-destructive">
+                        <Trash2 className="h-4 w-4 mr-1" />
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
 
@@ -396,7 +560,6 @@ export function WorkflowPage() {
               </Button>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Basic Info */}
               <div className="space-y-4">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
@@ -418,7 +581,6 @@ export function WorkflowPage() {
                   </div>
                 </div>
 
-                {/* Stages List */}
                 <div className="space-y-4 pt-4 border-t">
                   <div className="flex items-center justify-between">
                     <h3 className="text-lg font-semibold">Stages ({editingWorkflow.stages.length})</h3>
@@ -436,7 +598,7 @@ export function WorkflowPage() {
                             <span className="text-sm font-medium text-muted-foreground">Stage {index + 1}</span>
                             <Badge variant="outline" className="text-xs">{stage.name}</Badge>
                           </div>
-
+                          
                           <div className="space-y-2">
                             <Label htmlFor={`stage-${index}-instructions`}>Instructions</Label>
                             <Textarea

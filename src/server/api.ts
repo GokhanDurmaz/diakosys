@@ -21,7 +21,7 @@ import { TaskStore } from "../store.ts";
 import { TASK_STATES } from "../types.ts";
 import { resolveConfig } from "../config.ts";
 import { DiscoveryRunStore } from "../discovery.ts";
-import { createWorkflowsTable, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow, validateWorkflow, validateWorkflowInput } from "../workflow.ts";
+import { createWorkflowsTable, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow, validateWorkflow, validateWorkflowInput, discoverAvailableAgents, createExecutionTables, listActiveExecutions, createExecution } from "../workflow.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -504,6 +504,27 @@ export async function createApiServer(
     }
   });
 
+  server.get("/api/agents", async (_request, reply) => {
+    try {
+      const result = await discoverAvailableAgents();
+      if (!result.success || !result.agents) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: result.error || "No agents available",
+        });
+      }
+      return reply.send(result.agents);
+    } catch (err) {
+      console.error("[API] Error discovering agents:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
   server.post("/api/workflows", async (request: FastifyRequest<{ Body: Omit<Workflow, "id" | "createdAt" | "updatedAt"> }>, reply) => {
     try {
       const body = request.body;
@@ -619,6 +640,56 @@ export async function createApiServer(
       return reply.status(204).send();
     } catch (err) {
       console.error("[API] Error deleting workflow:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Workflow Execution endpoints
+  interface WorkflowExecutionView {
+    id: string;
+    workflowId: string;
+    status: string;
+    currentStage: number;
+    totalStages: number;
+    startedAt: number;
+    completedAt: number | null;
+    stages: Array<{ stageIndex: number; status: string; agentAssignments?: string[]; error?: string }>;
+  }
+
+  server.get("/api/workflows/:id/executions", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const execs = listActiveExecutions(db).filter((e: any) => e.workflowId === request.params.id);
+      return reply.send(execs);
+    } catch (err) {
+      console.error("[API] Error listing executions:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.post("/api/workflows/:id/execute", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const workflow = getWorkflow(db, request.params.id);
+      
+      if (!workflow) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found`,
+        });
+      }
+
+      const execution = createExecution(db, workflow);
+      return reply.status(201).send(execution);
+    } catch (err) {
+      console.error("[API] Error creating execution:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
         statusCode: 500,
         error: "Internal Server Error",

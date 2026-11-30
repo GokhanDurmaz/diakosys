@@ -173,27 +173,56 @@ export const api = {
       const response = await request<any[]>('/workflows');
       return response;
     },
-
+    
     get: async (id: string): Promise<any> => {
       return request<any>(`/workflows/${encodeURIComponent(id)}`);
     },
-
+    
     create: async (data: any): Promise<any> => {
       return request<any>('/workflows', {
         method: 'POST',
         body: JSON.stringify(data),
       });
     },
-
+    
     update: async (id: string, data: Partial<any>): Promise<any> => {
       return request<any>(`/workflows/${encodeURIComponent(id)}`, {
         method: 'PUT',
         body: JSON.stringify(data),
       });
     },
-
+    
     delete: async (id: string): Promise<void> => {
       return request<void>(`/workflows/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    },
+  },
+  
+  agents: {
+    list: async (): Promise<Agent[]> => {
+      const response = await request<Agent[]>('/agents');
+      return response;
+    },
+  },
+  
+  executions: {
+    listActiveForWorkflow: async (workflowId: string): Promise<any[]> => {
+      return request<any[]>(`/workflows/${encodeURIComponent(workflowId)}/executions`);
+    },
+    
+    create: async (workflowId: string): Promise<any> => {
+      return request<any>(`/workflows/${encodeURIComponent(workflowId)}/execute`, {
+        method: 'POST',
+      });
+    },
+    
+    get: async (id: string): Promise<any> => {
+      return request<any>(`/api/executions/${encodeURIComponent(id)}`);
+    },
+    
+    cancel: async (id: string): Promise<void> => {
+      return request<void>(`/api/executions/${encodeURIComponent(id)}/cancel`, {
         method: 'DELETE',
       });
     },
