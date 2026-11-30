@@ -21,6 +21,7 @@ import { TaskStore } from "../store.ts";
 import { TASK_STATES } from "../types.ts";
 import { resolveConfig } from "../config.ts";
 import { DiscoveryRunStore } from "../discovery.ts";
+import { createWorkflowsTable, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow, validateWorkflow, validateWorkflowInput } from "../workflow.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -57,6 +58,25 @@ interface TaskUpdateBody {
   description?: string;
   status?: (typeof TASK_STATES)[number];
   state?: (typeof TASK_STATES)[number];
+}
+
+interface WorkflowStage {
+  id: string;
+  name: string;
+  description?: string;
+  instructions?: string;
+  agentAssignments: string[];
+  conditions?: Record<string, unknown>;
+  order: number;
+}
+
+interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  stages: WorkflowStage[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 interface ExecutionSummary {
@@ -100,6 +120,9 @@ export async function createApiServer(
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     db = openDatabase(dbPath);
     applyMigrations(db);
+
+    // Initialize workflows table
+    createWorkflowsTable(db);
 
     // Initialize event bus with persistent storage
     initEventBus(db);
@@ -458,6 +481,144 @@ export async function createApiServer(
 
       return reply.status(204).send();
     } catch (err) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Workflow endpoints
+  server.get("/api/workflows", async (_request, reply) => {
+    try {
+      const workflows = listWorkflows(db);
+      return reply.send(workflows);
+    } catch (err) {
+      console.error("[API] Error listing workflows:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.post("/api/workflows", async (request: FastifyRequest<{ Body: Omit<Workflow, "id" | "createdAt" | "updatedAt"> }>, reply) => {
+    try {
+      const body = request.body;
+
+      // Validate
+      const validation = validateWorkflowInput(body);
+      if (!validation.valid) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Invalid workflow definition",
+          details: validation.errors,
+        });
+      }
+
+      const workflow = createWorkflow(db, {
+        ...body as any,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      return reply.status(201).send(workflow);
+    } catch (err) {
+      console.error("[API] Error creating workflow:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.get("/api/workflows/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const workflow = getWorkflow(db, request.params.id);
+
+      if (!workflow) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found`,
+        });
+      }
+
+      return reply.send(workflow);
+    } catch (err) {
+      console.error("[API] Error getting workflow:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.put("/api/workflows/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: Partial<Workflow> }>, reply) => {
+    try {
+      const body = request.body;
+      const currentWorkflow = getWorkflow(db, request.params.id);
+
+      if (!currentWorkflow) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found`,
+        });
+      }
+
+      // Merge with existing data
+      const updatedWorkflow = {
+        ...currentWorkflow,
+        ...body,
+        id: currentWorkflow.id,
+        stages: (body.stages || currentWorkflow.stages).map((stage, index) => ({
+          ...stage,
+          order: stage.order ?? index,
+        })),
+      };
+
+      const validation = validateWorkflow(updatedWorkflow);
+      if (!validation.valid) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Invalid workflow definition",
+          details: validation.errors,
+        });
+      }
+
+      const result = updateWorkflow(db, updatedWorkflow as any);
+      return reply.send(result);
+    } catch (err) {
+      console.error("[API] Error updating workflow:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.delete("/api/workflows/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const deleted = deleteWorkflow(db, request.params.id);
+
+      if (!deleted) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found`,
+        });
+      }
+
+      return reply.status(204).send();
+    } catch (err) {
+      console.error("[API] Error deleting workflow:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
         statusCode: 500,
         error: "Internal Server Error",

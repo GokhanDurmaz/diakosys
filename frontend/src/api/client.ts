@@ -14,14 +14,14 @@ interface RequestConfig extends RequestInit {
 
 async function buildUrl(url: string, params?: Record<string, unknown>): Promise<string> {
   if (!params) return url;
-  
+
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null) {
       searchParams.append(key, String(value));
     }
   });
-  
+
   return `${url}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;
 }
 
@@ -30,7 +30,7 @@ async function request<T>(
   config: RequestConfig = {},
 ): Promise<T> {
   const url = await buildUrl(API_BASE + endpoint, config.params as Record<string, unknown>);
-  
+
   const response = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
@@ -38,18 +38,18 @@ async function request<T>(
     },
     ...config,
   });
-  
+
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ message: 'Request failed' }));
     throw new ApiError(errorData);
   }
-  
+
   return response.json();
 }
 
 export class ApiError extends Error {
   statusCode?: number;
-  
+
   constructor(data: { message: string; statusCode?: number }) {
     super(data.message);
     this.name = 'ApiError';
@@ -132,31 +132,31 @@ export const api = {
       };
     },
   },
-  
+
   tasks: {
-    list: (params?: any) => 
+    list: (params?: any) =>
       request<PaginatedList<Task>>('/tasks', { params }),
-    
+
     get: (id: string) => request<Task>(`/tasks/${encodeURIComponent(id)}`),
-    
+
     create: (data: { title: string; description?: string; priority?: number; state?: TaskState }) =>
       request<Task>('/tasks', {
         method: 'POST',
         body: JSON.stringify(data),
       }),
-    
+
     update: (id: string, data: Partial<Task>) =>
       request<Task>(`/tasks/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify(data),
       }),
-    
+
     delete: (id: string) =>
       request<void>(`/tasks/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
   },
-  
+
   executions: {
     list: async (): Promise<ExecutionSummaryView[]> => {
       const runs = await request<ExecutionApiResponse[]>('/executions');
@@ -165,6 +165,37 @@ export const api = {
     get: async (id: string): Promise<ExecutionSummaryView> => {
       const run = await request<ExecutionApiResponse>(`/executions/${encodeURIComponent(id)}`);
       return mapExecution(run);
+    },
+  },
+
+  workflows: {
+    list: async (): Promise<any[]> => {
+      const response = await request<any[]>('/workflows');
+      return response;
+    },
+
+    get: async (id: string): Promise<any> => {
+      return request<any>(`/workflows/${encodeURIComponent(id)}`);
+    },
+
+    create: async (data: any): Promise<any> => {
+      return request<any>('/workflows', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    update: async (id: string, data: Partial<any>): Promise<any> => {
+      return request<any>(`/workflows/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      });
+    },
+
+    delete: async (id: string): Promise<void> => {
+      return request<void>(`/workflows/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
     },
   },
 };

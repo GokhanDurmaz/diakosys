@@ -64,3 +64,22 @@ export interface PaginatedList<T> {
   limit: number;
   totalPages: number;
 }
+
+export interface WorkflowStage {
+  id: string;
+  name: string;
+  description?: string;
+  instructions?: string;
+  agentAssignments: string[];
+  conditions?: Record<string, unknown>;
+  order: number;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description: string;
+  stages: WorkflowStage[];
+  createdAt: number;
+  updatedAt: number;
+}
