@@ -3,7 +3,7 @@ import type { TaskStore } from "./store.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { OpenCodeAdapter } from "./opencode.ts";
 import type { LifecycleLogger } from "./lifecycle.ts";
-import { claimTask } from "./queue.ts";
+import { claimTask, claimTaskById } from "./queue.ts";
 import type { CoordinatorAuthority } from "./locks.ts";
 
 export type ExecutionState = "VERIFYING" | "FAILED";
@@ -62,7 +62,55 @@ export async function executeNext(
     options.lifecycle?.error("execute", "claim", "claim blocked by coordinator lock loss");
     return { task: undefined as unknown as Task, output: "", state: "coordinator-disowned" };
   }
-  const { task, lease } = disposition;
+  return executeClaimedTask(db, store, adapter, disposition.task, disposition.lease, options);
+}
+
+/** Targeted execution either runs exactly the named task or reports why it could not. */
+export type TargetedExecutionOutcome =
+  | ExecutionOutcome
+  | { state: "not-ready"; taskId: string }
+  | { state: "not-found"; taskId: string };
+
+/**
+ * Execute exactly one named task through the same execution core as
+ * {@link executeNext}. Unlike the queue-wide claim this can never select a
+ * different READY task, so a workflow stage task is provably the task the
+ * adapter runs.
+ */
+export async function executeTask(
+  db: DatabaseSync,
+  store: TaskStore,
+  adapter: OpenCodeAdapter,
+  taskId: string,
+  options: ExecutionOptions,
+): Promise<TargetedExecutionOutcome> {
+  const disposition = claimTaskById(db, taskId, {
+    coordinator: options.coordinator,
+    taskLeaseTtlMs: options.taskLeaseTtlMs,
+  });
+  if (disposition.status === "not-found") {
+    options.lifecycle?.error("execute", "claim", `targeted task ${taskId} not found`);
+    return { state: "not-found", taskId };
+  }
+  if (disposition.status === "not-ready") {
+    options.lifecycle?.error("execute", "claim", `targeted task ${taskId} is not claimable (already claimed or not READY)`);
+    return { state: "not-ready", taskId };
+  }
+  if (disposition.status === "coordinator-disowned") {
+    options.lifecycle?.error("execute", "claim", "claim blocked by coordinator lock loss");
+    return { task: undefined as unknown as Task, output: "", state: "coordinator-disowned" };
+  }
+  return executeClaimedTask(db, store, adapter, disposition.task, disposition.lease, options);
+}
+
+async function executeClaimedTask(
+  db: DatabaseSync,
+  store: TaskStore,
+  adapter: OpenCodeAdapter,
+  task: Task,
+  lease: { owner: string; execGen: number; ttlMs: number },
+  options: ExecutionOptions,
+): Promise<ExecutionOutcome> {
   const authority = { owner: lease.owner, execGen: lease.execGen };
   // The claim itself is a real state transition: READY → IN_PROGRESS.
   options.lifecycle?.transition("execute", task.id, "READY", "IN_PROGRESS", "queue claim");

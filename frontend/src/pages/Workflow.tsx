@@ -6,9 +6,22 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
-import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, CheckCircle2, XCircle } from 'lucide-react';
+import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Workflow, WorkflowStage, Agent, WorkflowExecution } from '../api/types';
+import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage } from '../api/types';
+
+function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
+  switch (status) {
+    case 'success':
+      return 'success' as const;
+    case 'failed':
+      return 'destructive' as const;
+    case 'running':
+      return 'info' as const;
+    default:
+      return 'secondary' as const;
+  }
+}
 
 export function WorkflowPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
@@ -31,20 +44,13 @@ export function WorkflowPage() {
   const [newStageInstructions, setNewStageInstructions] = useState('');
   const [selectedAgentForStage, setSelectedAgentForStage] = useState<string>('');
 
-  // Execution state
-  const [executionState, setExecutionState] = useState<WorkflowExecution | null>(null);
-  const [runningWorkflows, setRunningWorkflows] = useState<Set<string>>(new Set());
+  // Execution state, keyed by workflow id
+  const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
+  const [startingWorkflows, setStartingWorkflows] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     loadWorkflows();
     loadAgents();
-    
-    // Poll for running workflows
-    const interval = setInterval(() => {
-      updateRunningWorkflows();
-    }, 5000);
-    
-    return () => clearInterval(interval);
   }, []);
 
   const loadWorkflows = async () => {
@@ -78,11 +84,77 @@ export function WorkflowPage() {
     }
   };
 
-  const updateRunningWorkflows = async () => {
-    // Simple polling - in a real implementation, use SSE
-    const updated = new Set(runningWorkflows);
-    setRunningWorkflows(updated);
-  };
+  // Restore the latest persisted execution for each workflow after a reload.
+  useEffect(() => {
+    if (workflows.length === 0) return;
+    let cancelled = false;
+
+    const restoreLatestExecutions = async () => {
+      const results = await Promise.all(
+        workflows.map(async (workflow) => {
+          try {
+            const executions = await api.workflowExecutions.list(workflow.id);
+            return [workflow.id, executions[0]] as const;
+          } catch {
+            return [workflow.id, undefined] as const;
+          }
+        }),
+      );
+      if (cancelled) return;
+
+      const latest: Record<string, WorkflowExecution> = {};
+      for (const [workflowId, execution] of results) {
+        if (!execution) continue;
+        latest[workflowId] = execution;
+      }
+      setExecutionStates((prev) => ({ ...prev, ...latest }));
+    };
+
+    void restoreLatestExecutions();
+    return () => {
+      cancelled = true;
+    };
+  }, [workflows]);
+
+  const runningExecutionKey = Object.entries(executionStates)
+    .filter(([, execution]) => execution.status === 'running')
+    .map(([workflowId, execution]) => `${workflowId}:${execution.id}`)
+    .sort()
+    .join(',');
+
+  // Poll the real persisted execution detail while any execution is running.
+  useEffect(() => {
+    if (!runningExecutionKey) return;
+    const targets = runningExecutionKey.split(',').map((entry) => {
+      const separator = entry.indexOf(':');
+      return {
+        workflowId: entry.slice(0, separator),
+        executionId: entry.slice(separator + 1),
+      };
+    });
+    let cancelled = false;
+
+    const poll = async () => {
+      await Promise.all(
+        targets.map(async ({ workflowId, executionId }) => {
+          try {
+            const next = await api.workflowExecutions.get(workflowId, executionId);
+            if (cancelled) return;
+            setExecutionStates((prev) => ({ ...prev, [workflowId]: next }));
+          } catch {
+            // Transient read failure: keep the last persisted view and retry.
+          }
+        }),
+      );
+    };
+
+    void poll();
+    const interval = setInterval(() => void poll(), 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [runningExecutionKey]);
 
   const handleCreateWorkflow = async () => {
     if (!newWorkflowName.trim()) return;
@@ -111,17 +183,33 @@ export function WorkflowPage() {
     }
   };
 
+  const refreshLatestExecution = async (workflowId: string) => {
+    try {
+      const executions = await api.workflowExecutions.list(workflowId);
+      const latest = executions[0];
+      if (latest) {
+        setExecutionStates((prev) => ({ ...prev, [workflowId]: latest }));
+      }
+    } catch {
+      // The original request error is already displayed.
+    }
+  };
+
   const handleStartExecution = async (workflow: Workflow) => {
-    if (runningWorkflows.has(workflow.id)) {
+    if (startingWorkflows.has(workflow.id) || executionStates[workflow.id]?.status === 'running') {
       alert('This workflow is already running');
       return;
     }
 
-    // Validate agents
+    // Validate agents before asking the server to start.
     for (const stage of workflow.stages) {
-      for (const agentId of stage.agentAssignments || []) {
+      if (!stage.agentAssignments || stage.agentAssignments.length === 0) {
+        alert(`Stage "${stage.name}" has no agent assigned`);
+        return;
+      }
+      for (const agentId of stage.agentAssignments) {
         const agent = agents.find(a => a.id === agentId);
-        if (!agent && agentId !== '') {
+        if (!agent) {
           alert(`Invalid agent assigned to stage "${stage.name}": ${agentId}`);
           return;
         }
@@ -129,50 +217,34 @@ export function WorkflowPage() {
     }
 
     try {
-      setSaving(true);
-      
-      // Create execution via API
-      const execData = await api.executions.create(workflow.id);
-      setExecutionState(execData);
-      setRunningWorkflows(prev => new Set(prev).add(workflow.id));
-      
-      // Simulate execution progress with polling
-      let currentStage = 0;
-      let maxAttempts = workflow.stages.length * 3;
-      let attempts = 0;
-      
-      while (currentStage < workflow.stages.length && attempts < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        attempts++;
-        
-        // Poll for updates
-        const updates = await api.executions.listActiveForWorkflow(workflow.id);
-        const update = updates.find(e => e.id === execState.id);
-        
-        if (update) {
-          setExecutionState(update as any);
-          currentStage = update.currentStage || currentStage;
-          
-          if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
-            break;
-          }
-        }
-      }
-      
-      setRunningWorkflows(prev => {
-        const next = new Set(prev);
-        next.delete(workflow.id);
-        return next;
-      });
+      setError(null);
+      setStartingWorkflows(prev => new Set(prev).add(workflow.id));
+
+      const execution = await api.workflowExecutions.start(workflow.id);
+      setExecutionStates(prev => ({ ...prev, [workflow.id]: execution }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start workflow execution');
-      setRunningWorkflows(prev => {
+      // A startup failure is persisted as a failed execution; show it if so.
+      await refreshLatestExecution(workflow.id);
+    } finally {
+      setStartingWorkflows(prev => {
         const next = new Set(prev);
         next.delete(workflow.id);
         return next;
       });
-    } finally {
-      setSaving(false);
+    }
+  };
+
+  const handleCancelExecution = async (workflow: Workflow) => {
+    const execution = executionStates[workflow.id];
+    if (!execution || execution.status !== 'running') return;
+
+    try {
+      const updated = await api.workflowExecutions.cancel(workflow.id, execution.id);
+      setExecutionStates(prev => ({ ...prev, [workflow.id]: updated }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel workflow execution');
+      await refreshLatestExecution(workflow.id);
     }
   };
 
@@ -377,8 +449,10 @@ export function WorkflowPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {workflows.map((workflow) => {
-            const isRunning = runningWorkflows.has(workflow.id);
-            const execState = executionState?.workflowId === workflow.id ? executionState : null;
+            const execState = executionStates[workflow.id];
+            const isStarting = startingWorkflows.has(workflow.id);
+            const isRunning = execState?.status === 'running';
+            const orderedStages = [...workflow.stages].sort((a, b) => a.order - b.order);
 
             return (
               <Card key={workflow.id}>
@@ -407,44 +481,97 @@ export function WorkflowPage() {
                     </div>
 
                     {/* Execution Status */}
-                    {isRunning && execState && (
-                      <div className="rounded-md border bg-muted/50 p-3 mb-2">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm font-medium">Executing...</span>
-                          <Badge variant="destructive">Running</Badge>
+                    {execState && (
+                      <div
+                        className={`rounded-md border p-3 mb-2 ${
+                          execState.status === 'completed'
+                            ? 'bg-green-500/10'
+                            : execState.status === 'failed'
+                              ? 'bg-red-500/10'
+                              : 'bg-muted/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-sm font-medium">
+                            {execState.status === 'running'
+                              ? 'Executing...'
+                              : execState.status === 'completed'
+                                ? 'Completed successfully'
+                                : execState.status === 'failed'
+                                  ? 'Execution failed'
+                                  : 'Execution cancelled'}
+                          </span>
+                          <Badge
+                            variant={
+                              execState.status === 'completed'
+                                ? 'success'
+                                : execState.status === 'failed'
+                                  ? 'destructive'
+                                  : execState.status === 'running'
+                                    ? 'info'
+                                    : 'secondary'
+                            }
+                          >
+                            {execState.status}
+                          </Badge>
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          Stage {execState.currentStage + 1} of {execState.totalStages}
-                        </div>
-                      </div>
-                    )}
 
-                    {execState?.status === 'completed' && (
-                      <div className="rounded-md border bg-green-500/10 p-3 mb-2">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 text-green-500" />
-                          <span className="text-sm font-medium">Completed successfully</span>
-                        </div>
-                      </div>
-                    )}
+                        {execState.error && (
+                          <p className="mb-2 whitespace-pre-wrap text-xs text-red-600 dark:text-red-400">
+                            {execState.error}
+                          </p>
+                        )}
 
-                    {execState?.status === 'failed' && (
-                      <div className="rounded-md border bg-red-500/10 p-3 mb-2">
-                        <div className="flex items-center gap-2">
-                          <XCircle className="h-4 w-4 text-red-500" />
-                          <span className="text-sm font-medium">Execution failed</span>
+                        <div className="space-y-2">
+                          {execState.stages.map((stage) => {
+                            const stageDefinition = orderedStages[stage.stageIndex];
+                            return (
+                              <div key={stage.stageIndex} className="rounded border bg-background/60 p-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-medium">
+                                    Stage {stage.stageIndex + 1}
+                                    {stageDefinition ? `: ${stageDefinition.name}` : ''}
+                                  </span>
+                                  <Badge variant={stageBadgeVariant(stage.status)} className="text-[10px]">
+                                    {stage.status}
+                                  </Badge>
+                                </div>
+                                {stage.error && (
+                                  <p className="mt-1 whitespace-pre-wrap text-xs text-red-600 dark:text-red-400">
+                                    {stage.error}
+                                  </p>
+                                )}
+                                {stage.output && (
+                                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-muted/60 p-2 text-xs">
+                                    {stage.output}
+                                  </pre>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          {execState.status === 'running'
+                            ? `Stage ${Math.min(execState.currentStage + 1, execState.totalStages)} of ${execState.totalStages}`
+                            : `${execState.currentStage} of ${execState.totalStages} stages completed`}
                         </div>
                       </div>
                     )}
 
                     <div className="flex flex-wrap gap-2 pt-2">
-                      <Button 
+                      <Button
                         variant={isRunning ? "secondary" : "default"}
                         size="sm"
                         onClick={() => handleStartExecution(workflow)}
-                        disabled={isRunning}
+                        disabled={isRunning || isStarting}
                       >
-                        {isRunning ? (
+                        {isStarting ? (
+                          <>
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            Starting...
+                          </>
+                        ) : isRunning ? (
                           <>
                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                             Running...
@@ -456,19 +583,12 @@ export function WorkflowPage() {
                           </>
                         )}
                       </Button>
-                      
-                      {isRunning && execState?.workflowId === workflow.id && (
-                        <Button 
-                          variant="destructive" 
+
+                      {isRunning && execState?.status === 'running' && (
+                        <Button
+                          variant="destructive"
                           size="sm"
-                          onClick={() => {
-                            api.executions.cancel(execState.id || '');
-                            setRunningWorkflows(prev => {
-                              const next = new Set(prev);
-                              next.delete(workflow.id);
-                              return next;
-                            });
-                          }}
+                          onClick={() => handleCancelExecution(workflow)}
                         >
                           <RotateCcw className="mr-2 h-4 w-4" />
                           Cancel

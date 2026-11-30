@@ -158,3 +158,104 @@ function claimInsideTxn(db: DatabaseSync, tx: WriteTx, request: ClaimRequest): C
     lease: { owner: authority.owner, execGen: task.execGen, ttlMs: request.taskLeaseTtlMs },
   };
 }
+
+/** Outcome of a targeted claim: exactly one named task, never a different READY task. */
+export type TargetedClaimOutcome =
+  | {
+      status: "claimed";
+      task: Task;
+      lease: { owner: string; execGen: number; ttlMs: number };
+    }
+  | { status: "not-ready"; taskId: string }
+  | { status: "not-found"; taskId: string }
+  | { status: "coordinator-disowned" };
+
+/**
+ * Atomically claim one specific task by id. Unlike {@link claimTask} this never
+ * selects a different READY task, so a caller that must execute a particular
+ * task (for example a workflow stage task) can guarantee task identity.
+ *
+ * A task in BACKLOG is promoted to READY inside the same write transaction and
+ * then claimed, so the queue-wide claimer (which only selects READY) can never
+ * observe or steal it.
+ */
+export function claimTaskById(
+  db: DatabaseSync,
+  taskId: string,
+  request: ClaimRequest,
+): TargetedClaimOutcome {
+  try {
+    return withWriteTx(db, (tx) => claimByIdInsideTxn(db, tx, taskId, request));
+  } catch (err) {
+    if (err instanceof CoordinatorDisownedError) {
+      return { status: "coordinator-disowned" };
+    }
+    throw err;
+  }
+}
+
+function claimByIdInsideTxn(
+  db: DatabaseSync,
+  tx: WriteTx,
+  taskId: string,
+  request: ClaimRequest,
+): TargetedClaimOutcome {
+  const authority = request.coordinator;
+  coordinatorGuardTxn(db, tx, authority.owner, authority.generation, authority.lockTtlMs);
+
+  const existing = db.prepare("SELECT id, status FROM tasks WHERE id = ?").get(taskId) as
+    | { id: string; status: string }
+    | undefined;
+  if (existing === undefined) {
+    return { status: "not-found", taskId };
+  }
+
+  const now = tx.now();
+  if (existing.status === "BACKLOG") {
+    const promoted = db
+      .prepare(
+        `UPDATE tasks SET status = 'READY', updated_at = ?
+         WHERE id = ? AND status = 'BACKLOG' AND (lease_owner IS NULL OR lease_expires_at <= ?)`,
+      )
+      .run(now, taskId, now);
+    if (Number(promoted.changes) !== 1) {
+      return { status: "not-ready", taskId };
+    }
+    db.prepare(
+      `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
+       VALUES (?, 'transition', 'BACKLOG', 'READY', 'workflow stage claim', ?)`,
+    ).run(taskId, now);
+  }
+
+  const claimed = db
+    .prepare(
+      `UPDATE tasks
+       SET status = 'IN_PROGRESS', attempts = attempts + 1, exec_gen = exec_gen + 1,
+           lease_owner = ?, lease_expires_at = ?, updated_at = ?, last_run_at = ?
+       WHERE id = ? AND status = ? AND (lease_owner IS NULL OR lease_expires_at <= ?)`,
+    )
+    .run(
+      authority.owner,
+      now + request.taskLeaseTtlMs,
+      now,
+      now,
+      taskId,
+      QUEUE_STATE,
+      now,
+    );
+  if (Number(claimed.changes) !== 1) {
+    return { status: "not-ready", taskId };
+  }
+
+  db.prepare(
+    `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
+     VALUES (?, 'declared', ?, 'IN_PROGRESS', 'queue claim', ?)`,
+  ).run(taskId, QUEUE_STATE, now);
+  const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
+  const task = rowToTask(claimedRow) as Task;
+  return {
+    status: "claimed",
+    task,
+    lease: { owner: authority.owner, execGen: task.execGen, ttlMs: request.taskLeaseTtlMs },
+  };
+}

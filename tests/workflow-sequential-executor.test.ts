@@ -1,0 +1,824 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase, closeDatabase } from "../src/db.ts";
+import {
+  createWorkflowsTable,
+  createExecutionTables,
+  createWorkflow,
+  createExecution,
+  cancelExecution,
+} from "../src/workflow.ts";
+import {
+  executeWorkflowSequentially,
+  getStageResults,
+  getNextStageIndex,
+} from "../src/workflow-sequential-executor.ts";
+import { executeWorkflowStage, getWorkflowStageTaskId } from "../src/workflow-execution.ts";
+import { TaskStore } from "../src/store.ts";
+import { claimTask, claimTaskById } from "../src/queue.ts";
+import { MockOpenCodeAdapter } from "../src/opencode.ts";
+import type { CoordinatorAuthority } from "../src/locks.ts";
+import { eventBus } from "../src/events.ts";
+import { coordinatorAuth } from "./helpers.ts";
+
+interface Harness {
+  db: DatabaseSync;
+  store: TaskStore;
+  coordinator: CoordinatorAuthority;
+  close(): void;
+}
+
+function setup(): Harness {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-seq-"));
+  const dbPath = path.join(dir, "workflow.db");
+  const db = openDatabase(dbPath);
+  createWorkflowsTable(db);
+  createExecutionTables(db);
+  return {
+    db,
+    store: new TaskStore(db),
+    coordinator: coordinatorAuth(db),
+    close: () => {
+      closeDatabase(db);
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function makeWorkflow(
+  db: DatabaseSync,
+  opts: { id: string; name: string; stages: Array<{ id: string; name: string; instructions?: string; agent?: string }> },
+) {
+  return createWorkflow(db, {
+    id: opts.id,
+    name: opts.name,
+    description: "",
+    stages: opts.stages.map((s, index) => ({
+      id: s.id,
+      name: s.name,
+      description: "",
+      instructions: s.instructions ?? `run ${s.name}`,
+      agentAssignments: [s.agent ?? "agent-a"],
+      order: index,
+    })),
+  });
+}
+
+function executionRow(db: DatabaseSync, executionId: string) {
+  return db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(executionId) as any;
+}
+
+function stageRows(db: DatabaseSync, executionId: string, stageIndex: number) {
+  return db.prepare(
+    `SELECT * FROM execution_stages WHERE execution_id = ? AND stage_index = ? ORDER BY rowid`,
+  ).all(executionId, stageIndex) as any[];
+}
+
+function taskRow(db: DatabaseSync, taskId: string) {
+  const row = db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(taskId) as any;
+  if (!row) return row;
+  return { ...row, execution_metadata: JSON.parse(String(row.execution_metadata ?? "{}")) };
+}
+
+// ——— single-stage success ————————————————————————————————————————————————
+
+test("sequential executor: single-stage success persists actual output", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_single",
+      name: "Deploy Workflow",
+      stages: [{ id: "st_build", name: "Build", instructions: "build the app" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "built ok");
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(adapter.calls[0]?.title, "Deploy Workflow: Build");
+    assert.equal(adapter.calls[0]?.description, "build the app");
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "completed");
+    assert.equal(Number(exec.current_stage), 1);
+    assert.equal(exec.error, null);
+
+    const stages = getStageResults(h.db, execution.id);
+    assert.equal(stages.length, 1);
+    assert.equal(stages[0]?.status, "success");
+    assert.equal(stages[0]?.output, "built ok");
+    assert.ok(stages[0]?.completedAt !== undefined);
+
+    const taskId = getWorkflowStageTaskId(h.db, execution.id, 0);
+    assert.ok(taskId);
+    const task = taskRow(h.db, taskId!);
+    assert.equal(task.status, "VERIFYING");
+    assert.equal(task.execution_metadata.output, "built ok");
+  } finally {
+    h.close();
+  }
+});
+
+// ——— two-stage sequential success and ordering ——————————————————————————
+
+test("sequential executor: two stages run in order and both outputs persist", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_two",
+      name: "Pipeline",
+      stages: [
+        { id: "st_one", name: "First", instructions: "first step" },
+        { id: "st_two", name: "Second", instructions: "second step" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter((input) =>
+      input.title.endsWith("First") ? "first-output" : "second-output",
+    );
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, true);
+    assert.deepEqual(adapter.calls.map((c) => c.title), ["Pipeline: First", "Pipeline: Second"]);
+
+    const stages = getStageResults(h.db, execution.id);
+    assert.deepEqual(stages.map((s) => [s.stageIndex, s.status, s.output]), [
+      [0, "success", "first-output"],
+      [1, "success", "second-output"],
+    ]);
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "completed");
+    assert.equal(Number(exec.current_stage), 2);
+
+    const task1 = getWorkflowStageTaskId(h.db, execution.id, 0);
+    const task2 = getWorkflowStageTaskId(h.db, execution.id, 1);
+    assert.ok(task1 && task2);
+    assert.notEqual(task1, task2);
+    assert.equal(taskRow(h.db, task1!).execution_metadata.output, "first-output");
+    assert.equal(taskRow(h.db, task2!).execution_metadata.output, "second-output");
+  } finally {
+    h.close();
+  }
+});
+
+test("sequential executor: stage 2 cannot start before stage 1 result is persisted", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_order",
+      name: "Ordered",
+      stages: [
+        { id: "st_a", name: "Alpha", instructions: "alpha" },
+        { id: "st_b", name: "Beta", instructions: "beta" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const observedAtSecondCall: Array<{ status: string; output: string | null }> = [];
+    const adapter = new MockOpenCodeAdapter((input) => {
+      if (input.title.endsWith("Beta")) {
+        const row = h.db
+          .prepare(`SELECT status, output FROM execution_stages WHERE execution_id = ? AND stage_index = 0`)
+          .get(execution.id) as { status: string; output: string | null } | undefined;
+        if (row) observedAtSecondCall.push(row);
+      }
+      return input.title.endsWith("Alpha") ? "alpha-done" : "beta-done";
+    });
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(observedAtSecondCall.length, 1, "stage 2 must have run");
+    assert.equal(observedAtSecondCall[0]?.status, "success", "stage 1 was not persisted before stage 2 started");
+    assert.equal(observedAtSecondCall[0]?.output, "alpha-done");
+  } finally {
+    h.close();
+  }
+});
+
+// ——— failure semantics ———————————————————————————————————————————————————
+
+test("sequential executor: stage 1 failure prevents stage 2 and preserves the real error", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_fail",
+      name: "Failing Pipeline",
+      stages: [
+        { id: "st_fail", name: "Broken", instructions: "fail here" },
+        { id: "st_never", name: "Never", instructions: "must not run" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    let calls = 0;
+    const adapter = new MockOpenCodeAdapter(() => {
+      calls++;
+      throw new Error("agent exploded");
+    });
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("agent exploded"));
+    assert.equal(calls, 1, "stage 2 must not invoke the adapter");
+
+    const first = stageRows(h.db, execution.id, 0);
+    assert.equal(first.length, 1);
+    assert.equal(first[0].status, "failed");
+    assert.ok(String(first[0].error).includes("agent exploded"));
+
+    const second = stageRows(h.db, execution.id, 1);
+    assert.equal(second.length, 1);
+    assert.equal(second[0].status, "pending", "stage 2 must remain pending");
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "failed");
+    assert.ok(String(exec.error).includes("agent exploded"));
+    assert.equal(getNextStageIndex(h.db, execution.id), null);
+  } finally {
+    h.close();
+  }
+});
+
+// ——— task identity ———————————————————————————————————————————————————————
+
+test("sequential executor: unrelated higher-priority READY task is never executed", async () => {
+  const h = setup();
+  try {
+    // An unrelated READY task outranks the workflow task by priority.
+    const unrelated = h.store.addTask({ title: "Unrelated urgent task", priority: 1000 });
+    h.store.transition(unrelated.id, "BACKLOG");
+    h.store.transition(unrelated.id, "READY");
+
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_identity",
+      name: "Identity Workflow",
+      stages: [{ id: "st_id", name: "Only", instructions: "run only this" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "workflow output");
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, true);
+    // The adapter ran the workflow stage task, not the higher-priority READY task.
+    assert.equal(adapter.calls.length, 1);
+    assert.equal(adapter.calls[0]?.title, "Identity Workflow: Only");
+
+    const workflowTaskId = getWorkflowStageTaskId(h.db, execution.id, 0);
+    assert.ok(workflowTaskId);
+    const workflowTask = taskRow(h.db, workflowTaskId!);
+    assert.equal(workflowTask.title, "Identity Workflow: Only");
+    assert.equal(workflowTask.status, "VERIFYING");
+    assert.equal(workflowTask.execution_metadata.output, "workflow output");
+
+    const untouched = taskRow(h.db, unrelated.id);
+    assert.equal(untouched.status, "READY");
+    assert.equal(Number(untouched.attempts), 0);
+    assert.equal(untouched.lease_owner, null);
+    assert.equal(untouched.execution_metadata.output, undefined);
+  } finally {
+    h.close();
+  }
+});
+
+test("task identity: a BACKLOG stage task is invisible to the queue-wide claimer", () => {
+  const h = setup();
+  try {
+    // Workflow stage tasks are inserted in BACKLOG so the queue-wide runner
+    // (which only selects READY) cannot take them before the targeted claim.
+    const task = h.store.addTask({ title: "stage-owned task", priority: 500 });
+    h.store.transition(task.id, "BACKLOG");
+
+    const queueClaim = claimTask(h.db, { coordinator: h.coordinator, taskLeaseTtlMs: 60_000 });
+    assert.equal(queueClaim.status, "queue-empty", "a BACKLOG stage task must not be claimable by the queue");
+
+    const targeted = claimTaskById(h.db, task.id, { coordinator: h.coordinator, taskLeaseTtlMs: 60_000 });
+    assert.equal(targeted.status, "claimed");
+    if (targeted.status !== "claimed") return;
+    assert.equal(targeted.task.id, task.id);
+    assert.equal(targeted.task.status, "IN_PROGRESS");
+
+    const events = h.db
+      .prepare(
+        `SELECT event_type, from_state, to_state FROM task_events
+         WHERE task_id = ? AND from_state IN ('BACKLOG', 'READY') ORDER BY rowid`,
+      )
+      .all(task.id) as Array<{ event_type: string; from_state: string; to_state: string }>;
+    assert.deepEqual(events.map((e) => [e.event_type, e.from_state, e.to_state]), [
+      ["transition", "BACKLOG", "READY"],
+      ["declared", "READY", "IN_PROGRESS"],
+    ]);
+  } finally {
+    h.close();
+  }
+});
+
+// ——— duplicate execution ——————————————————————————————————————————————————
+
+test("sequential executor: completed execution cannot be resumed or re-executed", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_dup",
+      name: "Once",
+      stages: [{ id: "st_once", name: "Only", instructions: "once" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "done");
+
+    const first = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+    assert.equal(first.success, true);
+    assert.equal(adapter.calls.length, 1);
+
+    const second = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+    assert.equal(second.success, false);
+    assert.ok(second.error?.includes("cannot be resumed"));
+    assert.equal(adapter.calls.length, 1, "no second adapter invocation");
+
+    const mappings = h.db
+      .prepare(`SELECT COUNT(*) AS c FROM workflow_stage_tasks WHERE execution_id = ?`)
+      .get(execution.id) as { c: number };
+    assert.equal(Number(mappings.c), 1, "no second stage task was created");
+
+    const rows = stageRows(h.db, execution.id, 0);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "success");
+  } finally {
+    h.close();
+  }
+});
+
+test("sequential executor: direct duplicate stage execution is rejected", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_stage_dup",
+      name: "StageDup",
+      stages: [{ id: "st_sd", name: "Only", instructions: "once" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "done");
+
+    const first = await executeWorkflowStage(
+      h.db, h.store, adapter, execution.id, 0, workflow, h.coordinator,
+    );
+    assert.equal(first.success, true);
+
+    const second = await executeWorkflowStage(
+      h.db, h.store, adapter, execution.id, 0, workflow, h.coordinator,
+    );
+    assert.equal(second.success, false);
+    assert.ok(second.error?.includes("already executed"));
+    assert.equal(adapter.calls.length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+// ——— concurrency —————————————————————————————————————————————————————————
+
+test("sequential executor: competing executors cannot both run the same execution", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_conc",
+      name: "Concurrent",
+      stages: [
+        { id: "st_c1", name: "One", instructions: "one" },
+        { id: "st_c2", name: "Two", instructions: "two" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const slow = new MockOpenCodeAdapter(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return "slow output";
+    });
+    const competitor = new MockOpenCodeAdapter(() => "competitor output");
+
+    const [a, b] = await Promise.all([
+      executeWorkflowSequentially(h.db, h.store, slow, execution.id, workflow, h.coordinator),
+      executeWorkflowSequentially(h.db, h.store, competitor, execution.id, workflow, h.coordinator),
+    ]);
+
+    const results = [a, b];
+    const successes = results.filter((r) => r.success);
+    const failures = results.filter((r) => !r.success);
+    assert.equal(successes.length, 1, "exactly one executor may run");
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0]?.error?.includes("already being executed"));
+
+    assert.equal(slow.calls.length + competitor.calls.length, 2, "each stage ran exactly once");
+    assert.equal(competitor.calls.length, 0, "the losing executor never invoked the adapter");
+
+    const successesCount = h.db
+      .prepare(`SELECT COUNT(DISTINCT stage_index) AS c FROM execution_stages WHERE execution_id = ? AND status = 'success'`)
+      .get(execution.id) as { c: number };
+    assert.equal(Number(successesCount.c), 2);
+  } finally {
+    h.close();
+  }
+});
+
+// ——— terminal states —————————————————————————————————————————————————————
+
+test("sequential executor: failed and cancelled executions cannot resume", async () => {
+  const h = setup();
+  try {
+    const failedWorkflow = makeWorkflow(h.db, {
+      id: "wf_terminal_failed",
+      name: "TerminalFailed",
+      stages: [{ id: "st_tf", name: "Only", instructions: "fail" }],
+    });
+    const failedExecution = createExecution(h.db, failedWorkflow);
+    const failing = new MockOpenCodeAdapter(() => {
+      throw new Error("nope");
+    });
+    const failedRun = await executeWorkflowSequentially(
+      h.db, h.store, failing, failedExecution.id, failedWorkflow, h.coordinator,
+    );
+    assert.equal(failedRun.success, false);
+    assert.equal(failing.calls.length, 1);
+
+    const failedRetry = await executeWorkflowSequentially(
+      h.db, h.store, failing, failedExecution.id, failedWorkflow, h.coordinator,
+    );
+    assert.equal(failedRetry.success, false);
+    assert.ok(failedRetry.error?.includes("cannot be resumed"));
+    assert.equal(failing.calls.length, 1);
+
+    const cancelledWorkflow = makeWorkflow(h.db, {
+      id: "wf_terminal_cancelled",
+      name: "TerminalCancelled",
+      stages: [{ id: "st_tc", name: "Only", instructions: "cancel" }],
+    });
+    const cancelledExecution = createExecution(h.db, cancelledWorkflow);
+    h.db.prepare(`UPDATE workflow_executions SET status = 'cancelled' WHERE id = ?`).run(cancelledExecution.id);
+
+    const cancelledAdapter = new MockOpenCodeAdapter(() => "must not run");
+    const cancelledRun = await executeWorkflowSequentially(
+      h.db, h.store, cancelledAdapter, cancelledExecution.id, cancelledWorkflow, h.coordinator,
+    );
+    assert.equal(cancelledRun.success, false);
+    assert.ok(cancelledRun.error?.includes("cancelled"));
+    assert.equal(cancelledAdapter.calls.length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test("terminal state: a concurrent cancellation is never overwritten by completion", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_cancel_race",
+      name: "CancelRace",
+      stages: [{ id: "st_cr", name: "Only", instructions: "slow work" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const adapter = new MockOpenCodeAdapter(async () => {
+      await gate;
+      return "late output";
+    });
+
+    const seen: string[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.aggregateId === execution.id) seen.push(event.eventType);
+    });
+
+    try {
+      const run = executeWorkflowSequentially(
+        h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+      );
+
+      // Wait until the stage is genuinely running before cancelling.
+      const deadline = Date.now() + 5000;
+      let stageStatus: string | undefined;
+      while (stageStatus !== "running") {
+        const row = h.db
+          .prepare(`SELECT status FROM execution_stages WHERE execution_id = ? AND stage_index = 0`)
+          .get(execution.id) as { status: string } | undefined;
+        stageStatus = row?.status;
+        if (Date.now() > deadline) throw new Error("stage did not start in time");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      assert.equal(cancelExecution(h.db, execution.id), true);
+      release();
+      const result = await run;
+
+      assert.equal(result.success, false);
+      assert.ok(result.error?.includes("cancelled"), `expected cancellation, got: ${result.error}`);
+
+      // The cancellation wins; the adapter's late result is persisted honestly
+      // and no contradictory workflow terminal event is emitted.
+      assert.equal(executionRow(h.db, execution.id).status, "cancelled");
+      const stages = getStageResults(h.db, execution.id);
+      assert.equal(stages[0]?.status, "success");
+      assert.equal(stages[0]?.output, "late output");
+      assert.equal(Number(executionRow(h.db, execution.id).current_stage), 1);
+      assert.ok(!seen.includes("workflow.completed"), "completed event must not contradict cancelled status");
+      assert.ok(!seen.includes("workflow.failed"), "failed event must not contradict cancelled status");
+      assert.equal(adapter.calls.length, 1);
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    h.close();
+  }
+});
+
+// ——— recovery ————————————————————————————————————————————————————————————
+
+test("recovery: a stage left running is marked interrupted, never retried blindly", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_interrupt",
+      name: "Interrupted",
+      stages: [{ id: "st_int", name: "Only", instructions: "work" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    // Simulate a process stop after the stage was marked running (this also
+    // covers a stop after the adapter returned but before persistence: the
+    // outcome is unknowable, so it must not be retried).
+    h.db.prepare(
+      `UPDATE execution_stages SET status = 'running', started_at = ? WHERE execution_id = ? AND stage_index = 0`,
+    ).run(Date.now(), execution.id);
+
+    const adapter = new MockOpenCodeAdapter(() => "must not run");
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, false);
+    assert.ok(result.error?.includes("interrupted"));
+    assert.equal(adapter.calls.length, 0, "ambiguous running stage must not be retried");
+
+    const rows = stageRows(h.db, execution.id, 0);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "failed");
+    assert.ok(String(rows[0].error).includes("interrupted"));
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "failed");
+    assert.ok(String(exec.error).includes("interrupted"));
+    assert.equal(getNextStageIndex(h.db, execution.id), null);
+  } finally {
+    h.close();
+  }
+});
+
+test("recovery: execution resumes from the next stage between completed stages", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_resume",
+      name: "Resume",
+      stages: [
+        { id: "st_r1", name: "First", instructions: "first" },
+        { id: "st_r2", name: "Second", instructions: "second" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    // Stage 1 completes, then the process stops between stages.
+    const firstAdapter = new MockOpenCodeAdapter(() => "first-output");
+    const first = await executeWorkflowStage(
+      h.db, h.store, firstAdapter, execution.id, 0, workflow, h.coordinator,
+    );
+    assert.equal(first.success, true);
+    assert.equal(executionRow(h.db, execution.id).status, "running");
+    assert.equal(Number(executionRow(h.db, execution.id).current_stage), 1);
+
+    const secondAdapter = new MockOpenCodeAdapter(() => "second-output");
+    const resumed = await executeWorkflowSequentially(
+      h.db, h.store, secondAdapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(resumed.success, true);
+    assert.equal(secondAdapter.calls.length, 1);
+    assert.equal(secondAdapter.calls[0]?.title, "Resume: Second");
+
+    const stages = getStageResults(h.db, execution.id);
+    assert.deepEqual(stages.map((s) => [s.stageIndex, s.status, s.output]), [
+      [0, "success", "first-output"],
+      [1, "success", "second-output"],
+    ]);
+    assert.equal(executionRow(h.db, execution.id).status, "completed");
+  } finally {
+    h.close();
+  }
+});
+
+test("recovery: crash after the last stage completes finishes the execution safely", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_last",
+      name: "LastStage",
+      stages: [
+        { id: "st_l1", name: "First", instructions: "first" },
+        { id: "st_l2", name: "Second", instructions: "second" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "output");
+
+    // Both stages complete, but the process stops before marking the workflow completed.
+    for (let i = 0; i < 2; i++) {
+      const result = await executeWorkflowStage(
+        h.db, h.store, adapter, execution.id, i, workflow, h.coordinator,
+      );
+      assert.equal(result.success, true);
+    }
+    assert.equal(Number(executionRow(h.db, execution.id).current_stage), 2);
+    assert.equal(executionRow(h.db, execution.id).status, "running");
+
+    const callsBefore = adapter.calls.length;
+    const recovered = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(recovered.success, true);
+    assert.equal(adapter.calls.length, callsBefore, "no stage may re-run during completion recovery");
+    assert.equal(executionRow(h.db, execution.id).status, "completed");
+  } finally {
+    h.close();
+  }
+});
+
+// ——— lifecycle events —————————————————————————————————————————————————————
+
+test("lifecycle events agree with persisted success state", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_events_ok",
+      name: "EventsOk",
+      stages: [
+        { id: "st_e1", name: "First", instructions: "first" },
+        { id: "st_e2", name: "Second", instructions: "second" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const seen: string[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.aggregateId === execution.id) seen.push(event.eventType);
+    });
+    try {
+      const adapter = new MockOpenCodeAdapter(() => "ok");
+      const result = await executeWorkflowSequentially(
+        h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+      );
+      assert.equal(result.success, true);
+    } finally {
+      unsubscribe();
+    }
+
+    assert.deepEqual(seen, [
+      "workflow.stage.started",
+      "workflow.stage.completed",
+      "workflow.stage.started",
+      "workflow.stage.completed",
+      "workflow.completed",
+    ]);
+    assert.equal(executionRow(h.db, execution.id).status, "completed");
+  } finally {
+    h.close();
+  }
+});
+
+test("lifecycle events agree with persisted failure state", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_events_fail",
+      name: "EventsFail",
+      stages: [{ id: "st_ef", name: "Only", instructions: "fail" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const seen: string[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.aggregateId === execution.id) seen.push(event.eventType);
+    });
+    try {
+      const adapter = new MockOpenCodeAdapter(() => {
+        throw new Error("event failure");
+      });
+      const result = await executeWorkflowSequentially(
+        h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+      );
+      assert.equal(result.success, false);
+    } finally {
+      unsubscribe();
+    }
+
+    assert.deepEqual(seen, ["workflow.stage.started", "workflow.stage.failed", "workflow.failed"]);
+    assert.equal(executionRow(h.db, execution.id).status, "failed");
+  } finally {
+    h.close();
+  }
+});
+
+// ——— schema compatibility ————————————————————————————————————————————————
+
+test("schema: legacy execution tables are upgraded in place without losing rows", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-legacy-"));
+  const db = openDatabase(path.join(dir, "workflow.db"));
+  try {
+    createWorkflowsTable(db);
+
+    // Pre-change schema: no output/error, no executor lock, no stage-task map.
+    db.exec(`
+      CREATE TABLE workflow_executions (
+        id TEXT PRIMARY KEY,
+        workflow_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'running',
+        current_stage INTEGER NOT NULL DEFAULT 0,
+        total_stages INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        updated_at INTEGER DEFAULT 0
+      )
+    `);
+    db.exec(`
+      CREATE TABLE execution_stages (
+        id TEXT PRIMARY KEY,
+        execution_id TEXT NOT NULL,
+        stage_index INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        agent_assignments TEXT DEFAULT '[]',
+        started_at INTEGER,
+        completed_at INTEGER
+      )
+    `);
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO workflow_executions (id, workflow_id, status, current_stage, total_stages, started_at)
+       VALUES ('exec_legacy', 'wf_legacy', 'running', 0, 1, ?)`,
+    ).run(now);
+    db.prepare(
+      `INSERT INTO execution_stages (id, execution_id, stage_index, status, started_at)
+       VALUES ('es_legacy', 'exec_legacy', 0, 'success', ?)`,
+    ).run(now);
+
+    createExecutionTables(db);
+
+    const execColumns = db.prepare(`PRAGMA table_info(workflow_executions)`).all() as Array<{ name: string }>;
+    for (const column of ["error", "executor_owner", "executor_lease_expires_at", "exec_gen"]) {
+      assert.ok(execColumns.some((c) => c.name === column), `workflow_executions.${column} missing`);
+    }
+    const stageColumns = db.prepare(`PRAGMA table_info(execution_stages)`).all() as Array<{ name: string }>;
+    for (const column of ["output", "error"]) {
+      assert.ok(stageColumns.some((c) => c.name === column), `execution_stages.${column} missing`);
+    }
+    const mappingTable = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workflow_stage_tasks'`)
+      .get();
+    assert.ok(mappingTable, "workflow_stage_tasks missing");
+
+    const exec = db.prepare(`SELECT * FROM workflow_executions WHERE id = 'exec_legacy'`).get() as any;
+    assert.equal(exec.status, "running");
+    assert.equal(Number(exec.current_stage), 0);
+    assert.equal(Number(exec.exec_gen), 0);
+    const stage = db.prepare(`SELECT * FROM execution_stages WHERE id = 'es_legacy'`).get() as any;
+    assert.equal(stage.status, "success");
+    assert.equal(stage.output, null);
+    assert.equal(stage.error, null);
+  } finally {
+    closeDatabase(db);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

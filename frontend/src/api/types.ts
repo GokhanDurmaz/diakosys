@@ -94,6 +94,9 @@ export interface WorkflowExecutionStage {
   stageIndex: number;
   status: 'pending' | 'running' | 'success' | 'failed';
   agentAssignments?: string[];
+  startedAt?: number;
+  completedAt?: number;
+  output?: string;
   error?: string;
 }
 
@@ -105,5 +108,12 @@ export interface WorkflowExecution {
   totalStages: number;
   startedAt: number;
   completedAt: number | null;
+  error?: string | null;
   stages: WorkflowExecutionStage[];
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  description?: string;
 }

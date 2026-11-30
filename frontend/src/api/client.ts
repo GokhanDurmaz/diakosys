@@ -4,6 +4,8 @@ import type {
   ExecutionSummary,
   HealthResponse,
   PaginatedList,
+  Agent,
+  WorkflowExecution,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -29,14 +31,20 @@ async function request<T>(
   endpoint: string,
   config: RequestConfig = {},
 ): Promise<T> {
-  const url = await buildUrl(API_BASE + endpoint, config.params as Record<string, unknown>);
+  const { params, headers: configHeaders, ...rest } = config;
+  const url = await buildUrl(API_BASE + endpoint, params as Record<string, unknown>);
+
+  // Only declare a JSON body when one is actually sent. Fastify rejects an
+  // empty body with `Content-Type: application/json` (FST_ERR_CTP_EMPTY_JSON_BODY),
+  // which would break body-less POSTs such as starting an execution.
+  const headers = new Headers(configHeaders);
+  if (rest.body !== undefined && rest.body !== null && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   const response = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...config.headers,
-    },
-    ...config,
+    ...rest,
+    headers,
   });
 
   if (!response.ok) {
@@ -64,20 +72,6 @@ interface HealthApiResponse {
   migrationsApplied: number;
 }
 
-interface ExecutionApiResponse {
-  id: string;
-  startedAt: number;
-  finishedAt: number | null;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
-  areasTotal: number;
-  areasCompleted: number;
-  rawProposals: number;
-  accepted: number;
-  rejected: number;
-  error: string | null;
-  model: string | null;
-}
-
 export interface ExecutionSummaryView extends ExecutionSummary {
   startedAt: number;
   finishedAt: number | null;
@@ -88,36 +82,6 @@ export interface ExecutionSummaryView extends ExecutionSummary {
   rejected: number;
   error: string | null;
   model: string | null;
-}
-
-function formatDuration(startedAt: number, finishedAt: number | null): string {
-  if (finishedAt === null) return 'In progress';
-  const elapsedMs = Math.max(0, finishedAt - startedAt);
-  if (elapsedMs < 1000) return '<1s';
-  const seconds = Math.round(elapsedMs / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${seconds % 60}s`;
-}
-
-function mapExecution(run: ExecutionApiResponse): ExecutionSummaryView {
-  return {
-    id: run.id,
-    status: run.status,
-    // Legacy field: the number of discovery areas processed by this run.
-    tasksProcessed: run.areasCompleted,
-    duration: formatDuration(run.startedAt, run.finishedAt),
-    completedAt: run.finishedAt === null ? undefined : new Date(run.finishedAt).toISOString(),
-    startedAt: run.startedAt,
-    finishedAt: run.finishedAt,
-    areasTotal: run.areasTotal,
-    areasCompleted: run.areasCompleted,
-    rawProposals: run.rawProposals,
-    accepted: run.accepted,
-    rejected: run.rejected,
-    error: run.error,
-    model: run.model,
-  };
 }
 
 export const api = {
@@ -157,17 +121,6 @@ export const api = {
       }),
   },
 
-  executions: {
-    list: async (): Promise<ExecutionSummaryView[]> => {
-      const runs = await request<ExecutionApiResponse[]>('/executions');
-      return runs.map(mapExecution);
-    },
-    get: async (id: string): Promise<ExecutionSummaryView> => {
-      const run = await request<ExecutionApiResponse>(`/executions/${encodeURIComponent(id)}`);
-      return mapExecution(run);
-    },
-  },
-
   workflows: {
     list: async (): Promise<any[]> => {
       const response = await request<any[]>('/workflows');
@@ -199,6 +152,31 @@ export const api = {
     },
   },
   
+  workflowExecutions: {
+    list: async (workflowId: string): Promise<WorkflowExecution[]> => {
+      return request<WorkflowExecution[]>(`/workflows/${encodeURIComponent(workflowId)}/executions`);
+    },
+
+    get: async (workflowId: string, executionId: string): Promise<WorkflowExecution> => {
+      return request<WorkflowExecution>(
+        `/workflows/${encodeURIComponent(workflowId)}/executions/${encodeURIComponent(executionId)}`,
+      );
+    },
+
+    start: async (workflowId: string): Promise<WorkflowExecution> => {
+      return request<WorkflowExecution>(`/workflows/${encodeURIComponent(workflowId)}/execute`, {
+        method: 'POST',
+      });
+    },
+
+    cancel: async (workflowId: string, executionId: string): Promise<WorkflowExecution> => {
+      return request<WorkflowExecution>(
+        `/workflows/${encodeURIComponent(workflowId)}/executions/${encodeURIComponent(executionId)}/cancel`,
+        { method: 'POST' },
+      );
+    },
+  },
+
   agents: {
     list: async (): Promise<Agent[]> => {
       const response = await request<Agent[]>('/agents');
@@ -207,6 +185,11 @@ export const api = {
   },
   
   executions: {
+    list: async (): Promise<any[]> => {
+      const response = await request<any[]>('/api/executions');
+      return response;
+    },
+
     listActiveForWorkflow: async (workflowId: string): Promise<any[]> => {
       return request<any[]>(`/workflows/${encodeURIComponent(workflowId)}/executions`);
     },

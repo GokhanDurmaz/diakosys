@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TaskState } from "./types.ts";
 import { resolveConfig } from "./config.ts";
+import { withWriteTx } from "./tx.ts";
 
 /**
  * Workflow definition for agent orchestration.
@@ -426,6 +427,16 @@ export async function discoverAvailableAgents(): Promise<{
 /**
  * Workflow execution tracking for orchestration.
  */
+export interface WorkflowExecutionStage {
+  stageIndex: number;
+  status: 'pending' | 'running' | 'success' | 'failed';
+  agentAssignments?: string[];
+  startedAt?: number;
+  completedAt?: number;
+  output?: string;
+  error?: string;
+}
+
 export interface WorkflowExecution {
   id: string;
   workflowId: string;
@@ -434,11 +445,16 @@ export interface WorkflowExecution {
   totalStages: number;
   startedAt: number;
   completedAt: number | null;
-  stages: Array<{ stageIndex: number; status: 'pending' | 'running' | 'success' | 'failed'; agentAssignments?: string[]; error?: string }>;
+  error?: string | null;
+  stages: WorkflowExecutionStage[];
 }
 
 /**
  * Create workflow execution tracking tables.
+ *
+ * New databases get the full schema. Existing databases are upgraded in place
+ * with idempotent `ALTER TABLE ... ADD COLUMN` statements (same pattern as the
+ * task-lease migration in db.ts), so no data is lost and no table is rebuilt.
  */
 export function createExecutionTables(db: DatabaseSync): void {
   db.exec(`
@@ -450,7 +466,11 @@ export function createExecutionTables(db: DatabaseSync): void {
       total_stages INTEGER NOT NULL,
       started_at INTEGER NOT NULL,
       completed_at INTEGER,
-      updated_at INTEGER DEFAULT 0
+      updated_at INTEGER DEFAULT 0,
+      error TEXT,
+      executor_owner TEXT,
+      executor_lease_expires_at INTEGER,
+      exec_gen INTEGER NOT NULL DEFAULT 0
     )
   `);
 
@@ -462,37 +482,165 @@ export function createExecutionTables(db: DatabaseSync): void {
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'running', 'success', 'failed')),
       agent_assignments TEXT DEFAULT '[]',
       started_at INTEGER,
-      completed_at INTEGER
+      completed_at INTEGER,
+      output TEXT,
+      error TEXT
     )
   `);
 
+  // Table to track which task corresponds to each workflow stage
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workflow_stage_tasks (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL REFERENCES workflow_executions(id) ON DELETE CASCADE,
+      stage_index INTEGER NOT NULL,
+      task_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )
+  `);
+
+  // Upgrade pre-existing databases that were created before these columns.
+  ensureExecutionColumn(db, "workflow_executions", "error", "error TEXT");
+  ensureExecutionColumn(db, "workflow_executions", "executor_owner", "executor_owner TEXT");
+  ensureExecutionColumn(db, "workflow_executions", "executor_lease_expires_at", "executor_lease_expires_at INTEGER");
+  ensureExecutionColumn(db, "workflow_executions", "exec_gen", "exec_gen INTEGER NOT NULL DEFAULT 0");
+  ensureExecutionColumn(db, "execution_stages", "output", "output TEXT");
+  ensureExecutionColumn(db, "execution_stages", "error", "error TEXT");
+
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_exec ON execution_stages(execution_id, stage_index)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_stage_tasks_exec ON workflow_stage_tasks(execution_id, stage_index)`);
+}
+
+/** Add a column only when it is missing; `table` and `ddl` are internal constants. */
+function ensureExecutionColumn(db: DatabaseSync, table: string, column: string, ddl: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
 }
 
 /**
- * Create a workflow execution record.
+ * Load the persisted stage rows for an execution.
+ *
+ * Legacy databases can contain more than one row for a stage index; the latest
+ * row wins so the API never shows a stale pending row beside a real result.
+ */
+export function getExecutionStages(db: DatabaseSync, executionId: string): WorkflowExecutionStage[] {
+  const rows = db
+    .prepare(
+      `SELECT stage_index, status, agent_assignments, started_at, completed_at, output, error
+       FROM execution_stages WHERE execution_id = ? ORDER BY stage_index, rowid`,
+    )
+    .all(executionId) as Array<Record<string, unknown>>;
+
+  const byIndex = new Map<number, Record<string, unknown>>();
+  for (const row of rows) byIndex.set(Number(row.stage_index), row);
+
+  return [...byIndex.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([stageIndex, row]) => ({
+      stageIndex,
+      status: row.status as WorkflowExecutionStage['status'],
+      agentAssignments: row.agent_assignments
+        ? (JSON.parse(String(row.agent_assignments)) as string[])
+        : undefined,
+      startedAt:
+        row.started_at === null || row.started_at === undefined ? undefined : Number(row.started_at),
+      completedAt:
+        row.completed_at === null || row.completed_at === undefined
+          ? undefined
+          : Number(row.completed_at),
+      output: row.output === null || row.output === undefined ? undefined : String(row.output),
+      error: row.error === null || row.error === undefined ? undefined : String(row.error),
+    }));
+}
+
+function executionFromRow(db: DatabaseSync, row: Record<string, unknown>): WorkflowExecution {
+  return {
+    id: String(row.id),
+    workflowId: String(row.workflow_id),
+    status: row.status as WorkflowExecution['status'],
+    currentStage: Number(row.current_stage),
+    totalStages: Number(row.total_stages),
+    startedAt: Number(row.started_at),
+    completedAt:
+      row.completed_at === null || row.completed_at === undefined ? null : Number(row.completed_at),
+    error: row.error === null || row.error === undefined ? null : String(row.error),
+    stages: getExecutionStages(db, String(row.id)),
+  };
+}
+
+/**
+ * Insert an execution and a pending row for every stage.
+ *
+ * Callers that need atomicity wrap this in {@link withWriteTx}; the public
+ * `createExecution` does so for standalone use.
+ */
+function insertExecution(db: DatabaseSync, workflow: Workflow): WorkflowExecution {
+  const id = `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const startedAt = Date.now();
+
+  db.prepare(
+    `INSERT INTO workflow_executions
+       (id, workflow_id, status, current_stage, total_stages, started_at, completed_at)
+     VALUES (?, ?, 'running', 0, ?, ?, NULL)`,
+  ).run(id, workflow.id, workflow.stages.length, startedAt);
+
+  const stageStmt = db.prepare(
+    `INSERT INTO execution_stages
+       (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at)
+     VALUES (?, ?, ?, 'pending', ?, ?, NULL)`,
+  );
+  const sortedStages = [...workflow.stages].sort((a, b) => a.order - b.order);
+  sortedStages.forEach((stage, index) => {
+    stageStmt.run(
+      `es_${startedAt}_${index}_${Math.random().toString(36).slice(2, 10)}`,
+      id,
+      index,
+      JSON.stringify(stage.agentAssignments ?? []),
+      startedAt,
+    );
+  });
+
+  return executionFromRow(
+    db,
+    db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id) as Record<string, unknown>,
+  );
+}
+
+/**
+ * Create a workflow execution record with an observable pending row per stage.
  */
 export function createExecution(db: DatabaseSync, workflow: Workflow): WorkflowExecution {
-  const id = `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  
-  const execStmt = db.prepare(`INSERT INTO workflow_executions (id, workflow_id, status, current_stage, total_stages, started_at, completed_at) VALUES (?, ?, 'running', 0, ?, ?, NULL)`);
-  execStmt.run(id, workflow.id, workflow.stages.length, Date.now());
-  
-  const stageStmt = db.prepare(`INSERT INTO execution_stages (execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, 0, 'pending', ?, ?, NULL)`);
-  const firstStageAgentAssignments = workflow.stages[0]?.agentAssignments || [];
-  stageStmt.run(id, JSON.stringify(firstStageAgentAssignments), Date.now());
-  
-  return {
-    id,
-    workflowId: workflow.id,
-    status: 'running' as const,
-    currentStage: 0,
-    totalStages: workflow.stages.length,
-    startedAt: Date.now(),
-    completedAt: null,
-    stages: [{ stageIndex: 0, status: 'pending' }],
-  };
+  return withWriteTx(db, () => insertExecution(db, workflow));
+}
+
+/**
+ * Create an execution unless the workflow already has one running.
+ *
+ * The check and the insert share one `BEGIN IMMEDIATE` transaction, so two
+ * simultaneous HTTP requests cannot create duplicate active executions.
+ */
+export function createOrGetActiveExecution(
+  db: DatabaseSync,
+  workflow: Workflow,
+): { execution: WorkflowExecution; created: boolean } {
+  return withWriteTx(db, () => {
+    const row = db
+      .prepare(
+        `SELECT * FROM workflow_executions
+         WHERE workflow_id = ? AND status = 'running'
+         ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(workflow.id) as Record<string, unknown> | undefined;
+    if (row !== undefined) {
+      return { execution: executionFromRow(db, row), created: false };
+    }
+    return { execution: insertExecution(db, workflow), created: true };
+  });
 }
 
 /**
@@ -509,55 +657,77 @@ export function updateExecution(db: DatabaseSync, exec: WorkflowExecution): void
 export function recordStageResult(db: DatabaseSync, executionId: string, stageIndex: number, result: { status: 'success' | 'failed'; error?: string }): void {
   const completedAt = Date.now();
   
-  const insertStmt = db.prepare(`INSERT INTO execution_stages (execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)`);
-  insertStmt.run(executionId, stageIndex, result.status, JSON.stringify([]), completedAt, completedAt);
+  const insertStmt = db.prepare(`INSERT INTO execution_stages (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  insertStmt.run(
+    `es_${completedAt}_${Math.random().toString(36).slice(2, 10)}`,
+    executionId,
+    stageIndex,
+    result.status,
+    JSON.stringify([]),
+    completedAt,
+    completedAt,
+  );
   
   const deleteStmt = db.prepare(`DELETE FROM execution_stages WHERE execution_id = ? AND stage_index = ? AND status = 'pending'`);
   deleteStmt.run(executionId, stageIndex);
 }
 
 /**
- * Get execution by ID.
+ * Get execution by ID, including persisted stage outputs and errors.
  */
 export function getExecution(db: DatabaseSync, id: string): WorkflowExecution | null {
-  const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id);
+  const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id) as
+    | Record<string, unknown>
+    | undefined;
   if (!row) return null;
-  return {
-    id: row.id as string,
-    workflowId: row.workflow_id as string,
-    status: row.status as WorkflowExecution['status'],
-    currentStage: row.current_stage as number,
-    totalStages: row.total_stages as number,
-    startedAt: row.started_at as number,
-    completedAt: row.completed_at ? Number(row.completed_at) : null,
-    stages: [],
-  };
+  return executionFromRow(db, row);
 }
 
 /**
- * List active executions.
+ * List active executions (running or failed), newest first.
  */
 export function listActiveExecutions(db: DatabaseSync): WorkflowExecution[] {
-  const rows = db.prepare(`SELECT * FROM workflow_executions WHERE status IN ('running', 'failed')`).all();
-  return (rows as any[]).map((row) => ({
-    id: row.id as string,
-    workflowId: row.workflow_id as string,
-    status: row.status as WorkflowExecution['status'],
-    currentStage: row.current_stage as number,
-    totalStages: row.total_stages as number,
-    startedAt: row.started_at as number,
-    completedAt: row.completed_at ? Number(row.completed_at) : null,
-    stages: [],
-  }));
+  const rows = db
+    .prepare(
+      `SELECT * FROM workflow_executions WHERE status IN ('running', 'failed')
+       ORDER BY started_at DESC, rowid DESC`,
+    )
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((row) => executionFromRow(db, row));
 }
 
 /**
- * Cancel an execution.
+ * List the most recent executions for one workflow, newest first.
+ */
+export function listExecutionsForWorkflow(
+  db: DatabaseSync,
+  workflowId: string,
+  limit: number = 20,
+): WorkflowExecution[] {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
+  const rows = db
+    .prepare(
+      `SELECT * FROM workflow_executions WHERE workflow_id = ?
+       ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+    )
+    .all(workflowId, safeLimit) as Array<Record<string, unknown>>;
+  return rows.map((row) => executionFromRow(db, row));
+}
+
+/**
+ * Cancel a running execution. Terminal states are never overwritten.
  */
 export function cancelExecution(db: DatabaseSync, id: string): boolean {
-  const stmt = db.prepare(`UPDATE workflow_executions SET status = 'cancelled' WHERE id = ?`);
-  const result = stmt.run(id);
-  return result.changes > 0;
+  const now = Date.now();
+  const result = db
+    .prepare(
+      `UPDATE workflow_executions
+       SET status = 'cancelled', error = NULL, completed_at = ?, updated_at = ?,
+           executor_owner = NULL, executor_lease_expires_at = 0
+       WHERE id = ? AND status = 'running'`,
+    )
+    .run(now, now, id);
+  return Number(result.changes) > 0;
 }
 
 /**

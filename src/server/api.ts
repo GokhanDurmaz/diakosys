@@ -21,7 +21,31 @@ import { TaskStore } from "../store.ts";
 import { TASK_STATES } from "../types.ts";
 import { resolveConfig } from "../config.ts";
 import { DiscoveryRunStore } from "../discovery.ts";
-import { createWorkflowsTable, listWorkflows, getWorkflow, createWorkflow, updateWorkflow, deleteWorkflow, validateWorkflow, validateWorkflowInput, discoverAvailableAgents, createExecutionTables, listActiveExecutions, createExecution } from "../workflow.ts";
+import { LiveOpenCodeAdapter } from "../opencode.ts";
+import type { OpenCodeAdapter } from "../opencode.ts";
+import type { CoordinatorAuthority } from "../locks.ts";
+import type { WorkflowExecution } from "../workflow.ts";
+import {
+  createWorkflowsTable,
+  listWorkflows,
+  getWorkflow,
+  createWorkflow,
+  updateWorkflow,
+  deleteWorkflow,
+  validateWorkflow,
+  validateWorkflowInput,
+  discoverAvailableAgents,
+  createExecutionTables,
+  createOrGetActiveExecution,
+  getExecution,
+  listExecutionsForWorkflow,
+  cancelExecution,
+} from "../workflow.ts";
+import {
+  CoordinatorUnavailableError,
+  WorkflowExecutionLauncher,
+} from "./workflow-execution-launcher.ts";
+import type { WorkflowLaunchStart } from "./workflow-execution-launcher.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -100,12 +124,23 @@ interface HealthResponse {
   migrationsApplied: number;
 }
 
+export interface ApiServerOptions {
+  /**
+   * Deterministic adapter factory for tests. Production omits it and the server
+   * builds a `LiveOpenCodeAdapter` from the resolved orchestrator config.
+   */
+  adapterFactory?: () => OpenCodeAdapter;
+  /** Override the coordinator instance-lock TTL (tests). */
+  lockTtlMs?: number;
+}
+
 /**
  * Create and configure the Fastify HTTP server.
  */
 export async function createApiServer(
   host: string = "127.0.0.1",
   port: number = 3000,
+  options: ApiServerOptions = {},
 ): Promise<FastifyInstance> {
   const dbPath = process.env.DIAKOSYS_ORCHESTRATOR_DB ?? defaultDbPath();
 
@@ -123,6 +158,7 @@ export async function createApiServer(
 
     // Initialize workflows table
     createWorkflowsTable(db);
+    createExecutionTables(db);
 
     // Initialize event bus with persistent storage
     initEventBus(db);
@@ -136,6 +172,40 @@ export async function createApiServer(
     console.error("[API] Failed to initialize database:", err instanceof Error ? err.message : String(err));
     throw err;
   }
+
+  let launcherPromise: Promise<WorkflowExecutionLauncher> | null = null;
+
+  const getLauncher = (): Promise<WorkflowExecutionLauncher> => {
+    if (launcherPromise !== null) return launcherPromise;
+    launcherPromise = (async () => {
+      const config = options.adapterFactory === undefined ? await resolveConfig() : null;
+      const adapterFactory =
+        options.adapterFactory ??
+        (() =>
+          new LiveOpenCodeAdapter({
+            projectDirectory: config!.projectDirectory,
+            model: config!.model,
+            agent: config!.agent,
+            port: config!.port,
+            startupTimeoutMs: config!.startupTimeoutMs,
+            endpoint: config!.endpoint,
+          }));
+      return new WorkflowExecutionLauncher({
+        db,
+        store,
+        adapterFactory,
+        lockTtlMs: options.lockTtlMs ?? config?.lockTtlMs ?? 120_000,
+        onError: (message, error) => {
+          if (error === undefined) console.error(`[API] ${message}`);
+          else console.error(`[API] ${message}`, error);
+        },
+      });
+    })();
+    launcherPromise.catch(() => {
+      launcherPromise = null;
+    });
+    return launcherPromise;
+  };
 
   const server = Fastify({
     logger: {
@@ -649,21 +719,18 @@ export async function createApiServer(
   });
 
   // Workflow Execution endpoints
-  interface WorkflowExecutionView {
-    id: string;
-    workflowId: string;
-    status: string;
-    currentStage: number;
-    totalStages: number;
-    startedAt: number;
-    completedAt: number | null;
-    stages: Array<{ stageIndex: number; status: string; agentAssignments?: string[]; error?: string }>;
-  }
 
   server.get("/api/workflows/:id/executions", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     try {
-      const execs = listActiveExecutions(db).filter((e: any) => e.workflowId === request.params.id);
-      return reply.send(execs);
+      const workflow = getWorkflow(db, request.params.id);
+      if (!workflow) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found`,
+        });
+      }
+      return reply.send(listExecutionsForWorkflow(db, request.params.id));
     } catch (err) {
       console.error("[API] Error listing executions:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
@@ -674,10 +741,33 @@ export async function createApiServer(
     }
   });
 
+  server.get(
+    "/api/workflows/:id/executions/:executionId",
+    async (request: FastifyRequest<{ Params: { id: string; executionId: string } }>, reply) => {
+      try {
+        const execution = getExecution(db, request.params.executionId);
+        if (!execution || execution.workflowId !== request.params.id) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Execution ${request.params.executionId} not found for workflow ${request.params.id}`,
+          });
+        }
+        return reply.send(execution);
+      } catch (err) {
+        console.error("[API] Error getting execution:", err instanceof Error ? err.message : String(err));
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
+
   server.post("/api/workflows/:id/execute", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     try {
       const workflow = getWorkflow(db, request.params.id);
-      
       if (!workflow) {
         return reply.status(404).send({
           statusCode: 404,
@@ -686,10 +776,79 @@ export async function createApiServer(
         });
       }
 
-      const execution = createExecution(db, workflow);
-      return reply.status(201).send(execution);
+      const validation = validateWorkflow(workflow);
+      if (!validation.valid) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Workflow cannot be executed",
+          details: validation.errors,
+        });
+      }
+
+      const unassigned = workflow.stages.filter(
+        (stage) => !Array.isArray(stage.agentAssignments) || stage.agentAssignments.length === 0,
+      );
+      if (unassigned.length > 0) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Workflow cannot be executed because some stages have no assigned agent",
+          details: unassigned.map((stage) => `Stage "${stage.name}" has no agent assigned`),
+        });
+      }
+
+      const launcher = await getLauncher();
+      let authority: CoordinatorAuthority;
+      try {
+        authority = await launcher.acquireCoordinator();
+      } catch (err) {
+        if (err instanceof CoordinatorUnavailableError) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: err.message,
+          });
+        }
+        throw err;
+      }
+
+      let execution: WorkflowExecution;
+      let created = false;
+      try {
+        const result = createOrGetActiveExecution(db, workflow);
+        execution = result.execution;
+        created = result.created;
+      } catch (err) {
+        launcher.releaseCoordinator();
+        throw err;
+      }
+
+      let start: WorkflowLaunchStart;
+      try {
+        start = launcher.start(execution.id, workflow, authority);
+      } catch (err) {
+        launcher.releaseCoordinator();
+        throw err;
+      }
+
+      if (start.status === "already-running") {
+        launcher.releaseCoordinator();
+      } else if (start.status === "startup-failed") {
+        const failed = getExecution(db, execution.id) ?? execution;
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: `Workflow execution could not start: ${start.error}`,
+          executionId: execution.id,
+          execution: failed,
+        });
+      }
+
+      const current = getExecution(db, execution.id) ?? execution;
+      return reply.status(created && start.status === "started" ? 201 : 200).send(current);
     } catch (err) {
-      console.error("[API] Error creating execution:", err instanceof Error ? err.message : String(err));
+      console.error("[API] Error starting execution:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
         statusCode: 500,
         error: "Internal Server Error",
@@ -697,6 +856,41 @@ export async function createApiServer(
       });
     }
   });
+
+  server.post(
+    "/api/workflows/:id/executions/:executionId/cancel",
+    async (request: FastifyRequest<{ Params: { id: string; executionId: string } }>, reply) => {
+      try {
+        const execution = getExecution(db, request.params.executionId);
+        if (!execution || execution.workflowId !== request.params.id) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Execution ${request.params.executionId} not found for workflow ${request.params.id}`,
+          });
+        }
+
+        if (!cancelExecution(db, execution.id)) {
+          const current = getExecution(db, execution.id) ?? execution;
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: `Execution ${execution.id} is ${current.status} and cannot be cancelled`,
+            execution: current,
+          });
+        }
+
+        return reply.send(getExecution(db, execution.id) ?? execution);
+      } catch (err) {
+        console.error("[API] Error cancelling execution:", err instanceof Error ? err.message : String(err));
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
 
   // Execution endpoints
   server.get("/api/executions", async (_request, reply) => {
@@ -848,6 +1042,21 @@ export async function createApiServer(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   server.addHook<any>("onClose", async (_instance, done) => {
     console.log("[API] Server closing...");
+    try {
+      if (launcherPromise !== null) {
+        const launcher = await launcherPromise.catch(() => null);
+        if (launcher !== null) {
+          // Abort active prompts and wait for every execution to settle before
+          // the database is closed underneath it.
+          await launcher.shutdown();
+        }
+      }
+    } catch (err) {
+      console.error(
+        "[API] Failed to drain workflow executions during shutdown:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
     // FIX: Close database when it IS open (was inverted before)
     if (db && db.isOpen) {
       closeDatabase(db);
