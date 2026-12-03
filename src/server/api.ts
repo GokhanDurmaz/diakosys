@@ -53,6 +53,7 @@ import {
   loadAgentCatalog,
   validateAssignments,
 } from "../agent-catalog.ts";
+import { WorkflowRecoveryService } from "../workflow-recovery-service.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -183,6 +184,40 @@ export async function createApiServer(
   } catch (err) {
     console.error("[API] Failed to initialize database:", err instanceof Error ? err.message : String(err));
     throw err;
+  }
+
+  // Start workflow execution recovery service at startup
+  try {
+    const config = options.adapterFactory === undefined ? await resolveConfig() : null;
+    const adapterFactory =
+      options.adapterFactory ??
+      (() =>
+        new LiveOpenCodeAdapter({
+          projectDirectory: config!.projectDirectory,
+          model: config!.model,
+          agent: config!.agent,
+          port: config!.port,
+          startupTimeoutMs: config!.startupTimeoutMs,
+          endpoint: config!.endpoint,
+        }));
+    
+    const recoveryService = new WorkflowRecoveryService({
+      db,
+      adapterFactory,
+      executionLeaseTtlMs: options.lockTtlMs ?? config?.lockTtlMs ?? 120_000,
+      checkIntervalMs: 30_000, // Check every 30 seconds
+      onRecovery: (report) => {
+        console.log(
+          `[WorkflowRecovery] Recovered ${report.recovered} execution(s), skipped ${report.skipped.length}`,
+        );
+      },
+    });
+    
+    console.log("[API] Workflow recovery service started");
+    recoveryService.start();
+  } catch (err) {
+    console.error("[API] Failed to start workflow recovery service:", err instanceof Error ? err.message : String(err));
+    // Don't fail startup - continue without recovery service
   }
 
   let launcherPromise: Promise<WorkflowExecutionLauncher> | null = null;
