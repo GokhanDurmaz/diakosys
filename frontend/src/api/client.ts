@@ -123,7 +123,7 @@ export const api = {
 
   workflows: {
     list: async (): Promise<any[]> => {
-      const response = await request<any[]>('/workflows');
+      const response = await request<any[]>('/api/workflows');
       return response;
     },
     
@@ -179,7 +179,7 @@ export const api = {
 
   agents: {
     list: async (): Promise<Agent[]> => {
-      const response = await request<Agent[]>('/agents');
+      const response = await request<Agent[]>('/api/agents');
       return response;
     },
   },
