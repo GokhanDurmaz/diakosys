@@ -178,6 +178,11 @@ export async function executeWorkflowStage(
       return { success: false, error: `Stage ${stageIndex} already has a task (${existingTaskId})` };
     }
 
+    // Validate the selected agent ID is a non-empty string
+    if (typeof selectedAgentId !== "string" || selectedAgentId.trim() === "") {
+      return { success: false, error: `Stage "${stage.name}" has an invalid agent assignment (empty or missing)` };
+    }
+
     // Persist the stage as running BEFORE any task exists or any adapter call
     // happens, so a process stop is observable as an interrupted stage.
     const startedAt = Date.now();
@@ -252,6 +257,7 @@ export async function executeWorkflowStage(
       directory: process.cwd(),
       coordinator: coordinatorAuthority,
       taskLeaseTtlMs: STAGE_TASK_LEASE_TTL_MS,
+      agent: selectedAgentId,
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);
