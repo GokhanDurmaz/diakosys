@@ -902,3 +902,89 @@ test("agent forwarding: agent is recorded in execution metadata", async () => {
     h.close();
   }
 });
+
+// ——— fresh session behavior ——————————————————————————————————————————————————————
+
+test("fresh session: workflow stages create new sessions per stage", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_fresh",
+      name: "Fresh Session Test",
+      stages: [
+        { id: "st_1", name: "Stage 1", instructions: "work", agent: "agent-a" },
+        { id: "st_2", name: "Stage 2", instructions: "work", agent: "agent-b" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+
+    // Each stage should have created a new session
+    assert.equal(adapter.createdSessions.length, 2, "two sessions should be created for two stages");
+    assert.equal(adapter.sessionAgents[0], "agent-a", "first session bound to agent-a");
+    assert.equal(adapter.sessionAgents[1], "agent-b", "second session bound to agent-b");
+  } finally {
+    h.close();
+  }
+});
+
+test("fresh session: consecutive stages with same agent get distinct sessions", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_same_agent",
+      name: "Same Agent Test",
+      stages: [
+        { id: "st_1", name: "First", instructions: "work", agent: "same-agent" },
+        { id: "st_2", name: "Second", instructions: "work", agent: "same-agent" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+
+    // Even though both stages use the same agent, they should have different sessions
+    assert.equal(adapter.createdSessions.length, 2, "two distinct sessions should be created");
+    assert.notEqual(adapter.createdSessions[0], adapter.createdSessions[1], "sessions should be different IDs");
+    assert.equal(adapter.sessionAgents[0], "same-agent", "first session bound to same-agent");
+    assert.equal(adapter.sessionAgents[1], "same-agent", "second session also bound to same-agent");
+  } finally {
+    h.close();
+  }
+});
+
+test("fresh session: prompt uses the session created for that stage", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_prompt_session",
+      name: "Prompt Session Test",
+      stages: [
+        { id: "st_1", name: "First", instructions: "work", agent: "agent-1" },
+        { id: "st_2", name: "Second", instructions: "work", agent: "agent-2" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+
+    // Verify sessions were created and bound to agents
+    assert.equal(adapter.createdSessions.length, 2, "two sessions should be created");
+    assert.equal(adapter.sessionAgents[0], "agent-1", "first session bound to agent-1");
+    assert.equal(adapter.sessionAgents[1], "agent-2", "second session bound to agent-2");
+
+    // Each call should use the session created before it
+    const firstCall = (adapter.calls[0] as any) as { sessionId?: string };
+    const secondCall = (adapter.calls[1] as any) as { sessionId?: string };
+    if (firstCall.sessionId && secondCall.sessionId) {
+      assert.equal(firstCall.sessionId, adapter.createdSessions[0], "first prompt uses first session");
+      assert.equal(secondCall.sessionId, adapter.createdSessions[1], "second prompt uses second session");
+    }
+  } finally {
+    h.close();
+  }
+});

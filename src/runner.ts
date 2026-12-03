@@ -34,6 +34,16 @@ export interface ExecutionOptions {
    * claim, the prompt, and completion/failure outcomes.
    */
   lifecycle?: LifecycleLogger;
+  /** Optional agent ID for this execution. Defaults to undefined. */
+  agent?: string;
+  /**
+   * Force creation of a brand-new session before executing the prompt.
+   * When true, calls adapter.beginSession(options.agent) after the task
+   * is claimed but before the prompt. Useful for workflow stages where each
+   * stage must run in isolation from previous stages. Default is false to
+   * preserve existing queue/discovery behavior.
+   */
+  freshSession?: boolean;
 }
 
 /**
@@ -137,11 +147,19 @@ async function executeClaimedTask(
   try {
     options.lifecycle?.beginHeartbeat("execute", "prompt");
     options.lifecycle?.start("execute", "prompt", { taskId: task.id, attempts: task.attempts });
+
+    // For fresh sessions, create a new session before prompting.
+    // This ensures workflow stages run in isolation from each other.
+    if (options.freshSession === true) {
+      // Create a new session with the bound agent if specified, otherwise use default
+      await (adapter as any).beginSession(options.agent);
+    }
+
     const result = await adapter.prompt({
       title: task.title,
       description: task.description,
       directory: options.directory,
-      agent: undefined,
+      agent: options.agent,
     });
     options.lifecycle?.complete("execute", "prompt", { taskId: task.id });
     if (leaseLost) {
@@ -157,6 +175,7 @@ async function executeClaimedTask(
       output: result.text,
       toolCalls: toolCalls.length,
       ...(toolNames.length > 0 ? { tools: toolNames.join(",") } : {}),
+      ...(options.agent !== undefined ? { agent: options.agent } : {}),
     });
     if (recorded === undefined) {
       return { task, output: result.text, state: "coordinator-disowned" };

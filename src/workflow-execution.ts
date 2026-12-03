@@ -258,6 +258,7 @@ export async function executeWorkflowStage(
       coordinator: coordinatorAuthority,
       taskLeaseTtlMs: STAGE_TASK_LEASE_TTL_MS,
       agent: selectedAgentId,
+      freshSession: true,
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);

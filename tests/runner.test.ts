@@ -325,3 +325,100 @@ test("structured failure metadata is persisted, never inferred from the message"
     s.close();
   }
 });
+
+// ——— fresh session behavior ——————————————————————————————————————————————————————
+
+test("freshSession: creates a new session before prompting when enabled", async () => {
+  const s = setup();
+  try {
+    const t = s.store.addTask({ title: "fresh run", description: "test fresh session", priority: 2 });
+    s.store.transition(t.id, "BACKLOG");
+    s.store.transition(t.id, "READY");
+
+    const adapter = new MockOpenCodeAdapter(() => "fresh output");
+    const outcome = await executeNext(s.db, s.store, adapter, {
+      directory: "/tmp/project",
+      coordinator: coordinatorAuth(s.db),
+      taskLeaseTtlMs: 120_000,
+      freshSession: true,
+    });
+    assert.ok(outcome);
+
+    // beginSession should have been called once to create a fresh session
+    assert.equal(adapter.createdSessions.length, 1, "one session should be created for fresh execution");
+    assert.equal(adapter.sessionAgents[0], undefined, "session agent is undefined when not specified");
+  } finally {
+    s.close();
+  }
+});
+
+test("freshSession with agent: creates session bound to the specified agent", async () => {
+  const s = setup();
+  try {
+    const t = s.store.addTask({ title: "agent test", description: "test agent binding", priority: 2 });
+    s.store.transition(t.id, "BACKLOG");
+    s.store.transition(t.id, "READY");
+
+    const adapter = new MockOpenCodeAdapter(() => "agent output");
+    const outcome = await executeNext(s.db, s.store, adapter, {
+      directory: "/tmp/project",
+      coordinator: coordinatorAuth(s.db),
+      taskLeaseTtlMs: 120_000,
+      freshSession: true,
+      agent: "custom-agent",
+    });
+    assert.ok(outcome);
+
+    // beginSession should have been called with the agent
+    assert.equal(adapter.createdSessions.length, 1);
+    assert.equal(adapter.sessionAgents[0], "custom-agent", "session should be bound to custom-agent");
+  } finally {
+    s.close();
+  }
+});
+
+test("freshSession false: does not create additional session (preserves default behavior)", async () => {
+  const s = setup();
+  try {
+    const t = s.store.addTask({ title: "no fresh", description: "test no fresh", priority: 2 });
+    s.store.transition(t.id, "BACKLOG");
+    s.store.transition(t.id, "READY");
+
+    const adapter = new MockOpenCodeAdapter(() => "output");
+    const outcome = await executeNext(s.db, s.store, adapter, {
+      directory: "/tmp/project",
+      coordinator: coordinatorAuth(s.db),
+      taskLeaseTtlMs: 120_000,
+      freshSession: false,
+    });
+    assert.ok(outcome);
+
+    // Without freshSession, no additional session should be created
+    assert.equal(adapter.createdSessions.length, 0, "no sessions should be created without freshSession");
+  } finally {
+    s.close();
+  }
+});
+
+test("freshSession undefined: preserves existing queue/discovery behavior (no extra session)", async () => {
+  const s = setup();
+  try {
+    const t = s.store.addTask({ title: "default behavior", description: "test default", priority: 2 });
+    s.store.transition(t.id, "BACKLOG");
+    s.store.transition(t.id, "READY");
+
+    const adapter = new MockOpenCodeAdapter(() => "output");
+    const outcome = await executeNext(s.db, s.store, adapter, {
+      directory: "/tmp/project",
+      coordinator: coordinatorAuth(s.db),
+      taskLeaseTtlMs: 120_000,
+      // freshSession is omitted (defaults to undefined/false)
+    });
+    assert.ok(outcome);
+
+    // Without freshSession option, no additional session should be created
+    assert.equal(adapter.createdSessions.length, 0, "no sessions should be created with default behavior");
+  } finally {
+    s.close();
+  }
+});
