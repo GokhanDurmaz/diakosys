@@ -120,6 +120,16 @@ export async function executeWorkflowStage(
   coordinatorAuthority: CoordinatorAuthority,
 ): Promise<WorkflowStageResult> {
   try {
+    // Check that the adapter is properly initialized (has a running server)
+    // This prevents executing stages when the adapter failed to initialize
+    const hasServer = (adapter as any).server !== null && (adapter as any).client !== null;
+    if (!hasServer) {
+      return {
+        success: false,
+        error: "OpenCode adapter not initialized - server or client not available",
+      };
+    }
+
     const execRow = db.prepare("SELECT * FROM workflow_executions WHERE id = ?").get(executionId) as
       | Record<string, unknown>
       | undefined;
@@ -259,6 +269,8 @@ export async function executeWorkflowStage(
       taskLeaseTtlMs: STAGE_TASK_LEASE_TTL_MS,
       agent: selectedAgentId,
       freshSession: true,
+      // Add prompt timeout - 5 minutes for workflow stages (longer than default 1 minute)
+      promptTimeoutMs: 300_000,
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);

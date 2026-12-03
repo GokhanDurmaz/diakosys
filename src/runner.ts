@@ -44,6 +44,13 @@ export interface ExecutionOptions {
    * preserve existing queue/discovery behavior.
    */
   freshSession?: boolean;
+  /**
+   * Prompt timeout in milliseconds. If the adapter.prompt() does not complete
+   * within this time, the operation is aborted and the task is marked failed.
+   * Set to 0 or undefined to disable timeout (not recommended for production).
+   * Default: 60000ms (1 minute).
+   */
+  promptTimeoutMs?: number;
 }
 
 /**
@@ -144,6 +151,12 @@ async function executeClaimedTask(
           }
         }, heartbeatMs)
       : null;
+
+  // Prompt timeout configuration
+  const promptTimeoutMs = options.promptTimeoutMs ?? 60_000; // Default 60 seconds
+  let timeoutTimer: NodeJS.Timeout | null = null;
+  let timeoutFired = false;
+
   try {
     options.lifecycle?.beginHeartbeat("execute", "prompt");
     options.lifecycle?.start("execute", "prompt", { taskId: task.id, attempts: task.attempts });
@@ -155,15 +168,52 @@ async function executeClaimedTask(
       await (adapter as any).beginSession(options.agent);
     }
 
-    const result = await adapter.prompt({
+    // Execute prompt with timeout
+    const promptPromise = adapter.prompt({
       title: task.title,
       description: task.description,
       directory: options.directory,
       agent: options.agent,
     });
+
+    // Set up timeout - abort the underlying operation if supported
+    if (promptTimeoutMs > 0) {
+      timeoutTimer = setTimeout(async () => {
+        timeoutFired = true;
+        options.lifecycle?.error("execute", "prompt", `prompt timed out after ${promptTimeoutMs}ms`);
+
+        // Try to abort the current session if available
+        try {
+          const sessionId = await adapter.activeSessionId();
+          if (sessionId) {
+            await adapter.abort(sessionId);
+          }
+        } catch {
+          // Ignore abort errors - we're already timing out
+        }
+
+        throw new Error(`prompt timed out after ${promptTimeoutMs}ms with no VERDICT line`);
+      }, promptTimeoutMs);
+    }
+
+    const result = await promptPromise;
+
+    // Clear timeout timer if prompt completed successfully
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+
     options.lifecycle?.complete("execute", "prompt", { taskId: task.id });
-    if (leaseLost) {
-      return { task, output: result.text, state: "coordinator-disowned" };
+
+    if (leaseLost || timeoutFired) {
+      // If timed out, we still have a result but mark it as failed
+      // If lease lost, return coordinator-disowned as before
+      if (timeoutFired) {
+        return { task, output: result.text, state: "FAILED", lease };
+      } else {
+        return { task, output: result.text, state: "coordinator-disowned" };
+      }
     }
     const toolCalls = result.raw.parts.filter(
       (p): p is { tool?: string } => (p as { type?: string })?.type === "tool",
@@ -196,9 +246,22 @@ async function executeClaimedTask(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     options.lifecycle?.error("execute", "prompt", `prompt failed: ${message}`);
-    if (leaseLost) {
-      return { task, output: message, state: "coordinator-disowned" };
+
+    // Clear timeout timer if it was set
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
     }
+
+    if (leaseLost || timeoutFired) {
+      // If timed out, we still have a result but mark it as failed
+      if (timeoutFired) {
+        return { task, output: message, state: "FAILED", lease };
+      } else {
+        return { task, output: message, state: "coordinator-disowned" };
+      }
+    }
+
     const failure = store.recordVerdictHeld(task.id, authority, { error: message, failureKind: "execution-error" }, "FAILED", `execution error: ${message}`);
     if (failure === undefined) {
       return { task, output: message, state: "coordinator-disowned" };
@@ -206,6 +269,12 @@ async function executeClaimedTask(
     options.lifecycle?.transition("execute", task.id, "IN_PROGRESS", "FAILED", "execution error");
     return { task: failure, output: message, state: "FAILED", lease };
   } finally {
+    // Clean up timeout timer
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+
     if (heartbeat !== null) clearInterval(heartbeat);
     options.lifecycle?.stopHeartbeat("execute", "prompt");
   }
