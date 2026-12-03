@@ -123,7 +123,7 @@ export const api = {
 
   workflows: {
     list: async (): Promise<any[]> => {
-      const response = await request<any[]>('/api/workflows');
+      const response = await request<any[]>('/workflows');
       return response;
     },
     
@@ -179,14 +179,14 @@ export const api = {
 
   agents: {
     list: async (): Promise<Agent[]> => {
-      const response = await request<Agent[]>('/api/agents');
+      const response = await request<Agent[]>('/agents');
       return response;
     },
   },
   
   executions: {
     list: async (): Promise<any[]> => {
-      const response = await request<any[]>('/api/executions');
+      const response = await request<any[]>('/executions');
       return response;
     },
 
@@ -201,11 +201,11 @@ export const api = {
     },
     
     get: async (id: string): Promise<any> => {
-      return request<any>(`/api/executions/${encodeURIComponent(id)}`);
+      return request<any>(`/executions/${encodeURIComponent(id)}`);
     },
     
     cancel: async (id: string): Promise<void> => {
-      return request<void>(`/api/executions/${encodeURIComponent(id)}/cancel`, {
+      return request<void>(`/executions/${encodeURIComponent(id)}/cancel`, {
         method: 'DELETE',
       });
     },
