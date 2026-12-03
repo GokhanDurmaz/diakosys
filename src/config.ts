@@ -270,8 +270,10 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
   if (fullModel === undefined) {
     // Try to read provider/model from global OpenCode config
     try {
-      const path: typeof import("node:path") = require("node:path");
-      const fs: typeof import("node:fs") = require("node:fs");
+      const pathMod = await import("node:path");
+      const fsMod = await import("node:fs");
+      const path = pathMod.default || pathMod;
+      const fs = fsMod.default || fsMod;
       const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
       if (fs.existsSync(configPath)) {
         const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
