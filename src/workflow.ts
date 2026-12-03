@@ -81,12 +81,15 @@ export function createWorkflow(
 ): Workflow {
   const now = Date.now();
 
+  // Generate a unique workflow ID if not provided
+  const workflowId = workflow.id || `wf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
   const stmt = db.prepare(`
     INSERT INTO ${WORKFLOW_TABLE_NAME} (id, name, description, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?)
   `);
 
-  stmt.run(workflow.id, workflow.name, workflow.description, now, now);
+  stmt.run(workflowId, workflow.name, workflow.description, now, now);
 
   // Save stages
   saveWorkflowStages(db, workflow.id, workflow.stages);
@@ -336,10 +339,15 @@ export function validateWorkflow(
  * Validate partial workflow data (for API input).
  */
 export function validateWorkflowInput(
-  body: { name?: string; stages?: any[] },
+  body: { name?: string; stages?: any[]; id?: string },
   options?: WorkflowValidationOptions,
 ): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
+
+  // Check id - required for creation
+  if (!body.id || typeof body.id !== 'string' || body.id.trim() === "") {
+    errors.push("Workflow id is required");
+  }
 
   // Check name
   if (!body.name || body.name.trim() === "") {
@@ -392,7 +400,7 @@ export async function discoverAvailableAgents(): Promise<{
 }> {
   try {
     const config = resolveConfig();
-    
+
     if (!config || (typeof config === 'object' && 'then' in config)) {
       return {
         success: false,
@@ -649,7 +657,7 @@ export function updateExecution(db: DatabaseSync, exec: WorkflowExecution): void
  */
 export function recordStageResult(db: DatabaseSync, executionId: string, stageIndex: number, result: { status: 'success' | 'failed'; error?: string }): void {
   const completedAt = Date.now();
-  
+
   const insertStmt = db.prepare(`INSERT INTO execution_stages (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
   insertStmt.run(
     `es_${completedAt}_${Math.random().toString(36).slice(2, 10)}`,
@@ -660,7 +668,7 @@ export function recordStageResult(db: DatabaseSync, executionId: string, stageIn
     completedAt,
     completedAt,
   );
-  
+
   const deleteStmt = db.prepare(`DELETE FROM execution_stages WHERE execution_id = ? AND stage_index = ? AND status = 'pending'`);
   deleteStmt.run(executionId, stageIndex);
 }
@@ -729,7 +737,7 @@ export function cancelExecution(db: DatabaseSync, id: string): boolean {
 export function deleteExecution(db: DatabaseSync, id: string): boolean {
   const stagesStmt = db.prepare(`DELETE FROM execution_stages WHERE execution_id = ?`);
   stagesStmt.run(id);
-  
+
   const execStmt = db.prepare(`DELETE FROM workflow_executions WHERE id = ?`);
   const result = execStmt.run(id);
   return result.changes > 0;

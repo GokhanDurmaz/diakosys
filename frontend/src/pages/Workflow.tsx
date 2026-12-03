@@ -162,6 +162,7 @@ export function WorkflowPage() {
     try {
       setSaving(true);
       await api.workflows.create({
+        id: `wf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         name: newWorkflowName.trim(),
         description: newWorkflowDescription.trim(),
         stages: [{ 
