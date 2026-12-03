@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_ENDPOINT, DEFAULT_MODEL_ID, DEFAULT_PROVIDER } from "./defaults.ts";
+import { getDefaultEndpoint, DEFAULT_MODEL_ID, DEFAULT_PROVIDER } from "./defaults.ts";
 import type { RetryPolicy } from "./retry.ts";
 import { DEFAULT_RETRY_POLICY } from "./retry.ts";
 import { resolveEffectiveModel, validateModelSelection } from "./server-model.ts";
 
-export { DEFAULT_ENDPOINT, DEFAULT_MODEL_ID, DEFAULT_PROVIDER };
+export { getDefaultEndpoint, DEFAULT_MODEL_ID, DEFAULT_PROVIDER };
 
 export interface OrchestratorConfig {
   projectDirectory: string;
@@ -225,7 +225,8 @@ function writeUserConfigAtomic(configFile: string, config: UserConfig): void {
  * Resolve the model endpoint in precedence order:
  *   1. DIAKOSYS_ENDPOINT
  *   2. ~/.config/diakosys/config.json "endpoint"
- *   3. documented safe default (localhost)
+ *   3. global OpenCode config provider baseURL (if available)
+ *   4. documented safe default (localhost)
  *
  * Every candidate is validated; a missing or invalid value fails with an
  * actionable error rather than silently falling back to a stale endpoint.
@@ -235,7 +236,8 @@ export function resolveEndpoint(): string {
   if (explicit !== undefined) return validateEndpoint(explicit);
   const fromConfig = readUserConfig()?.endpoint;
   if (fromConfig !== undefined) return validateEndpoint(fromConfig);
-  return validateEndpoint(DEFAULT_ENDPOINT);
+  // Fall back to global OpenCode config or documented default
+  return validateEndpoint(getDefaultEndpoint());
 }
 
 /**
@@ -254,21 +256,58 @@ export function resolveEndpoint(): string {
  * a model from the configured endpoint and configure it in the user's config.
  * This is an async operation that may require network access.
  */
-export async function resolveConfig(): Promise<OrchestratorConfig> {
+export async function resolveConfig(options: { autoDiscover?: boolean } = {}): Promise<OrchestratorConfig> {
   const fullModel = env("DIAKOSYS_ORCHESTRATOR_MODEL");
   // The first-run setup's saved values sit between the environment and the
   // built-in defaults: explicit env vars still win, but a saved
   // provider/modelId/agent replaces the defaults when no env override exists.
   const user = readUserConfig();
-  const providerOnly =
+
+  // Fallback to global OpenCode config if no explicit model is configured
+  let providerOnly: string | undefined;
+  let modelIdOnly: string | undefined;
+
+  if (fullModel === undefined) {
+    // Try to read provider/model from global OpenCode config
+    try {
+      const path: typeof import("node:path") = require("node:path");
+      const fs: typeof import("node:fs") = require("node:fs");
+      const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
+      if (fs.existsSync(configPath)) {
+        const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+        const providers = config.providers || {};
+        for (const [providerId, block] of Object.entries(providers)) {
+          if (typeof block === "object" && block !== null) {
+            const defaultModel = (block as any).defaultModel;
+            const models = (block as any).models;
+            // Use defaultModel if present, otherwise use the first available model
+            if (defaultModel && models) {
+              providerOnly = providerId;
+              modelIdOnly = defaultModel;
+              break;
+            } else if (models && typeof models === "object" && Object.keys(models).length > 0) {
+              // No defaultModel but models exist - use the first one
+              providerOnly = providerId;
+              modelIdOnly = Object.keys(models)[0];
+              break;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to built-in defaults
+    }
+  }
+
+  providerOnly =
     env("DIAKOSYS_ORCHESTRATOR_PROVIDER") ??
     (fullModel === undefined
-      ? savedString(user?.provider) ?? DEFAULT_PROVIDER
+      ? savedString(user?.provider) ?? providerOnly ?? DEFAULT_PROVIDER
       : undefined);
-  const modelIdOnly =
+  modelIdOnly =
     env("DIAKOSYS_ORCHESTRATOR_MODEL_ID") ??
     (fullModel === undefined
-      ? savedString(user?.modelId) ?? DEFAULT_MODEL_ID
+      ? savedString(user?.modelId) ?? modelIdOnly ?? DEFAULT_MODEL_ID
       : undefined);
   const model = fullModel ?? `${providerOnly}/${modelIdOnly}`;
   const provider = fullModel === undefined ? (providerOnly as string) : model.slice(0, model.indexOf("/"));
@@ -300,15 +339,14 @@ export async function resolveConfig(): Promise<OrchestratorConfig> {
   // not if they used defaults. providerOnly/modelIdOnly may be set to defaults
   // even when no explicit model is configured.
   const hasExplicitModel = fullModel !== undefined ||
-    (user?.provider && user?.modelId);
+    (user?.provider && user?.modelId) ||
+    (providerOnly !== undefined && modelIdOnly !== undefined);
 
   let effective: Awaited<ReturnType<typeof resolveEffectiveModel>> | undefined;
 
   if (!hasExplicitModel) {
     // Allow tests to disable auto-discovery
-    if (env("DIAKOSYS_AUTO_DISCOVERY") === "false") {
-      // Skip discovery, use defaults
-    } else {
+    if (options.autoDiscover !== false && env("DIAKOSYS_AUTO_DISCOVERY") !== "false") {
       const discoveryConfigPath = opencodeConfigPath();
       const discovered = await resolveEffectiveModel(
         endpoint,
@@ -358,6 +396,15 @@ export async function resolveConfig(): Promise<OrchestratorConfig> {
       modelId: effective?.modelId ?? base.modelId,
       model: effective?.model ?? `${returnedConfig.provider}/${returnedConfig.modelId}`,
       endpoint: effective?.endpoint ?? base.endpoint,
+    };
+  } else {
+    // No effective model from discovery - use base config as-is
+    returnedConfig = {
+      ...returnedConfig,
+      provider: base.provider,
+      modelId: base.modelId,
+      model: base.model,
+      endpoint: base.endpoint,
     };
   }
 

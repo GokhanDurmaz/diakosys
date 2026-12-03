@@ -277,12 +277,18 @@ function providerBlock(
   // The caller passes the whole provider map; return the named entry only.
   const entry = block[provider];
   if (!isRecord(entry)) return undefined;
-  const names = ["options", "settings"] as const;
-  for (const name of names) {
-    if (valuePresent(entry[name]) && !isRecord(entry[name])) {
-      return undefined;
-    }
+
+  // Check for malformed blocks: options/settings must be objects if present
+  const options = entry.options;
+  const settings = entry.settings;
+  if (
+    (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) ||
+    (settings !== undefined && settings !== null && (typeof settings !== "object" || Array.isArray(settings)))
+  ) {
+    return undefined;
   }
+
+  // Accept either schema: legacy (options), current (settings), or both
   return entry;
 }
 

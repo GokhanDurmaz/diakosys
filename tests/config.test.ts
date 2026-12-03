@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveConfig, readUserConfig, resolveEndpoint, DEFAULT_PROVIDER, DEFAULT_MODEL_ID, DEFAULT_ENDPOINT, DEFAULT_TASK_LEASE_TTL_MS } from "../src/config.ts";
+import { resolveConfig, readUserConfig, resolveEndpoint, DEFAULT_PROVIDER, DEFAULT_MODEL_ID, getDefaultEndpoint, DEFAULT_TASK_LEASE_TTL_MS } from "../src/config.ts";
 
 async function withUserConfig(content: string, fn: () => Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
@@ -74,7 +74,7 @@ test("defaults resolve to the MiMo configuration", async () => {
       assert.equal(c.provider, DEFAULT_PROVIDER);
       assert.equal(c.modelId, DEFAULT_MODEL_ID);
       assert.equal(c.model, `${DEFAULT_PROVIDER}/${DEFAULT_MODEL_ID}`);
-      assert.equal(c.endpoint, DEFAULT_ENDPOINT);
+      assert.equal(c.endpoint, getDefaultEndpoint());
       assert.equal(c.projectDirectory, "/repo");
       assert.equal(c.port, 4096);
       assert.equal(c.taskLeaseTtlMs, DEFAULT_TASK_LEASE_TTL_MS);
@@ -162,7 +162,7 @@ test("project directory precedence and agent passthrough", async () => {
 });
 
 test("endpoint default is the local llama.cpp server", () => {
-  assert.equal(DEFAULT_ENDPOINT, "http://localhost:8082/v1");
+  assert.equal(getDefaultEndpoint(), "http://localhost:8082/v1");
 });
 
 test("endpoint default is used when no config file exists", async () => {
