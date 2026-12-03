@@ -1,7 +1,18 @@
-import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk";
+import { createOpencodeClient, type Agent, type OpencodeClient } from "@opencode-ai/sdk";
 import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
 
 import type { OpenCodePromptResult } from "./opencode.ts";
+
+/** Map v1 SDK Agent to AgentDescriptor. */
+function mapV1Agent(v1Agent: Agent): import("./agent-catalog.ts").AgentDescriptor {
+  return {
+    id: v1Agent.name,
+    name: v1Agent.name,
+    description: v1Agent.description,
+    mode: v1Agent.mode,
+    hidden: false,
+  };
+}
 
 /**
  * OpenCode v1 backend (CLI ≤ v1.x, SDK 1.19.x).
@@ -32,12 +43,41 @@ export interface V1Client {
   readonly directory: string;
   /** `GET /app/agents` connectivity probe; resolves to the server url. */
   probe(): Promise<string>;
+  /** List agents from the catalog. Returns SDK response object. */
+  appAgents(): Promise<V1AgentListResponse>;
   /** `POST /session` -> session id, or throws on failure. */
   create(): Promise<string>;
   /** Submit a prompt and wait for the terminal event + final message. */
   prompt(input: V1PromptInput): Promise<OpenCodePromptResult>;
   /** `POST /session/{id}/abort`; no-op on a finished session. */
   abort(sessionId: string): Promise<void>;
+}
+
+interface V1AgentListResponse {
+  error?: { message: string };
+  data?: Agent[];
+}
+
+/** Implementation of appAgents method */
+function v1AppAgents(client: OpencodeClient): Promise<V1AgentListResponse> {
+  return new Promise((resolve, reject) => {
+    void client
+      .app.agents({})
+      .then((result) => {
+        // Cast SDK response to our local type for proper error handling
+        const localResult = result as V1AgentListResponse;
+        if (localResult.error) {
+          reject(new Error(localResult.error.message || "Failed to list agents"));
+          return;
+        }
+        if (!localResult.data) {
+          reject(new Error("No agent data returned"));
+          return;
+        }
+        resolve(localResult);
+      })
+      .catch(reject);
+  });
 }
 
 export interface V1PromptInput {
@@ -98,6 +138,10 @@ export class V1ClientImpl implements V1Client {
   }
   abort(sessionId: string): Promise<void> {
     return v1Abort(this.client, sessionId);
+  }
+  /** List agents from the OpenCode server catalog. */
+  async appAgents(): Promise<V1AgentListResponse> {
+    return v1AppAgents(this.client);
   }
 }
 

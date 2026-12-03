@@ -4,10 +4,14 @@ import {
   type SessionMessagesResponse,
   type SessionMessageAssistant,
   type SessionMessageInfo,
+  type AgentInfo,
 } from "@opencode/client";
 import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
 
 import type { OpenCodePromptResult, TurnStats } from "./opencode.ts";
+import type { AgentDescriptor } from "./agent-catalog.ts";
+import { UnknownAgentError, CatalogUnavailableError } from "./errors.ts";
+import { isAgentNotFoundError } from "@opencode/client";
 
 /**
  * OpenCode v2 backend (CLI ≥ v2.x, @opencode/client 2.x).
@@ -38,11 +42,132 @@ export interface V2SessionInfo {
   raw: { info: { finish?: string; role?: string } | undefined; parts: unknown[] };
 }
 
+/** Map v2 AgentInfo to AgentDescriptor. */
+function mapAgentInfo(info: AgentInfo): AgentDescriptor {
+  return {
+    id: info.id,
+    name: info.name,
+    description: info.description,
+    mode: info.mode,
+    hidden: info.hidden,
+  };
+}
+
+/**
+ * Readiness policy for the v2 agent catalog.
+ */
+export interface CatalogReadinessOptions {
+  /** Delay between catalog reads while the server populates its catalog. */
+  pollIntervalMs?: number;
+  /** Two identical non-empty snapshots must persist this long. */
+  settleMs?: number;
+  /** Overall deadline for catalog readiness. */
+  timeoutMs?: number;
+}
+
+/**
+ * Defaults tuned to the observed server startup sequence: the catalog is empty,
+ * then built-ins, then custom agents roughly a second after boot.
+ */
+export const DEFAULT_CATALOG_READINESS: Required<CatalogReadinessOptions> = {
+  pollIntervalMs: 100,
+  settleMs: 750,
+  timeoutMs: 4_000,
+};
+
+function resolveCatalogReadiness(options?: CatalogReadinessOptions): Required<CatalogReadinessOptions> {
+  return {
+    pollIntervalMs: Math.max(0, options?.pollIntervalMs ?? DEFAULT_CATALOG_READINESS.pollIntervalMs),
+    settleMs: Math.max(0, options?.settleMs ?? DEFAULT_CATALOG_READINESS.settleMs),
+    timeoutMs: Math.max(0, options?.timeoutMs ?? DEFAULT_CATALOG_READINESS.timeoutMs),
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function catalogSignature(agents: readonly AgentDescriptor[]): string {
+  return JSON.stringify(
+    agents
+      .map((agent) => ({ id: agent.id, name: agent.name, description: agent.description, mode: agent.mode, hidden: agent.hidden }))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+  );
+}
+
+async function readStableCatalog(
+  read: () => Promise<AgentDescriptor[]>,
+  policy: Required<CatalogReadinessOptions>,
+): Promise<AgentDescriptor[]> {
+  const deadline = Date.now() + policy.timeoutMs;
+  let previousSignature: string | null = null;
+  let stableSince = 0;
+  let sawNonEmpty = false;
+
+  for (;;) {
+    const agents = await read();
+    const now = Date.now();
+    if (agents.length === 0) {
+      previousSignature = null;
+      stableSince = 0;
+    } else {
+      sawNonEmpty = true;
+      const signature = catalogSignature(agents);
+      if (signature !== previousSignature) {
+        previousSignature = signature;
+        stableSince = now;
+      } else if (now - stableSince >= policy.settleMs) {
+        return agents;
+      }
+    }
+
+    if (now >= deadline) {
+      throw new CatalogUnavailableError(
+        sawNonEmpty
+          ? `agent catalog did not stabilize within ${policy.timeoutMs}ms`
+          : `agent catalog remained empty for ${policy.timeoutMs}ms`,
+      );
+    }
+
+    await sleep(Math.min(policy.pollIntervalMs, deadline - now));
+  }
+}
+
+export interface V2ServerOptions extends ServerOptions {
+  directory: string;
+  model: { providerID: string; modelID: string };
+  agent?: string;
+  location?: { directory: string };
+  password: string;
+  /** Optional readiness policy for v2 catalog reads. Tests can override with short timings. */
+  catalogReadiness?: CatalogReadinessOptions;
+}
+
+export interface V2ClientImplOptions {
+  url: string;
+  directory: string;
+  client: ReturnType<typeof OpenCode.make>;
+  location?: { directory: string };
+  modelProvider: string;
+  modelId: string;
+  agent?: string;
+  password: string;
+  hostname: string;
+  port: number;
+  timeout: number;
+  /** Optional readiness policy for v2 catalog reads. Tests can override with short timings. */
+  catalogReadiness?: CatalogReadinessOptions;
+}
+
 export interface V2Client {
   readonly url: string;
   readonly directory: string;
+  /** `GET /api/agent?location[directory]=…` -> { location, data: AgentInfo[] } */
+  listAgents(directory: string): Promise<import("./agent-catalog.ts").AgentDescriptor[]>;
+  /** `GET /api/agent/{id}?location[directory]=…` -> { location, data: AgentInfo } */
+  getAgent(agentId: string, directory: string): Promise<import("./agent-catalog.ts").AgentDescriptor>;
   probe(): Promise<string>;
-  create(): Promise<string>;
+  create(agent?: string): Promise<string>;
   prompt(input: V2PromptInput): Promise<OpenCodePromptResult>;
   abort(sessionId: string): Promise<void>;
 }
@@ -66,6 +191,8 @@ export interface V2ServerOptions extends ServerOptions {
   agent?: string;
   location?: { directory: string };
   password: string;
+  /** Optional readiness policy for v2 catalog reads. Tests can override with short timings. */
+  catalogReadiness?: CatalogReadinessOptions;
 }
 
 export function createV2Client(server: { url: string; close(): void }, options: V2ServerOptions): V2Client {
@@ -86,6 +213,7 @@ export function createV2Client(server: { url: string; close(): void }, options: 
     hostname: options.hostname,
     port: options.port,
     timeout: options.timeout,
+    catalogReadiness: options.catalogReadiness,
   });
 }
 
@@ -102,14 +230,13 @@ function v2Probe(client: ReturnType<typeof OpenCode.make>, baseUrl: string, loca
   });
 }
 
-function v2Create(client: ReturnType<typeof OpenCode.make>, options: V2ServerOptions): Promise<string> {
+function v2Create(client: ReturnType<typeof OpenCode.make>, options: V2ServerOptions, agent?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     void client
       .session.create({
         model: { providerID: options.model.providerID, id: options.model.modelID },
-        // The agent is bound at session creation in v2; omitted entirely when
-        // unset so the request body stays byte-identical to before.
-        ...(options.agent !== undefined ? { agent: options.agent } : {}),
+        // The agent is bound at session creation in v2; use the override if provided.
+        agent: agent ?? options.agent,
         location: options.location ?? { directory: options.directory },
       })
       .then((created) => {
@@ -152,7 +279,8 @@ export class V2ClientImpl implements V2Client {
   private readonly hostname: string;
   private readonly port: number;
   private readonly timeout: number;
-  constructor({ url, directory, client, location, modelProvider, modelId, agent, password, hostname, port, timeout }: V2ClientImplOptions) {
+  private readonly catalogReadiness: Required<CatalogReadinessOptions>;
+  constructor({ url, directory, client, location, modelProvider, modelId, agent, password, hostname, port, timeout, catalogReadiness }: V2ClientImplOptions) {
     this.url = url;
     this.directory = directory;
     this.client = client;
@@ -164,15 +292,16 @@ export class V2ClientImpl implements V2Client {
     this.hostname = hostname;
     this.port = port;
     this.timeout = timeout;
+    this.catalogReadiness = resolveCatalogReadiness(catalogReadiness);
   }
   probe(): Promise<string> {
     return v2Probe(this.client, this.url, this.location);
   }
-  create(): Promise<string> {
+  create(agent?: string): Promise<string> {
     return v2Create(this.client, {
       directory: this.directory,
       model: { providerID: this.modelProvider, modelID: this.modelId },
-      agent: this.agent,
+      agent: agent ?? this.agent,
       location: this.location ?? { directory: this.directory },
       password: this.password,
       hostname: this.hostname,
@@ -185,6 +314,32 @@ export class V2ClientImpl implements V2Client {
   }
   prompt(input: V2PromptInput): Promise<OpenCodePromptResult> {
     return v2Prompt(this.client, input);
+  }
+  /** List agents from the OpenCode server catalog with bounded readiness retry. */
+  async listAgents(directory: string): Promise<import("./agent-catalog.ts").AgentDescriptor[]> {
+    return readStableCatalog(
+      async () => {
+        const result = await this.client.agent.list({ location: { directory } });
+        // SDK throws on error, result always has location and data
+        return result.data.map(mapAgentInfo);
+      },
+      this.catalogReadiness,
+    );
+  }
+  /** Get a specific agent by ID for validation with bounded not-found retry. */
+  async getAgent(agentId: string, directory: string): Promise<import("./agent-catalog.ts").AgentDescriptor> {
+    const deadline = Date.now() + this.catalogReadiness.timeoutMs;
+    for (;;) {
+      try {
+        const result = await this.client.agent.get({ agentID: agentId, location: { directory } });
+        return mapAgentInfo(result.data);
+      } catch (error) {
+        if (!isAgentNotFoundError(error)) throw error;
+        const now = Date.now();
+        if (now >= deadline) throw error;
+        await sleep(Math.min(this.catalogReadiness.pollIntervalMs, deadline - now));
+      }
+    }
   }
 }
 

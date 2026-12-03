@@ -5,11 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { openDatabase, closeDatabase } from "../src/db.ts";
 import { TaskStore } from "../src/store.ts";
-import { type OpenCodeAdapter, type OpenCodeAdapterOptions, type OpenCodePromptResult } from "../src/opencode.ts";
+import { type AgentDescriptor, type OpenCodeAdapter, type OpenCodeAdapterOptions, type OpenCodePromptResult } from "../src/opencode.ts";
 import type { Task } from "../src/types.ts";
 import { executeNext } from "../src/runner.ts";
 import { verifyTask } from "../src/verify.ts";
-import { coordinatorAuth } from "./helpers.ts";
+import { coordinatorAuth, getStubAgent, listStubAgents } from "./helpers.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 function setup(): {
@@ -55,6 +55,14 @@ class ToolPartAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
   }
 
   async prompt(input: {
@@ -214,6 +222,14 @@ class DelayedAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
   }
 
   async prompt(): Promise<OpenCodePromptResult> {

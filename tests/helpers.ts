@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
+import { UnknownAgentError } from "../src/errors.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
+import type { AgentDescriptor } from "../src/opencode.ts";
 import type { Proposal } from "../src/proposal.ts";
 
 /**
@@ -28,6 +30,32 @@ export function coordinatorAuth(db: DatabaseSync): CoordinatorAuthority {
   }
   const refreshed = db.prepare("SELECT generation FROM instance_locks WHERE id = 1").get() as { generation: number };
   return { owner, generation: refreshed.generation, lockTtlMs: 120_000 };
+}
+
+/**
+ * Deterministic agent catalog shared by adapter test doubles.
+ *
+ * These fixtures mirror the public agents that appear in test workflows.
+ * Stubs delegate to `listStubAgents`/`getStubAgent` so every adapter exposes
+ * the same catalog contract without reaching a live OpenCode server.
+ */
+export const STUB_AGENTS: readonly AgentDescriptor[] = [
+  { id: "agent-a", name: "Agent A", description: "Default workflow agent", mode: "all", hidden: false },
+  { id: "build", name: "Build", description: "Build agent", mode: "primary", hidden: false },
+  { id: "plan", name: "Plan", description: "Plan agent", mode: "primary", hidden: false },
+  { id: "diakosys-reviewer", name: "Diakosys Reviewer", description: "Review agent", mode: "subagent", hidden: false },
+];
+
+/** Return the shared stub catalog as a fresh array. */
+export async function listStubAgents(): Promise<AgentDescriptor[]> {
+  return [...STUB_AGENTS];
+}
+
+/** Look up a stub agent by ID; unknown IDs raise the typed project error. */
+export async function getStubAgent(agentId: string): Promise<AgentDescriptor> {
+  const agent = STUB_AGENTS.find((candidate) => candidate.id === agentId);
+  if (agent === undefined) throw new UnknownAgentError(agentId);
+  return agent;
 }
 
 /** Fully valid proposal used as the base for test payloads. Evidence file

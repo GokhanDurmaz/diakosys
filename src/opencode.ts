@@ -23,6 +23,7 @@ import { createV2Client, type V2Client } from "./opencode-v2.ts";
 
 import { V1ClientImpl } from "./opencode-v1.ts";
 import { V2ClientImpl } from "./opencode-v2.ts";
+import { UnknownAgentError } from "./errors.ts";
 
 export interface OpenCodePromptResult {
   sessionId: string;
@@ -106,7 +107,11 @@ export interface OpenCodeAdapter {
    * prompts, responses and tool rounds must never leak into another area);
    * a failure here is reported against the area that requested the session.
    */
-  beginSession?(): Promise<string>;
+  beginSession?(agent?: string): Promise<string>;
+  /** List agents from the OpenCode server catalog. */
+  listAgents(): Promise<AgentDescriptor[]>;
+  /** Get a specific agent by ID for validation. */
+  getAgent(agentId: string): Promise<AgentDescriptor>;
   prompt(input: {
     title: string;
     description: string;
@@ -117,6 +122,17 @@ export interface OpenCodeAdapter {
   abort(sessionId?: string): Promise<void>;
   activeSessionId(): string | undefined;
   close(): Promise<void>;
+}
+
+/**
+ * Agent descriptor used in the public catalog.
+ */
+export interface AgentDescriptor {
+  id: string;
+  name: string;
+  description?: string;
+  mode: "primary" | "subagent" | "all";
+  hidden: boolean;
 }
 
 export interface OpenCodeAdapterOptions {
@@ -144,6 +160,8 @@ export interface OpenCodeAdapterOptions {
    * touching the task-runner server.
    */
   configOverrides?: Record<string, unknown>;
+  /** Optional readiness policy for v2 catalog reads. Tests can override with short timings. */
+  catalogReadiness?: import("./opencode-v2.ts").CatalogReadinessOptions;
 }
 
 export function parseModelString(model: string): { providerID: string; modelID: string } {
@@ -302,6 +320,8 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
   private server: ServerHandle | null = null;
   private client: V1Client | V2Client | null = null;
   private currentSessionId: string | null = null;
+  /** Track the agent bound to the current session for v2. */
+  private currentSessionAgent: string | undefined = undefined;
   private readonly modelProvider: string;
   private readonly modelId: string;
   private readonly locationDirectory: string;
@@ -321,6 +341,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
       workDirectory: options.workDirectory ?? options.projectDirectory,
       endpoint: options.endpoint,
       configOverrides: options.configOverrides,
+      catalogReadiness: options.catalogReadiness,
     };
   }
 
@@ -371,45 +392,27 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
             hostname: hostname ?? DEFAULT_HOSTNAME,
             port: port ?? 0,
             timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
+            catalogReadiness: this.options.catalogReadiness,
           });
     this.server = server;
     this.client = client;
   }
 
-  /**
-   * Create the first session and remember its id; every prompt after that
-   * reuses it. Without this the server would receive an empty session id on
-   * the first prompt. Callers that need a fresh conversation (discovery, one
-   * per area) go through beginSession() instead.
-   */
-  private async ensureSession(): Promise<string> {
-    if (this.currentSessionId !== null) return this.currentSessionId;
-    return this.createSession();
-  }
-
   /** Create a session and make it the current one; the only create call site. */
-  private async createSession(): Promise<string> {
+  private async createSession(agent?: string): Promise<string> {
     const client = this.client;
     if (client === null || this.server === null) {
       throw new Error("opencode adapter not started");
     }
     // create() is the only session-creating call; callers must go through
     // ensureSession()/beginSession() so session ids stay tracked accurately.
-    this.currentSessionId = await client.create();
+    this.currentSessionId = await client.create(agent);
+    // For v2, the agent is bound at session creation; track it.
+    // For v1, the agent is per-prompt; we still track what was requested.
+    this.currentSessionAgent = agent ?? this.options.agent;
     return this.currentSessionId;
   }
 
-  /**
-   * Start (if needed) and create a NEW session, replacing the current one.
-   * Used by the discovery engine so every area runs in its own session: no
-   * prompt/response history from a previous area is visible to the next.
-   * A create failure rejects with the underlying client error — the caller
-   * (the engine) attributes it to the area that asked for the session.
-   */
-  async beginSession(): Promise<string> {
-    await this.start();
-    return this.createSession();
-  }
 
   /** Check connectivity without running a prompt; returns the server URL. */
   async probe(): Promise<string> {
@@ -432,6 +435,41 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     return agents;
   }
 
+  /**
+   * Start (if needed) and create a NEW session, replacing the current one.
+   * Used by the discovery engine so every area runs in its own session: no
+   * prompt/response history from a previous area is visible to the next.
+   * A create failure rejects with the underlying client error — the caller
+   * (the engine) attributes it to the area that asked for the session.
+   */
+  async beginSession(agent?: string): Promise<string> {
+    await this.start();
+    return this.createSession(agent);
+  }
+
+  /**
+   * Ensure the adapter has an active session. For v2 backends, creates a new
+   * session when the requested agent differs from the current session's agent,
+   * ensuring per-prompt agent selection. For v1 backends, always reuses the
+   * same session (agent is passed per prompt).
+   */
+  private async ensureSession(inputAgent?: string): Promise<string> {
+    await this.start();
+    // For v2: create new session if agent differs
+    if (this.client instanceof V2ClientImpl) {
+      const effectiveAgent = inputAgent ?? this.options.agent;
+      if (this.currentSessionId !== null && this.currentSessionAgent === effectiveAgent) {
+        return this.currentSessionId;
+      }
+      return this.createSession(effectiveAgent);
+    }
+    // For v1: reuse existing session; agent is handled per-prompt
+    if (this.currentSessionId === null) {
+      return this.createSession();
+    }
+    return this.currentSessionId;
+  }
+
   async prompt(input: {
     title: string;
     description: string;
@@ -444,7 +482,8 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     if (client === null || this.server === null) {
       throw new Error("opencode adapter not started");
     }
-    await this.ensureSession();
+    // Use ensureSession which handles v2 per-prompt agent selection
+    await this.ensureSession(input.agent);
     if (client instanceof V1ClientImpl) {
       const v1client = client as V1Client;
       return v1client.prompt({
@@ -487,12 +526,68 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
 
   async close(): Promise<void> {
     this.currentSessionId = null;
+    this.currentSessionAgent = undefined;
     if (this.server !== null) {
       this.server.close();
       this.server = null;
       this.client = null;
     }
   }
+
+  /** List agents from the OpenCode server catalog. */
+  async listAgents(): Promise<AgentDescriptor[]> {
+    await this.start();
+    const client = this.client;
+    if (client === null || this.server === null) {
+      throw new Error("opencode adapter not started");
+    }
+    // v2 uses agent.list(), v1 uses app.agents()
+    if (client instanceof V2ClientImpl) {
+      return (client as V2Client).listAgents(this.locationDirectory);
+    }
+    // v1: use appAgents and map results
+    const v1client = client as import("./opencode-v1.ts").V1Client;
+    const result = await v1client.appAgents();
+    if (!result.data) {
+      throw new Error("No agent data returned");
+    }
+    return result.data.map(mapV1Agent);
+  }
+
+  /** Get a specific agent by ID for validation. */
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    await this.start();
+    const client = this.client;
+    if (client === null || this.server === null) {
+      throw new Error("opencode adapter not started");
+    }
+    // v2 uses agent.get() which validates existence
+    if (client instanceof V2ClientImpl) {
+      return (client as V2Client).getAgent(agentId, this.locationDirectory);
+    }
+    // v1 validates by name membership in app.agents() result
+    const v1client = client as import("./opencode-v1.ts").V1Client;
+    const result = await v1client.appAgents();
+    if (!result.data) {
+      throw new UnknownAgentError(agentId);
+    }
+    const found = result.data.find((a) => a.name === agentId);
+    if (!found) {
+      throw new UnknownAgentError(agentId);
+    }
+    return mapV1Agent(found);
+  }
+}
+
+/** Map v1 SDK Agent to AgentDescriptor. */
+function mapV1Agent(v1Agent: { name: string; description?: string; mode: string }): AgentDescriptor {
+  return {
+    id: v1Agent.name,
+    name: v1Agent.name,
+    description: v1Agent.description,
+    mode: v1Agent.mode as "primary" | "subagent" | "all",
+    hidden: false,
+  };
 }
 
 /** Test double: records inputs and returns canned replies; never touches a server. */
@@ -504,11 +599,14 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
   /** Session ids handed out by beginSession(), in call order — lets tests
    *  assert one distinct session per discovery area. */
   readonly createdSessions: string[] = [];
+  /** Track agents used for each session creation (for testing). */
+  readonly sessionAgents: Array<string | undefined> = [];
   private readonly reply: (input: { title: string; description: string; directory: string }) =>
     | string
     | Promise<string>;
   private sessionSeq = 0;
   private currentSessionId = "ses_mock";
+  private currentSessionAgent: string | undefined = undefined;
 
   constructor(
     reply: (input: { title: string; description: string; directory: string }) =>
@@ -532,10 +630,12 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     return "mock:localhost:4096";
   }
 
-  async beginSession(): Promise<string> {
+  async beginSession(agent?: string): Promise<string> {
     this.sessionSeq += 1;
     this.currentSessionId = `ses_mock_${this.sessionSeq}`;
     this.createdSessions.push(this.currentSessionId);
+    this.currentSessionAgent = agent ?? this.options.agent;
+    this.sessionAgents.push(this.currentSessionAgent);
     return this.currentSessionId;
   }
 
@@ -572,5 +672,16 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
 
   async close(): Promise<void> {
     return;
+  }
+
+  /** List agents from mock data. */
+  async listAgents(): Promise<AgentDescriptor[]> {
+    // Return empty by default — tests can configure via options if needed
+    return [];
+  }
+
+  /** Get a specific agent by ID for validation. */
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    throw new UnknownAgentError(agentId);
   }
 }

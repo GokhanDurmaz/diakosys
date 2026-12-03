@@ -34,7 +34,6 @@ import {
   deleteWorkflow,
   validateWorkflow,
   validateWorkflowInput,
-  discoverAvailableAgents,
   createExecutionTables,
   createOrGetActiveExecution,
   getExecution,
@@ -46,6 +45,14 @@ import {
   WorkflowExecutionLauncher,
 } from "./workflow-execution-launcher.ts";
 import type { WorkflowLaunchStart } from "./workflow-execution-launcher.ts";
+
+import type { AgentDescriptor } from "../agent-catalog.ts";
+import {
+  filterVisibleAgents,
+  isCatalogUnavailableError,
+  loadAgentCatalog,
+  validateAssignments,
+} from "../agent-catalog.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -130,6 +137,11 @@ export interface ApiServerOptions {
    * builds a `LiveOpenCodeAdapter` from the resolved orchestrator config.
    */
   adapterFactory?: () => OpenCodeAdapter;
+  /**
+   * Separate deterministic catalog factory for tests. Keeps catalog reads
+   * independent from execution adapter creation and launcher call counts.
+   */
+  catalogAdapterFactory?: () => OpenCodeAdapter;
   /** Override the coordinator instance-lock TTL (tests). */
   lockTtlMs?: number;
 }
@@ -205,6 +217,78 @@ export async function createApiServer(
       launcherPromise = null;
     });
     return launcherPromise;
+  };
+
+  /**
+   * Build an adapter for catalog reads. Tests inject a deterministic factory;
+   * production resolves the orchestrator config and spawns a live server.
+   */
+  const createCatalogAdapter = async (): Promise<OpenCodeAdapter> => {
+    if (options.catalogAdapterFactory !== undefined) return options.catalogAdapterFactory();
+    if (options.adapterFactory !== undefined) return options.adapterFactory();
+    const config = await resolveConfig();
+    return new LiveOpenCodeAdapter({
+      projectDirectory: config.projectDirectory,
+      model: config.model,
+      agent: config.agent,
+      port: config.port,
+      startupTimeoutMs: config.startupTimeoutMs,
+      endpoint: config.endpoint,
+    });
+  };
+
+  const closeCatalogAdapter = async (adapter: OpenCodeAdapter): Promise<void> => {
+    if (options.catalogAdapterFactory === undefined && options.adapterFactory === undefined) {
+      await adapter.close();
+    }
+  };
+
+  /** Convert catalog failures into fail-closed 503/500 responses. */
+  const sendCatalogFailure = (reply: FastifyReply, error: unknown): FastifyReply => {
+    const unavailable = isCatalogUnavailableError(error);
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error(`[API] Failed to load agent catalog: ${detail}`);
+    return reply.status(unavailable ? 503 : 500).send({
+      statusCode: unavailable ? 503 : 500,
+      error: unavailable ? "Service Unavailable" : "Internal Server Error",
+      message: unavailable
+        ? "OpenCode agent catalog unavailable"
+        : "Failed to load agent catalog",
+      details: [detail],
+    });
+  };
+
+  /**
+   * Validate workflow assignments against the live catalog.
+   *
+   * `assigned-only` preserves permissive draft creation/update: stages with
+   * an empty assignment array are skipped. `all-stages` is used before
+   * execution, where every stage must name a selectable agent.
+   *
+   * Catalog load failures are never swallowed: they propagate so the caller
+   * can return 503 (unavailable) or 500 (unexpected failure).
+   */
+  const validateCatalogAssignments = async (
+    workflow: Workflow,
+    mode: "assigned-only" | "all-stages",
+  ): Promise<string[]> => {
+    const stages =
+      mode === "all-stages"
+        ? workflow.stages
+        : workflow.stages.filter(
+            (stage) => Array.isArray(stage.agentAssignments) && stage.agentAssignments.length > 0,
+          );
+
+    if (stages.length === 0) return [];
+
+    const adapter = await createCatalogAdapter();
+    try {
+      const catalog = await loadAgentCatalog(adapter);
+      const catalogMap = new Map(catalog.map((agent) => [agent.id, agent]));
+      return validateAssignments(stages, catalogMap);
+    } finally {
+      await closeCatalogAdapter(adapter);
+    }
   };
 
   const server = Fastify({
@@ -576,22 +660,15 @@ export async function createApiServer(
 
   server.get("/api/agents", async (_request, reply) => {
     try {
-      const result = await discoverAvailableAgents();
-      if (!result.success || !result.agents) {
-        return reply.status(404).send({
-          statusCode: 404,
-          error: "Not Found",
-          message: result.error || "No agents available",
-        });
+      const adapter = await createCatalogAdapter();
+      try {
+        const catalog = filterVisibleAgents(await loadAgentCatalog(adapter));
+        return reply.send(catalog);
+      } finally {
+        await closeCatalogAdapter(adapter);
       }
-      return reply.send(result.agents);
     } catch (err) {
-      console.error("[API] Error discovering agents:", err instanceof Error ? err.message : String(err));
-      return reply.status(500).send({
-        statusCode: 500,
-        error: "Internal Server Error",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      return sendCatalogFailure(reply, err);
     }
   });
 
@@ -599,7 +676,7 @@ export async function createApiServer(
     try {
       const body = request.body;
 
-      // Validate
+      // Validate structure
       const validation = validateWorkflowInput(body);
       if (!validation.valid) {
         return reply.status(400).send({
@@ -607,6 +684,32 @@ export async function createApiServer(
           error: "Bad Request",
           message: "Invalid workflow definition",
           details: validation.errors,
+        });
+      }
+
+      // Validate provided assignments; empty stages remain valid drafts.
+      let catalogErrors: string[];
+      try {
+        catalogErrors = await validateCatalogAssignments(
+          {
+            ...body,
+            id: "temp",
+            stages: body.stages,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+          "assigned-only",
+        );
+      } catch (err) {
+        return sendCatalogFailure(reply, err);
+      }
+
+      if (catalogErrors.length > 0) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Invalid workflow agent assignments",
+          details: catalogErrors,
         });
       }
 
@@ -673,6 +776,7 @@ export async function createApiServer(
         })),
       };
 
+      // Validate structure
       const validation = validateWorkflow(updatedWorkflow);
       if (!validation.valid) {
         return reply.status(400).send({
@@ -680,6 +784,23 @@ export async function createApiServer(
           error: "Bad Request",
           message: "Invalid workflow definition",
           details: validation.errors,
+        });
+      }
+
+      // Validate provided assignments before mutating the stored workflow.
+      let catalogErrors: string[];
+      try {
+        catalogErrors = await validateCatalogAssignments(updatedWorkflow, "assigned-only");
+      } catch (err) {
+        return sendCatalogFailure(reply, err);
+      }
+
+      if (catalogErrors.length > 0) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Invalid workflow agent assignments",
+          details: catalogErrors,
         });
       }
 
@@ -776,6 +897,7 @@ export async function createApiServer(
         });
       }
 
+      // Validate structure
       const validation = validateWorkflow(workflow);
       if (!validation.valid) {
         return reply.status(400).send({
@@ -795,6 +917,24 @@ export async function createApiServer(
           error: "Bad Request",
           message: "Workflow cannot be executed because some stages have no assigned agent",
           details: unassigned.map((stage) => `Stage "${stage.name}" has no agent assigned`),
+        });
+      }
+
+      // Fail closed: catalog validation completes before any execution record
+      // or launcher work begins.
+      let catalogErrors: string[];
+      try {
+        catalogErrors = await validateCatalogAssignments(workflow, "all-stages");
+      } catch (err) {
+        return sendCatalogFailure(reply, err);
+      }
+
+      if (catalogErrors.length > 0) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Workflow cannot be executed - invalid agent assignments",
+          details: catalogErrors,
         });
       }
 

@@ -16,9 +16,11 @@ import assert from "node:assert/strict";
 import { createApiServer } from "../src/server/api.ts";
 import { closeDatabase, openDatabase } from "../src/db.ts";
 import { createWorkflow } from "../src/workflow.ts";
-import type { WorkflowExecution } from "../src/workflow.ts";
+import type { Workflow, WorkflowExecution } from "../src/workflow.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
-import type { OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
+import type { AgentDescriptor, OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
+import { UnknownAgentError } from "../src/errors.ts";
+import { STUB_AGENTS, getStubAgent, listStubAgents } from "./helpers.ts";
 
 type ApiServer = Awaited<ReturnType<typeof createApiServer>>;
 
@@ -37,9 +39,65 @@ interface StageInput {
   agentAssignments?: string[];
 }
 
+const HIDDEN_AGENT: AgentDescriptor = {
+  id: "internal-hidden",
+  name: "Internal Hidden",
+  description: "Must never be selectable",
+  mode: "primary",
+  hidden: true,
+};
+
+/** Catalog-only test double: never prompts and never touches a live server. */
+class CatalogOnlyAdapter implements OpenCodeAdapter {
+  readonly kind = "mock" as const;
+  readonly options = { projectDirectory: "", model: "" };
+  readonly agents: AgentDescriptor[];
+  failWith: Error | undefined;
+  listCalls = 0;
+  promptCalls = 0;
+
+  constructor(agents: AgentDescriptor[], failWith?: Error) {
+    this.agents = agents;
+    this.failWith = failWith;
+  }
+
+  async probe(): Promise<string> {
+    return "catalog-only:localhost:4096";
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    this.listCalls += 1;
+    if (this.failWith !== undefined) throw this.failWith;
+    return [...this.agents];
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    const agent = this.agents.find((candidate) => candidate.id === agentId);
+    if (agent === undefined) throw new UnknownAgentError(agentId);
+    return agent;
+  }
+
+  async prompt(): Promise<OpenCodePromptResult> {
+    this.promptCalls += 1;
+    throw new Error("catalog-only adapter must not prompt");
+  }
+
+  async abort(): Promise<void> {
+    return;
+  }
+
+  activeSessionId(): string | undefined {
+    return undefined;
+  }
+
+  async close(): Promise<void> {
+    return;
+  }
+}
+
 async function startHarness(
   adapterFactory: () => OpenCodeAdapter,
-  options: { lockTtlMs?: number } = {},
+  options: { lockTtlMs?: number; catalogAdapterFactory?: () => OpenCodeAdapter } = {},
 ): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-api-"));
   const dbPath = path.join(dir, "api.db");
@@ -49,6 +107,8 @@ async function startHarness(
 
   const server = await createApiServer("127.0.0.1", 0, {
     adapterFactory,
+    catalogAdapterFactory:
+      options.catalogAdapterFactory ?? (() => new CatalogOnlyAdapter([...STUB_AGENTS])),
     lockTtlMs: options.lockTtlMs ?? 120_000,
   });
   const address = server.server.address() as AddressInfo;
@@ -71,11 +131,17 @@ async function startHarness(
   };
 }
 
-async function createWorkflowViaApi(
+type CreatedWorkflow = {
+  id: string;
+  name: string;
+  stages: Array<{ id: string; name: string }>;
+};
+
+async function postWorkflow(
   harness: Harness,
   stages: StageInput[],
   name: string = "API Workflow",
-): Promise<{ id: string; name: string; stages: Array<{ id: string; name: string }> }> {
+): Promise<{ id: string; status: number; body: unknown }> {
   const id = `wf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const response = await fetch(`${harness.baseUrl}/api/workflows`, {
     method: "POST",
@@ -96,10 +162,73 @@ async function createWorkflowViaApi(
     }),
   });
 
-  if (response.status !== 201) {
-    assert.fail(`workflow creation failed: ${response.status} ${await response.text()}`);
+  return { id, status: response.status, body: await response.json() };
+}
+
+async function createWorkflowViaApi(
+  harness: Harness,
+  stages: StageInput[],
+  name: string = "API Workflow",
+): Promise<CreatedWorkflow> {
+  const result = await postWorkflow(harness, stages, name);
+  if (result.status !== 201) {
+    assert.fail(`workflow creation failed: ${result.status} ${JSON.stringify(result.body)}`);
   }
-  return (await response.json()) as { id: string; name: string; stages: Array<{ id: string; name: string }> };
+  return result.body as CreatedWorkflow;
+}
+
+async function putWorkflow(
+  harness: Harness,
+  workflowId: string,
+  body: unknown,
+): Promise<{ status: number; body: unknown }> {
+  const response = await fetch(
+    `${harness.baseUrl}/api/workflows/${encodeURIComponent(workflowId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  return { status: response.status, body: await response.json() };
+}
+
+async function getWorkflowViaApi(harness: Harness, workflowId: string): Promise<Workflow> {
+  const response = await fetch(
+    `${harness.baseUrl}/api/workflows/${encodeURIComponent(workflowId)}`,
+  );
+  assert.equal(response.status, 200);
+  return (await response.json()) as Workflow;
+}
+
+/** Seed a workflow directly so execution validation can be tested in isolation. */
+function seedWorkflow(
+  harness: Harness,
+  id: string,
+  name: string,
+  agentAssignments: string[],
+): void {
+  const db = openDatabase(harness.dbPath);
+  try {
+    createWorkflow(db, {
+      id,
+      name,
+      description: "",
+      stages: [
+        {
+          id: `${id}_stage_0`,
+          name: "Seeded Stage",
+          description: "",
+          instructions: "run the seeded stage",
+          agentAssignments,
+          conditions: {},
+          order: 0,
+        },
+      ],
+    });
+  } finally {
+    closeDatabase(db);
+  }
 }
 
 /** Body-less POST, mirroring the fixed frontend request helper. */
@@ -180,6 +309,14 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
   }
 
   async prompt(_input: {
@@ -665,6 +802,343 @@ test(
       }
     } finally {
       harness.cleanup();
+    }
+  },
+);
+
+test(
+  "API: GET /api/agents excludes hidden agents and preserves visible metadata",
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter([...STUB_AGENTS, HIDDEN_AGENT]),
+      },
+    );
+    try {
+      const response = await fetch(`${harness.baseUrl}/api/agents`);
+      assert.equal(response.status, 200);
+      const agents = (await response.json()) as AgentDescriptor[];
+
+      assert.deepEqual(
+        agents.map((agent) => agent.id),
+        ["agent-a", "build", "plan", "diakosys-reviewer"],
+      );
+      assert.ok(agents.every((agent) => !agent.hidden));
+      assert.equal(agents.some((agent) => agent.id === HIDDEN_AGENT.id), false);
+
+      const build = agents.find((agent) => agent.id === "build");
+      assert.ok(build);
+      assert.equal(build.name, "Build");
+      assert.equal(build.description, "Build agent");
+      assert.equal(build.mode, "primary");
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: GET /api/agents returns 503 when the catalog is unavailable",
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter(
+            [...STUB_AGENTS],
+            new Error("connect ECONNREFUSED 127.0.0.1:4096"),
+          ),
+      },
+    );
+    try {
+      const response = await fetch(`${harness.baseUrl}/api/agents`);
+      assert.equal(response.status, 503);
+      const body = (await response.json()) as {
+        statusCode: number;
+        message: string;
+        details?: string[];
+      };
+      assert.equal(body.statusCode, 503);
+      assert.equal(body.message, "OpenCode agent catalog unavailable");
+      assert.ok(JSON.stringify(body.details).includes("ECONNREFUSED"));
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: GET /api/agents returns 500 for an unexpected catalog failure",
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter(
+            [...STUB_AGENTS],
+            new Error("catalog payload was malformed"),
+          ),
+      },
+    );
+    try {
+      const response = await fetch(`${harness.baseUrl}/api/agents`);
+      assert.equal(response.status, 500);
+      const body = (await response.json()) as { statusCode: number; message: string };
+      assert.equal(body.statusCode, 500);
+      assert.equal(body.message, "Failed to load agent catalog");
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: workflow creation rejects unknown and hidden assignments without persisting",
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter([...STUB_AGENTS, HIDDEN_AGENT]),
+      },
+    );
+    try {
+      const unknown = await postWorkflow(
+        harness,
+        [{ name: "Unknown", agentAssignments: ["ghost-agent"] }],
+        "Unknown Assignment",
+      );
+      assert.equal(unknown.status, 400);
+      assert.ok(JSON.stringify(unknown.body).includes("unknown agent"));
+      const unknownDetail = await fetch(
+        `${harness.baseUrl}/api/workflows/${encodeURIComponent(unknown.id)}`,
+      );
+      assert.equal(unknownDetail.status, 404);
+
+      const hidden = await postWorkflow(
+        harness,
+        [{ name: "Hidden", agentAssignments: [HIDDEN_AGENT.id] }],
+        "Hidden Assignment",
+      );
+      assert.equal(hidden.status, 400);
+      assert.ok(JSON.stringify(hidden.body).includes("hidden agent"));
+      const hiddenDetail = await fetch(
+        `${harness.baseUrl}/api/workflows/${encodeURIComponent(hidden.id)}`,
+      );
+      assert.equal(hiddenDetail.status, 404);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: draft creation without assignments does not require a live catalog",
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter(
+            [...STUB_AGENTS],
+            new Error("connect ECONNREFUSED 127.0.0.1:4096"),
+          ),
+      },
+    );
+    try {
+      const draft = await postWorkflow(
+        harness,
+        [{ name: "Draft", agentAssignments: [] }],
+        "Permissive Draft",
+      );
+      assert.equal(draft.status, 201);
+      const stored = await getWorkflowViaApi(harness, draft.id);
+      assert.deepEqual(stored.stages[0]?.agentAssignments, []);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: workflow update rejects invalid assignments and preserves the stored workflow",
+  async () => {
+    const harness = await startHarness(() => new MockOpenCodeAdapter(() => "must not run"));
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [
+          {
+            name: "Original Stage",
+            instructions: "original instructions",
+            agentAssignments: ["build"],
+          },
+        ],
+        "Original Workflow",
+      );
+      const stageId = workflow.stages[0]?.id;
+      if (stageId === undefined) assert.fail("created workflow must have a stage id");
+
+      const rejected = await putWorkflow(harness, workflow.id, {
+        name: "Renamed Workflow",
+        stages: [
+          {
+            id: stageId,
+            name: "Renamed Stage",
+            description: "changed",
+            instructions: "changed instructions",
+            agentAssignments: ["ghost-agent"],
+            conditions: {},
+            order: 0,
+          },
+        ],
+      });
+      assert.equal(rejected.status, 400);
+      assert.ok(JSON.stringify(rejected.body).includes("unknown agent"));
+
+      const stored = await getWorkflowViaApi(harness, workflow.id);
+      assert.equal(stored.name, "Original Workflow");
+      assert.equal(stored.stages.length, 1);
+      assert.equal(stored.stages[0]?.name, "Original Stage");
+      assert.equal(stored.stages[0]?.instructions, "original instructions");
+      assert.deepEqual(stored.stages[0]?.agentAssignments, ["build"]);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: execution rejects unknown agents before creating a record or launcher",
+  { timeout: 15_000 },
+  async () => {
+    let adapterCreations = 0;
+    const harness = await startHarness(() => {
+      adapterCreations += 1;
+      return new MockOpenCodeAdapter(() => "must not run");
+    });
+
+    const workflowId = `wf_unknown_${Date.now()}`;
+    try {
+      seedWorkflow(harness, workflowId, "Unknown Agent", ["ghost-agent"]);
+
+      const started = await startExecution(harness, workflowId);
+      assert.equal(started.status, 400);
+      assert.ok(JSON.stringify(started.body.details).includes("unknown agent"));
+
+      const executions = await listExecutions(harness, workflowId);
+      assert.equal(executions.length, 0, "invalid validation must create no execution record");
+      assert.equal(adapterCreations, 0, "the launcher must not create an execution adapter");
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: execution returns 503 when catalog validation cannot reach OpenCode",
+  { timeout: 15_000 },
+  async () => {
+    let adapterCreations = 0;
+    const harness = await startHarness(
+      () => {
+        adapterCreations += 1;
+        return new MockOpenCodeAdapter(() => "must not run");
+      },
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter(
+            [...STUB_AGENTS],
+            new Error("connect ECONNREFUSED 127.0.0.1:4096"),
+          ),
+      },
+    );
+
+    const workflowId = `wf_unavailable_${Date.now()}`;
+    try {
+      seedWorkflow(harness, workflowId, "Catalog Unavailable", ["build"]);
+
+      const started = await startExecution(harness, workflowId);
+      assert.equal(started.status, 503);
+      assert.equal(started.body.message, "OpenCode agent catalog unavailable");
+
+      const executions = await listExecutions(harness, workflowId);
+      assert.equal(executions.length, 0, "catalog failure must create no execution record");
+      assert.equal(adapterCreations, 0, "the launcher must not create an execution adapter");
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: creation and update return 503 when required catalog access fails",
+  { timeout: 15_000 },
+  async () => {
+    const harness = await startHarness(
+      () => new MockOpenCodeAdapter(() => "must not run"),
+      {
+        catalogAdapterFactory: () =>
+          new CatalogOnlyAdapter(
+            [...STUB_AGENTS],
+            new Error("connect ECONNREFUSED 127.0.0.1:4096"),
+          ),
+      },
+    );
+    try {
+      const created = await postWorkflow(
+        harness,
+        [{ name: "Build", agentAssignments: ["build"] }],
+        "Unavailable Catalog",
+      );
+      assert.equal(created.status, 503);
+      const createBody = created.body as { message: string };
+      assert.equal(createBody.message, "OpenCode agent catalog unavailable");
+
+      const workflowId = `wf_update_unavailable_${Date.now()}`;
+      seedWorkflow(harness, workflowId, "Persisted Workflow", ["build"]);
+
+      const updated = await putWorkflow(harness, workflowId, { name: "Renamed" });
+      assert.equal(updated.status, 503);
+
+      const stored = await getWorkflowViaApi(harness, workflowId);
+      assert.equal(stored.name, "Persisted Workflow");
+      assert.deepEqual(stored.stages[0]?.agentAssignments, ["build"]);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: visible primary agents remain accepted for creation and execution",
+  { timeout: 15_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "primary agent output");
+    const harness = await startHarness(() => adapter);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Build", agentAssignments: ["build"] }],
+        "Primary Workflow",
+      );
+
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+      assert.equal(finished.stages[0]?.output, "primary agent output");
+      assert.equal(adapter.calls.length, 1);
+    } finally {
+      await harness.close();
     }
   },
 );

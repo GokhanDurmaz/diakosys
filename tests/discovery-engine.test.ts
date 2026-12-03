@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MockOpenCodeAdapter, type OpenCodeAdapter, type OpenCodeAdapterOptions, type OpenCodePromptResult, type TurnStats } from "../src/opencode.ts";
+import { MockOpenCodeAdapter, type AgentDescriptor, type OpenCodeAdapter, type OpenCodeAdapterOptions, type OpenCodePromptResult, type TurnStats } from "../src/opencode.ts";
 import type { LifecycleEvent } from "../src/lifecycle.ts";
 import { openDatabase, closeDatabase } from "../src/db.ts";
 import { CoordinatorDisownedError } from "../src/locks.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Proposal } from "../src/proposal.ts";
 import { validateProposal } from "../src/proposal.ts";
-import { coordinatorAuth } from "./helpers.ts";
+import { coordinatorAuth, getStubAgent, listStubAgents } from "./helpers.ts";
 import {
   DISCOVERY_AREAS,
   DiscoveryEngine,
@@ -987,6 +987,14 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     return "orphan-stub:localhost:4096";
   }
 
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
+  }
+
   async prompt(input: {
     title: string;
     description: string;
@@ -1215,6 +1223,14 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "stats-stub:localhost:4096";
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
   }
 
   async prompt(input: {

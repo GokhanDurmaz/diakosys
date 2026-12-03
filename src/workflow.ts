@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { TaskState } from "./types.ts";
 import { resolveConfig } from "./config.ts";
 import { withWriteTx } from "./tx.ts";
+import { validateAssignments } from "./agent-catalog.ts";
+import type { WorkflowValidationOptions } from "./agent-catalog.ts";
 
 /**
  * Workflow definition for agent orchestration.
@@ -288,7 +290,10 @@ function getMaxStageOrder(db: DatabaseSync, workflowId: string): number {
 /**
  * Validate workflow definition before saving.
  */
-export function validateWorkflow(workflow: Workflow): { valid: boolean; errors: string[] } {
+export function validateWorkflow(
+  workflow: Workflow,
+  options?: WorkflowValidationOptions,
+): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
 
   // Check name
@@ -313,12 +318,12 @@ export function validateWorkflow(workflow: Workflow): { valid: boolean; errors: 
       }
     });
 
-    // Check agent assignments are non-empty for each stage
-    workflow.stages.forEach((stage, index) => {
-      if (stage.agentAssignments && !Array.isArray(stage.agentAssignments)) {
-        errors.push(`Stage "${stage.name}" agent_assignments must be an array`);
-      }
-    });
+    // Assignment validation needs a catalog; structural validation stays
+    // independent so incomplete drafts can still be created and updated.
+    if (options?.knownAgents !== undefined) {
+      const validationErrors = validateAssignments(workflow.stages, options.knownAgents, options.dispatch);
+      errors.push(...validationErrors);
+    }
   }
 
   return {
@@ -330,7 +335,10 @@ export function validateWorkflow(workflow: Workflow): { valid: boolean; errors: 
 /**
  * Validate partial workflow data (for API input).
  */
-export function validateWorkflowInput(body: { name?: string; stages?: any[] }): { valid: boolean; errors: string[] } {
+export function validateWorkflowInput(
+  body: { name?: string; stages?: any[] },
+  options?: WorkflowValidationOptions,
+): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
 
   // Check name
@@ -357,12 +365,12 @@ export function validateWorkflowInput(body: { name?: string; stages?: any[] }): 
       }
     });
 
-    // Check agent assignments are non-empty for each stage
-    body.stages.forEach((stage, index) => {
-      if (stage.agentAssignments && !Array.isArray(stage.agentAssignments)) {
-        errors.push(`Stage "${stage.name}" agent_assignments must be an array`);
-      }
-    });
+    // Assignment validation needs a catalog; structural validation stays
+    // independent so incomplete drafts can still be created and updated.
+    if (options?.knownAgents !== undefined) {
+      const validationErrors = validateAssignments(body.stages, options.knownAgents, options.dispatch);
+      errors.push(...validationErrors);
+    }
   }
 
   return {
@@ -373,6 +381,9 @@ export function validateWorkflowInput(body: { name?: string; stages?: any[] }): 
 
 /**
  * Discover available agents from configuration.
+ *
+ * This is a legacy function kept for compatibility but should not be used
+ * for validation — use the adapter's listAgents() and validateAssignments() instead.
  */
 export async function discoverAvailableAgents(): Promise<{
   success: boolean;
@@ -390,29 +401,11 @@ export async function discoverAvailableAgents(): Promise<{
       };
     }
 
-    const defaultAgents: { id: string; name: string; description?: string }[] = [
-      { id: "default", name: "Default Agent", description: "General-purpose agent for task execution" },
-      { id: "code-review", name: "Code Review Agent", description: "Reviews and validates code changes" },
-      { id: "test-runner", name: "Test Runner Agent", description: "Executes automated test suites" },
-      { id: "build", name: "Build Agent", description: "Handles build and deployment tasks" },
-    ];
-    
-    // Check for custom agents in config - use any to bypass type checking
-    const configAny = config as any;
-    if (configAny.agent && typeof configAny.agent === 'string') {
-      const customAgentName = configAny.agent.split('/').pop() || configAny.agent;
-      return {
-        success: true,
-        agents: [
-          ...defaultAgents,
-          { id: `custom-${Date.now()}`, name: customAgentName, description: `Custom agent: ${configAny.agent}` },
-        ],
-      };
-    }
-    
+    // Return empty — this function is deprecated in favor of the live catalog
+    // The real catalog comes from the adapter via listAgents()
     return {
       success: true,
-      agents: defaultAgents,
+      agents: [],
     };
   } catch (err) {
     console.error("[Workflow] Agent discovery failed:", err);
