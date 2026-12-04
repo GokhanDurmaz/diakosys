@@ -27,6 +27,7 @@ function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
 export function WorkflowPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +97,7 @@ export function WorkflowPage() {
   const loadProjects = async () => {
     try {
       const data = await api.projects.list();
+      setProjects(data);
       // Auto-select first project if none selected and projects exist
       if (!selectedProjectId && data.length > 0) {
         setSelectedProjectId(data[0].id);
