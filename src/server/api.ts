@@ -918,11 +918,14 @@ export async function createApiServer(
     }
   });
 
-  server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: string; path: string } }>, reply) => {
+server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: string; projectDirPath: string } }>, reply) => {
     try {
-      const { name, path } = request.body;
+      const body = request.body;
+      const { name, projectDirPath } = body;
+      console.log("[DEBUG] POST /api/projects - body:", JSON.stringify(body));
+      console.log("[DEBUG] POST /api/projects - name:", name, "projectDirPath:", projectDirPath);
 
-      if (!name || !path) {
+      if (!name || !projectDirPath) {
         return reply.status(400).send({
           statusCode: 400,
           error: "Bad Request",
@@ -932,17 +935,17 @@ export async function createApiServer(
 
       // Validate path exists and is a directory
       try {
-        const stat = fs.statSync(path);
+        const stat = fs.statSync(projectDirPath);
         if (!stat.isDirectory()) {
           return reply.status(400).send({
             statusCode: 400,
             error: "Bad Request",
-            message: `Path "${path}" is not a valid directory`,
+            message: `Path "${projectDirPath}" is not a valid directory`,
           });
         }
 
         // Normalize the path to prevent traversal issues
-        const normalizedPath = path.normalize();
+        const normalizedPath = path.resolve(path.dirname(dbPath), projectDirPath);
         const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
 
         // Security check: ensure the path doesn't escape intended directory
@@ -1031,9 +1034,10 @@ export async function createApiServer(
     }
   });
 
-  server.put("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: { name?: string; path?: string } }>, reply) => {
+  server.put("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: { name?: string; projectDirPath?: string } }>, reply) => {
     try {
-      const { name, path } = request.body;
+      const body = request.body;
+      const { name, projectDirPath } = body;
 
       // Get existing project
       const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as any;
@@ -1046,18 +1050,18 @@ export async function createApiServer(
       }
 
       // Validate new path if provided
-      if (path) {
+      if (projectDirPath) {
         try {
-          const stat = fs.statSync(path);
+          const stat = fs.statSync(projectDirPath);
           if (!stat.isDirectory()) {
             return reply.status(400).send({
               statusCode: 400,
               error: "Bad Request",
-              message: `Path "${path}" is not a valid directory`,
+              message: `Path "${projectDirPath}" is not a valid directory`,
             });
           }
 
-          const normalizedPath = path.normalize();
+          const normalizedPath = path.resolve(path.dirname(dbPath), projectDirPath);
           const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
 
           if (!resolvedPath.startsWith(path.dirname(dbPath))) {

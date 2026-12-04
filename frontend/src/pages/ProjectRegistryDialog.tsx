@@ -160,6 +160,9 @@ export function ProjectRegistryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>
+        <button type="button" className="hidden" aria-hidden />
+      </DialogTrigger>
       <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Project Registry</DialogTitle>
@@ -271,6 +274,9 @@ export function ProjectRegistryDialog({
             setRegistrationError(null);
           }
         }}>
+          <DialogTrigger asChild>
+            <button type="button" className="hidden" aria-hidden />
+          </DialogTrigger>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Register New Project</DialogTitle>
