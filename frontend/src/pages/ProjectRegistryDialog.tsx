@@ -364,6 +364,9 @@ export function ProjectRegistryDialog({
         <Dialog open={!!editingProject} onOpenChange={(open) => {
           if (!open) setEditingProject(null);
         }}>
+          <DialogTrigger asChild>
+            <button type="button" className="hidden" aria-hidden />
+          </DialogTrigger>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Edit Project</DialogTitle>
@@ -434,6 +437,9 @@ export function ProjectRegistryDialog({
         <Dialog open={!!deleteConfirmId} onOpenChange={(open) => {
           if (!open) setDeleteConfirmId(null);
         }}>
+          <DialogTrigger asChild>
+            <button type="button" className="hidden" aria-hidden />
+          </DialogTrigger>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Delete Project</DialogTitle>
