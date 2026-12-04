@@ -112,6 +112,15 @@ export interface WorkflowExecution {
   stages: WorkflowExecutionStage[];
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Agent {
   id: string;
   name: string;

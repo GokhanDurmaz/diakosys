@@ -8,7 +8,8 @@ import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
 import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage } from '../api/types';
+import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
+import { ProjectRegistryDialog } from './ProjectRegistryDialog';
 
 function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
   switch (status) {
@@ -35,10 +36,13 @@ export function WorkflowPage() {
   const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null);
   const [newWorkflowName, setNewWorkflowName] = useState('');
   const [newWorkflowDescription, setNewWorkflowDescription] = useState('');
-  const [newWorkflowProjectDirectory, setNewWorkflowProjectDirectory] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [duplicateConfirmId, setDuplicateConfirmId] = useState<string | null>(null);
+
+  // Project registry dialog state
+  const [showProjectRegistry, setShowProjectRegistry] = useState(false);
 
   // Stage form state
   const [newStageName, setNewStageName] = useState('');
@@ -55,6 +59,7 @@ export function WorkflowPage() {
   useEffect(() => {
     loadWorkflows();
     loadAgents();
+    loadProjects();
   }, []);
 
   const loadWorkflows = async () => {
@@ -85,6 +90,18 @@ export function WorkflowPage() {
       setError('Could not connect to agent service');
     } finally {
       setAgentsLoading(false);
+    }
+  };
+
+  const loadProjects = async () => {
+    try {
+      const data = await api.projects.list();
+      // Auto-select first project if none selected and projects exist
+      if (!selectedProjectId && data.length > 0) {
+        setSelectedProjectId(data[0].id);
+      }
+    } catch (err) {
+      console.error('Could not load projects from API:', err);
     }
   };
 
@@ -163,13 +180,17 @@ export function WorkflowPage() {
   const handleCreateWorkflow = async () => {
     if (!newWorkflowName.trim()) return;
 
+    // Get the project directory from the selected project
+    const selectedProject = projects.find(p => p.id === selectedProjectId);
+    const projectDirectory = selectedProject?.path || undefined;
+
     try {
       setSaving(true);
       await api.workflows.create({
         id: `wf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         name: newWorkflowName.trim(),
         description: newWorkflowDescription.trim(),
-        projectDirectory: newWorkflowProjectDirectory || undefined,
+        projectDirectory,
         stages: [{ 
           id: `stage_${Date.now()}`,
           name: 'Initial Stage',
@@ -181,7 +202,7 @@ export function WorkflowPage() {
       setShowCreateForm(false);
       setNewWorkflowName('');
       setNewWorkflowDescription('');
-      setNewWorkflowProjectDirectory('');
+      setSelectedProjectId(null);
       loadWorkflows();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create workflow');
@@ -267,7 +288,10 @@ export function WorkflowPage() {
     }
     setNewStageInstructions(workflow.stages[0]?.instructions || '');
     setSelectedAgentForStage(workflow.stages[0]?.agentAssignments?.[0] || '');
-    setNewWorkflowProjectDirectory(workflow.projectDirectory || '');
+    
+    // Find and select the project associated with this workflow
+    const project = projects.find(p => p.path === workflow.projectDirectory);
+    setSelectedProjectId(project?.id ?? null);
   };
 
   const handleSaveWorkflow = async () => {
@@ -293,10 +317,14 @@ export function WorkflowPage() {
         order: index,
       }));
 
+      // Get project directory from selected project
+      const selectedProject = projects.find(p => p.id === selectedProjectId);
+      const projectDirectory = selectedProject?.path || undefined;
+
       await api.workflows.update(editingWorkflow.id, {
         name: editingWorkflow.name,
         description: editingWorkflow.description,
-        projectDirectory: newWorkflowProjectDirectory || undefined,
+        projectDirectory,
         stages,
       });
 
@@ -689,15 +717,26 @@ export function WorkflowPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="workflow-project">Project Directory</Label>
-                <Input
-                  id="workflow-project"
-                  value={newWorkflowProjectDirectory || ''}
-                  onChange={(e) => setNewWorkflowProjectDirectory(e.target.value)}
-                  placeholder="/path/to/project (optional)"
-                />
+                <Label>Project</Label>
+                <Button 
+                  variant="outline" 
+                  onClick={() => setShowProjectRegistry(true)}
+                  className="w-full justify-start"
+                >
+                  {selectedProjectId ? (
+                    <>
+                      <GitGraph className="h-4 w-4 mr-2" />
+                      {projects.find(p => p.id === selectedProjectId)?.name || 'No project selected'}
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4 mr-2" />
+                      Select or Register Project
+                    </>
+                  )}
+                </Button>
                 <p className="text-xs text-muted-foreground">
-                  Optional: Select a project directory for this workflow's execution context.
+                  Optional: Choose a registered project for this workflow's execution context.
                   If not specified, stages will run in the current working directory.
                 </p>
               </div>
@@ -706,7 +745,7 @@ export function WorkflowPage() {
                   setShowCreateForm(false);
                   setNewWorkflowName('');
                   setNewWorkflowDescription('');
-                  setNewWorkflowProjectDirectory('');
+                  setSelectedProjectId(null);
                 }}>
                   Cancel
                 </Button>
@@ -760,17 +799,28 @@ export function WorkflowPage() {
                 </div>
 
                 <div className="space-y-4 pt-4 border-t">
-                  {/* Project Directory Selection */}
+                  {/* Project Selection */}
                   <div className="space-y-2">
-                    <Label htmlFor="workflow-project">Project Directory</Label>
-                    <Input
-                      id="workflow-project"
-                      value={newWorkflowProjectDirectory || ''}
-                      onChange={(e) => setNewWorkflowProjectDirectory(e.target.value)}
-                      placeholder="/path/to/project (optional)"
-                    />
+                    <Label>Project</Label>
+                    <Button 
+                      variant="outline" 
+                      onClick={() => setShowProjectRegistry(true)}
+                      className="w-full justify-start"
+                    >
+                      {selectedProjectId ? (
+                        <>
+                          <GitGraph className="h-4 w-4 mr-2" />
+                          {projects.find(p => p.id === selectedProjectId)?.name || 'No project selected'}
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-4 w-4 mr-2" />
+                          Select or Register Project
+                        </>
+                      )}
+                    </Button>
                     <p className="text-xs text-muted-foreground">
-                      Optional: Select a project directory for this workflow's execution context.
+                      Optional: Choose a registered project for this workflow's execution context.
                       If not specified, stages will run in the current working directory.
                     </p>
                   </div>
@@ -855,7 +905,7 @@ export function WorkflowPage() {
                   setNewStageInstructions('');
                   setSelectedAgentForStage('');
                   setEditingStageNameIndex(null);
-                  setNewWorkflowProjectDirectory('');
+                  setSelectedProjectId(null);
                 }}>
                   Cancel
                 </Button>
@@ -918,6 +968,14 @@ export function WorkflowPage() {
           </Card>
         </div>
       )}
+
+      {/* Project Registry Dialog */}
+      <ProjectRegistryDialog
+        open={showProjectRegistry}
+        onOpenChange={setShowProjectRegistry}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={setSelectedProjectId}
+      />
     </div>
   );
 }

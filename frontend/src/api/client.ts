@@ -183,6 +183,33 @@ export const api = {
       return response;
     },
   },
+
+  projects: {
+    list: async (): Promise<Project[]> => {
+      const response = await request<Project[]>('/projects');
+      return response;
+    },
+
+    create: async (data: { name: string; path: string }): Promise<Project> => {
+      return request<Project>('/projects', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    update: async (id: string, data: { name?: string; path?: string }): Promise<Project> => {
+      return request<Project>(`/projects/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      });
+    },
+
+    delete: async (id: string): Promise<void> => {
+      return request<void>(`/projects/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    },
+  },
   
   executions: {
     list: async (): Promise<any[]> => {
