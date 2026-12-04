@@ -312,9 +312,9 @@ export function ProjectRegistryDialog({
               </div>
 
               {registrationError && (
-                <Alert variant="destructive">
-                  <AlertDescription>{registrationError}</AlertDescription>
-                </Alert>
+                <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
+                  <div className="text-sm text-destructive font-medium">{registrationError}</div>
+                </div>
               )}
             </div>
 
