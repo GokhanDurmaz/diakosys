@@ -176,27 +176,32 @@ async function executeClaimedTask(
       agent: options.agent,
     });
 
-    // Set up timeout - abort the underlying operation if supported
-    if (promptTimeoutMs > 0) {
-      timeoutTimer = setTimeout(async () => {
-        timeoutFired = true;
-        options.lifecycle?.error("execute", "prompt", `prompt timed out after ${promptTimeoutMs}ms`);
+    // Set up timeout - reject through the awaited chain, never throw from the
+    // timer callback (an async throw there becomes an uncaught exception and
+    // terminates the process). Abort the underlying operation if supported.
+    const timeoutPromise =
+      promptTimeoutMs > 0
+        ? new Promise<never>((_, reject) => {
+            timeoutTimer = setTimeout(() => {
+              timeoutFired = true;
+              options.lifecycle?.error("execute", "prompt", `prompt timed out after ${promptTimeoutMs}ms`);
+              reject(new Error(`prompt timed out after ${promptTimeoutMs}ms with no VERDICT line`));
 
-        // Try to abort the current session if available
-        try {
-          const sessionId = await adapter.activeSessionId();
-          if (sessionId) {
-            await adapter.abort(sessionId);
-          }
-        } catch {
-          // Ignore abort errors - we're already timing out
-        }
+              void (async () => {
+                try {
+                  const sessionId = await adapter.activeSessionId();
+                  if (sessionId) {
+                    await adapter.abort(sessionId);
+                  }
+                } catch {
+                  // Ignore abort errors - we're already timing out
+                }
+              })();
+            }, promptTimeoutMs);
+          })
+        : null;
 
-        throw new Error(`prompt timed out after ${promptTimeoutMs}ms with no VERDICT line`);
-      }, promptTimeoutMs);
-    }
-
-    const result = await promptPromise;
+    const result = await (timeoutPromise === null ? promptPromise : Promise.race([promptPromise, timeoutPromise]));
 
     // Clear timeout timer if prompt completed successfully
     if (timeoutTimer) {

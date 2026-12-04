@@ -111,6 +111,34 @@ test("failing execution transitions to FAILED with persisted error metadata and 
   }
 });
 
+test("prompt timeout returns FAILED in-band instead of throwing from the timer", async () => {
+  const s = setup();
+  try {
+    const t = s.store.addTask({ title: "hangs forever" });
+    s.store.transition(t.id, "BACKLOG");
+    s.store.transition(t.id, "READY");
+
+    const adapter = new MockOpenCodeAdapter(() => new Promise<string>(() => {}));
+    const outcome = await executeNext(s.db, s.store, adapter, {
+      directory: "/tmp/project",
+      coordinator: coordinatorAuth(s.db),
+      taskLeaseTtlMs: 120_000,
+      noHeartbeat: true,
+      promptTimeoutMs: 25,
+    });
+
+    assert.ok(outcome);
+    assert.equal(outcome.state, "FAILED");
+    assert.match(outcome.output, /prompt timed out after 25ms with no VERDICT line/);
+
+    // The abort is attempted after the timeout rejection; let its microtasks run.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(adapter.aborted, ["ses_mock"]);
+  } finally {
+    s.close();
+  }
+});
+
 test("executions are persisted so state matches across reopen", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-run2-"));
   const dbPath = path.join(dir, "tasks.db");
