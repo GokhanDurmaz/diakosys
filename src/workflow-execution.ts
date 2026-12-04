@@ -120,13 +120,14 @@ export async function executeWorkflowStage(
   coordinatorAuthority: CoordinatorAuthority,
 ): Promise<WorkflowStageResult> {
   try {
-    // Check that the adapter is properly initialized (has a running server)
-    // This prevents executing stages when the adapter failed to initialize
-    const hasServer = (adapter as any).server !== null && (adapter as any).client !== null;
-    if (!hasServer) {
+    // Readiness is a public adapter contract: probe the server/catalog before
+    // any stage work starts. The previous internal-field check both leaked
+    // adapter implementation and rejected a healthy adapter that had not
+    // started its server yet.
+    if (!(await adapter.isReady())) {
       return {
         success: false,
-        error: "OpenCode adapter not initialized - server or client not available",
+        error: "OpenCode adapter is not ready - readiness probe failed",
       };
     }
 

@@ -31,6 +31,8 @@ export interface OrchestratorConfig {
   retry: RetryPolicy;
   /** Run interrupted-lease recovery + retry passes at cycle start. */
   recoverOnStart: boolean;
+  /** Interval between automatic abandoned-workflow recovery passes (ms). */
+  recoveryCheckIntervalMs: number;
 }
 
 /**
@@ -420,6 +422,10 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
       maxMs: num("DIAKOSYS_ORCHESTRATOR_RETRY_MAX_MS", DEFAULT_RETRY_POLICY.maxMs),
     },
     recoverOnStart: bool("DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START", true),
+    recoveryCheckIntervalMs: num(
+      "DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS",
+      DEFAULT_RECOVERY_CHECK_INTERVAL_MS,
+    ),
   };
 }
 
@@ -427,6 +433,8 @@ const DEFAULT_PROJECT_DIR = process.cwd();
 const DEFAULT_PORT = 4096;
 const DEFAULT_STARTUP_TIMEOUT_MS = 20_000;
 export const DEFAULT_TASK_LEASE_TTL_MS = 1_200_000;
+/** Default interval between automatic workflow-recovery passes. */
+export const DEFAULT_RECOVERY_CHECK_INTERVAL_MS = 30_000;
 const DEFAULT_DISCOVERY_MAX_PROPOSALS = 3;
 const DEFAULT_DISCOVERY_MAX_AREAS = 8;
 export const ALL_DISCOVERY_AREAS = [

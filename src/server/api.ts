@@ -19,7 +19,7 @@ import { eventBus, initEventBus } from "../events.ts";
 import { openDatabase, closeDatabase, applyMigrations } from "../db.ts";
 import { TaskStore } from "../store.ts";
 import { TASK_STATES } from "../types.ts";
-import { resolveConfig } from "../config.ts";
+import { resolveConfig, DEFAULT_RECOVERY_CHECK_INTERVAL_MS } from "../config.ts";
 import { DiscoveryRunStore } from "../discovery.ts";
 import { LiveOpenCodeAdapter } from "../opencode.ts";
 import type { OpenCodeAdapter } from "../opencode.ts";
@@ -145,6 +145,8 @@ export interface ApiServerOptions {
   catalogAdapterFactory?: () => OpenCodeAdapter;
   /** Override the coordinator instance-lock TTL (tests). */
   lockTtlMs?: number;
+  /** Override the automatic workflow-recovery interval (tests). */
+  recoveryCheckIntervalMs?: number;
 }
 
 /**
@@ -186,7 +188,8 @@ export async function createApiServer(
     throw err;
   }
 
-  // Start workflow execution recovery service at startup
+  // Start workflow execution recovery service at startup, after migrations.
+  let recoveryService: WorkflowRecoveryService | null = null;
   try {
     const config = options.adapterFactory === undefined ? await resolveConfig() : null;
     const adapterFactory =
@@ -201,11 +204,14 @@ export async function createApiServer(
           endpoint: config!.endpoint,
         }));
     
-    const recoveryService = new WorkflowRecoveryService({
+    recoveryService = new WorkflowRecoveryService({
       db,
       adapterFactory,
       executionLeaseTtlMs: options.lockTtlMs ?? config?.lockTtlMs ?? 120_000,
-      checkIntervalMs: 30_000, // Check every 30 seconds
+      checkIntervalMs:
+        options.recoveryCheckIntervalMs ??
+        config?.recoveryCheckIntervalMs ??
+        DEFAULT_RECOVERY_CHECK_INTERVAL_MS,
       onRecovery: (report) => {
         console.log(
           `[WorkflowRecovery] Recovered ${report.recovered} execution(s), skipped ${report.skipped.length}`,
@@ -213,8 +219,8 @@ export async function createApiServer(
       },
     });
     
-    console.log("[API] Workflow recovery service started");
     recoveryService.start();
+    console.log("[API] Workflow recovery service started");
   } catch (err) {
     console.error("[API] Failed to start workflow recovery service:", err instanceof Error ? err.message : String(err));
     // Don't fail startup - continue without recovery service
@@ -1217,6 +1223,14 @@ export async function createApiServer(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   server.addHook<any>("onClose", async (_instance, done) => {
     console.log("[API] Server closing...");
+    try {
+      recoveryService?.stop();
+    } catch (err) {
+      console.error(
+        "[API] Failed to stop workflow recovery service:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
     try {
       if (launcherPromise !== null) {
         const launcher = await launcherPromise.catch(() => null);

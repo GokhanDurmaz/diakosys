@@ -57,6 +57,10 @@ class ToolPartAdapter implements OpenCodeAdapter {
     return "mock:localhost:4096";
   }
 
+  async isReady(): Promise<boolean> {
+    return true;
+  }
+
   async listAgents(): Promise<AgentDescriptor[]> {
     return listStubAgents();
   }
@@ -222,6 +226,10 @@ class DelayedAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async isReady(): Promise<boolean> {
+    return true;
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {

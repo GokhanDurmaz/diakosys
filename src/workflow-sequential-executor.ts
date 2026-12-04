@@ -398,176 +398,222 @@ export function getStageResults(db: DatabaseSync, executionId: string): Workflow
 }
 
 /**
- * Recover abandoned workflow executions with expired leases.
+ * A running execution is abandoned only when its recorded lease has expired,
+ * or when it never acquired ownership and has been idle for a full lease TTL.
  *
- * This function identifies executions that are stuck in 'running' state with
- * expired executor leases or null ownership, marks them as failed, and publishes
- * appropriate events. It is idempotent and safe to call multiple times.
- *
- * Recovery rules:
- * - Only recover executions with status 'running'
- * - Only recover if executor_lease_expires_at <= now OR executor_owner IS NULL
- * - Preserve completed stages and their outputs
- * - Mark interrupted running stages as failed
- * - Clear executor ownership and lease
- * - Publish workflow.failed event with interruption reason
- *
- * Returns report of recovered executions.
+ * The null-owner grace is essential: `insertExecution` deliberately inserts a
+ * `running` row with no owner, and the launcher/executor claims it a moment
+ * later. That legitimate ownership-acquisition window must never be mistaken
+ * for an abandoned execution.
  */
 export interface WorkflowRecoveryReport {
+  /** Number of executions moved to a terminal state by this pass. */
   recovered: number;
+  /** IDs moved to a terminal state, one per published `workflow.failed` event. */
+  recoveredExecutionIds: string[];
   skipped: { executionId: string; cause?: string }[];
+}
+
+interface RecoverableExecutionRow {
+  id: string;
+  executor_owner: string | null;
+  executor_lease_expires_at: number | null;
+  exec_gen: number;
+  started_at: number;
+  updated_at: number | null;
+  total_stages: number;
+}
+
+/** Last time the execution showed activity; `updated_at` is 0 on legacy rows. */
+function executionLastActivity(row: RecoverableExecutionRow): number {
+  const updated = Number(row.updated_at ?? 0);
+  return updated > 0 ? updated : Number(row.started_at);
+}
+
+interface RecoveredExecution {
+  executionId: string;
+  cause: "lease-expired" | "ownerless-abandoned";
+  error: string;
+  stageIndexes: number[];
 }
 
 /**
  * Recover abandoned workflow executions.
  *
- * Uses a coordinator authority to prevent concurrent recovery attempts.
- * Each recovery operation uses its own transaction to ensure atomicity.
+ * Safety rules:
+ * - Only `running` executions are candidates.
+ * - An owned execution is recoverable only when `executor_lease_expires_at`
+ *   has passed. A valid lease is never touched.
+ * - An unowned execution is recoverable only after a full lease TTL of
+ *   inactivity, so the insert -> claim window is protected.
+ * - The execution transition is a conditional UPDATE evaluated inside a
+ *   `BEGIN IMMEDIATE` transaction. It matches the observed `exec_gen`, so a
+ *   concurrent claim (which bumps the generation) wins cleanly and recovery
+ *   skips instead of failing a newly owned execution.
+ * - The execution row is failed before its running stages, all in the same
+ *   transaction, so a concurrent executor can never observe a failed
+ *   execution with stages still marked running.
+ * - `workflow.failed` is published only after the transaction commits and only
+ *   for executions whose conditional transition reported exactly one change.
  */
 export function recoverWorkflowExecutions(
   db: DatabaseSync,
-  coordinatorAuthority: CoordinatorAuthority,
+  _coordinatorAuthority: CoordinatorAuthority,
   executionLeaseTtlMs: number,
 ): WorkflowRecoveryReport {
-  const report: WorkflowRecoveryReport = { recovered: 0, skipped: [] };
+  const ownerlessGraceMs =
+    Number.isFinite(executionLeaseTtlMs) && executionLeaseTtlMs > 0
+      ? executionLeaseTtlMs
+      : EXECUTION_LEASE_TTL_MS;
+  const report: WorkflowRecoveryReport = {
+    recovered: 0,
+    recoveredExecutionIds: [],
+    skipped: [],
+  };
 
-  // Use the instance lock owner as the recovery authority owner for consistency
-  const recoveryOwner = coordinatorAuthority.owner;
+  const recoveredExecutions = withWriteTx(db, (tx): RecoveredExecution[] => {
+    const now = tx.now();
+    const ownerlessBefore = now - ownerlessGraceMs;
+    const recovered: RecoveredExecution[] = [];
 
-  withWriteTx(db, (tx) => {
-    // Get all running executions
-    const runningExecs = db
-      .prepare(`SELECT id, executor_owner, executor_lease_expires_at, exec_gen, current_stage, total_stages 
-                 FROM workflow_executions 
-                 WHERE status = 'running'`)
-      .all() as Array<{
-        id: string;
-        executor_owner: string | null;
-        executor_lease_expires_at: number;
-        exec_gen: number;
-        current_stage: number;
-        total_stages: number;
-      }>;
+    const candidates = db
+      .prepare(
+        `SELECT id, executor_owner, executor_lease_expires_at, exec_gen,
+                started_at, updated_at, total_stages
+         FROM workflow_executions
+         WHERE status = 'running'`,
+      )
+      .all() as unknown as RecoverableExecutionRow[];
 
-    for (const execRow of runningExecs) {
-      // Check if this execution has an expired lease or no ownership
-      const now = Date.now();
-      const hasExpiredLease =
-        execRow.executor_lease_expires_at !== null && execRow.executor_lease_expires_at <= now;
-      const hasNoOwnership = execRow.executor_owner === null || execRow.executor_owner === "";
+    for (const row of candidates) {
+      const owner = typeof row.executor_owner === "string" ? row.executor_owner.trim() : "";
+      const ownerless = owner === "";
+      const leaseExpiresAt =
+        row.executor_lease_expires_at === null ? null : Number(row.executor_lease_expires_at);
+      const expiredLease = !ownerless && leaseExpiresAt !== null && leaseExpiresAt <= now;
+      const staleOwnerless = ownerless && executionLastActivity(row) <= ownerlessBefore;
 
-      // Skip if lease is still valid and ownership is active
-      if (!hasExpiredLease && !hasNoOwnership) {
+      if (!expiredLease && !staleOwnerless) {
         report.skipped.push({
-          executionId: execRow.id,
-          cause: "active lease with valid owner",
+          executionId: row.id,
+          cause: ownerless
+            ? "ownership-acquisition window still open"
+            : "active lease with valid owner",
         });
         continue;
       }
 
-      // Get all stages for this execution to check which are completed vs running
-      const allStages = db
-        .prepare(`SELECT stage_index, status, completed_at, output FROM execution_stages WHERE execution_id = ?`)
-        .all(execRow.id) as Array<{
-          stage_index: number;
-          status: string;
-          completed_at: number | null;
-          output: string | null;
-        }>;
-
-      // Separate completed stages from running stages
-      const completedStageIndices = new Set<number>();
-      const runningStageIndices = new Set<number>();
-
-      for (const stage of allStages) {
-        if (stage.status === "success" || stage.status === "failed") {
-          completedStageIndices.add(stage.stage_index);
-        } else if (stage.status === "running") {
-          runningStageIndices.add(stage.stage_index);
-        }
-      }
-
-      // Don't recover if all stages are completed (shouldn't happen but be safe)
-      if (runningStageIndices.size === 0 && completedStageIndices.size === execRow.total_stages) {
-        report.skipped.push({
-          executionId: execRow.id,
-          cause: "all stages already completed",
-        });
+      if (Number(row.total_stages) === 0) {
+        report.skipped.push({ executionId: row.id, cause: "workflow has no stages" });
         continue;
       }
 
-      // Build recovery SQL - mark interrupted stages as failed, clear executor ownership
-      const nowStr = Date.now().toString();
-      const interruptionReason = hasExpiredLease
-        ? `recovery: executor lease expired at ${new Date(execRow.executor_lease_expires_at).toISOString()}`
-        : hasNoOwnership
-          ? "recovery: no active executor ownership"
-          : "recovery: unknown interruption";
+      const stages = db
+        .prepare(`SELECT stage_index, status FROM execution_stages WHERE execution_id = ?`)
+        .all(row.id) as unknown as Array<{ stage_index: number; status: string }>;
+      const runningIndexes = stages
+        .filter((stage) => stage.status === "running")
+        .map((stage) => Number(stage.stage_index))
+        .sort((a, b) => a - b);
+      const successCount = stages.filter((stage) => stage.status === "success").length;
 
-      // First, mark all running stages as failed (preserve completed stages)
-      const failRunningStages = db
-        .prepare(
-          `UPDATE execution_stages
-           SET status = 'failed', error = ?, completed_at = ?
-           WHERE execution_id = ? AND status = 'running'`,
-        )
-        .run(interruptionReason, nowStr, execRow.id);
-
-      if (Number(failRunningStages.changes) === 0) {
-        // No running stages to fail - this shouldn't happen given our checks
-        report.skipped.push({
-          executionId: execRow.id,
-          cause: "no running stages to recover",
-        });
+      // A crashed executor may have persisted every stage result but died
+      // before the completion write. Failing that execution would contradict
+      // its own successful stage rows; leave it for the resumable completion
+      // path instead of corrupting the record.
+      if (runningIndexes.length === 0 && successCount === Number(row.total_stages)) {
+        report.skipped.push({ executionId: row.id, cause: "all stages already completed" });
         continue;
       }
 
-      // Mark the parent execution as failed
-      const failExecution = db
+      const cause: RecoveredExecution["cause"] = expiredLease
+        ? "lease-expired"
+        : "ownerless-abandoned";
+      const interruptionReason = expiredLease
+        ? `recovery: executor lease expired at ${new Date(leaseExpiresAt ?? 0).toISOString()}`
+        : "recovery: no active executor ownership";
+
+      // Conditional terminal transition first: this is the serialization
+      // point against a concurrent claim. `exec_gen` ties the update to the
+      // ownership generation observed above; a claim bumps it.
+      const transitioned = db
         .prepare(
           `UPDATE workflow_executions
            SET status = 'failed', error = ?, completed_at = ?, updated_at = ?,
                executor_owner = NULL, executor_lease_expires_at = 0
-           WHERE id = ? AND status = 'running'`,
+           WHERE id = ? AND status = 'running' AND exec_gen = ?
+             AND (
+               (executor_owner IS NOT NULL AND executor_owner != ''
+                 AND executor_lease_expires_at IS NOT NULL
+                 AND executor_lease_expires_at <= ?)
+               OR
+               ((executor_owner IS NULL OR executor_owner = '')
+                 AND (CASE WHEN updated_at IS NULL OR updated_at = 0
+                           THEN started_at ELSE updated_at END) <= ?)
+             )`,
         )
-        .run(interruptionReason, nowStr, nowStr, execRow.id);
+        .run(
+          interruptionReason,
+          now,
+          now,
+          row.id,
+          Number(row.exec_gen),
+          now,
+          ownerlessBefore,
+        );
 
-      if (Number(failExecution.changes) !== 1) {
-        // Execution was already in a terminal state
+      if (Number(transitioned.changes) !== 1) {
         report.skipped.push({
-          executionId: execRow.id,
-          cause: "execution no longer in running state",
+          executionId: row.id,
+          cause: "execution changed before recovery transition",
         });
         continue;
       }
 
-      report.recovered += 1;
+      if (runningIndexes.length > 0) {
+        db.prepare(
+          `UPDATE execution_stages
+           SET status = 'failed', error = ?, completed_at = ?
+           WHERE execution_id = ? AND status = 'running'`,
+        ).run(interruptionReason, now, row.id);
+      }
+
+      recovered.push({
+        executionId: row.id,
+        cause,
+        error: interruptionReason,
+        stageIndexes: runningIndexes,
+      });
     }
+
+    return recovered;
   });
 
+  for (const recovered of recoveredExecutions) {
+    publishWorkflowEvent("workflow.failed", recovered.executionId, {
+      reason: "recovery",
+      cause: recovered.cause,
+      stageIndexes: recovered.stageIndexes,
+      error: recovered.error,
+    });
+  }
+
+  report.recovered = recoveredExecutions.length;
+  report.recoveredExecutionIds = recoveredExecutions.map((execution) => execution.executionId);
   return report;
 }
 
 /**
- * Recover interrupted workflow executions from API layer.
- * This is a convenience wrapper that also publishes events.
+ * Backwards-compatible wrapper.
+ *
+ * Events are published by {@link recoverWorkflowExecutions} itself, after the
+ * terminal transition commits, so there is no second event path here.
  */
 export function recoverWorkflowExecutionsWithEvents(
   db: DatabaseSync,
   coordinatorAuthority: CoordinatorAuthority,
   executionLeaseTtlMs: number,
-  eventBus: any,
+  _eventBus?: unknown,
 ): WorkflowRecoveryReport {
-  const recoveryOwner = coordinatorAuthority.owner;
-  const report = recoverWorkflowExecutions(db, coordinatorAuthority, executionLeaseTtlMs);
-
-  // Publish events for recovered executions
-  for (const _ of Array.from({ length: report.recovered }, () => 0)) {
-    // We can't easily get the execution IDs here without re-querying,
-    // so we skip event publishing in this wrapper
-    // Event publishing should be done inside recoverWorkflowExecutions if needed
-  }
-
-  return report;
+  return recoverWorkflowExecutions(db, coordinatorAuthority, executionLeaseTtlMs);
 }

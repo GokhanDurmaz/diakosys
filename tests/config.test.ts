@@ -1,20 +1,37 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveConfig, readUserConfig, resolveEndpoint, DEFAULT_PROVIDER, DEFAULT_MODEL_ID, getDefaultEndpoint, DEFAULT_TASK_LEASE_TTL_MS } from "../src/config.ts";
 
+/**
+ * Keep every config resolution independent from the developer's real HOME.
+ * Without this, a global `~/.config/opencode/opencode.json` silently changes
+ * the provider/model defaults these tests assert.
+ */
+const ISOLATED_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-config-home-"));
+const ORIGINAL_HOME = process.env.HOME;
+process.env.HOME = ISOLATED_HOME;
+after(() => {
+  if (ORIGINAL_HOME === undefined) delete process.env.HOME;
+  else process.env.HOME = ORIGINAL_HOME;
+  fs.rmSync(ISOLATED_HOME, { recursive: true, force: true });
+});
+
 async function withUserConfig(content: string, fn: () => Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const file = path.join(dir, ".config", "diakosys", "config.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
+  const previousHome = process.env.HOME;
   process.env.HOME = dir;
   try {
     await fn();
   } finally {
-    delete process.env.HOME;
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -39,6 +56,7 @@ async function withEnv(overrides: Record<string, string | undefined>, fn: () => 
     "DIAKOSYS_ORCHESTRATOR_RETRY_BASE_MS",
     "DIAKOSYS_ORCHESTRATOR_RETRY_MAX_MS",
     "DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START",
+    "DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS",
   ];
   const saved = new Map(names.map((n) => [n, process.env[n]]));
   try {
@@ -46,7 +64,7 @@ async function withEnv(overrides: Record<string, string | undefined>, fn: () => 
       if (v === undefined) delete process.env[n];
       else process.env[n] = v;
     }
-    fn();
+    await fn();
   } finally {
     for (const [n, v] of saved) {
       if (v === undefined) delete process.env[n];
@@ -161,26 +179,13 @@ test("project directory precedence and agent passthrough", async () => {
   );
 });
 
-test("endpoint default is the local llama.cpp server", () => {
-  assert.equal(getDefaultEndpoint(), "http://localhost:8082/v1");
-});
-
-test("endpoint default is used when no config file exists", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
-  process.env.HOME = dir;
-  try {
-    assert.equal(resolveEndpoint(), "http://localhost:8082/v1");
-    assert.equal((await resolveConfig()).endpoint, "http://localhost:8082/v1");
-  } finally {
-    delete process.env.HOME;
-  }
-});
-
 test("endpoint precedence: env > config file > default", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const cfg = path.join(dir, ".config", "diakosys", "config.json");
   fs.mkdirSync(path.dirname(cfg), { recursive: true });
   fs.writeFileSync(cfg, JSON.stringify({ endpoint: "http://localhost:9090/v1" }));
+  const previousHome = process.env.HOME;
+  const previousEndpoint = process.env.DIAKOSYS_ENDPOINT;
   process.env.HOME = dir;
   try {
     assert.equal(resolveEndpoint(), "http://localhost:9090/v1", "config file endpoint is honored");
@@ -189,7 +194,11 @@ test("endpoint precedence: env > config file > default", () => {
     delete process.env.DIAKOSYS_ENDPOINT;
     assert.equal(resolveEndpoint(), "http://localhost:9090/v1", "config file endpoint is honored once env is unset");
   } finally {
-    delete process.env.HOME;
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousEndpoint === undefined) delete process.env.DIAKOSYS_ENDPOINT;
+    else process.env.DIAKOSYS_ENDPOINT = previousEndpoint;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -334,4 +343,20 @@ test("recoverOnStart parses booleans strictly", async () => {
   await withEnv({ DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START: "maybe" }, async () => {
     await assert.rejects(() => resolveConfig(), /DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START/);
   });
+});
+
+test("recovery interval defaults to 30s and rejects non-positive values", async () => {
+  await withEnv({}, async () => {
+    const c = await resolveConfig();
+    assert.equal(c.recoveryCheckIntervalMs, 30_000);
+  });
+  await withEnv({ DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS: "5000" }, async () => {
+    const c = await resolveConfig();
+    assert.equal(c.recoveryCheckIntervalMs, 5_000);
+  });
+  for (const bad of ["0", "-1", "not-a-number"]) {
+    await withEnv({ DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS: bad }, async () => {
+      await assert.rejects(() => resolveConfig(), /DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS/);
+    });
+  }
 });

@@ -15,6 +15,10 @@ import {
   recoverWorkflowExecutions,
   type WorkflowRecoveryReport,
 } from "../src/workflow-sequential-executor.ts";
+import { eventBus } from "../src/events.ts";
+import type { SupportedEventType } from "../src/events.ts";
+import { WorkflowRecoveryService } from "../src/workflow-recovery-service.ts";
+import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import { TaskStore } from "../src/store.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
 import { coordinatorAuth } from "./helpers.ts";
@@ -182,7 +186,40 @@ test("recovery: an expired lease is recovered", async () => {
   }
 });
 
-test("recovery: no ownership (null executor_owner) is recovered", async () => {
+test("recovery: a fresh null-owner execution is inside the ownership-acquisition window", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_noowner_fresh",
+      name: "Fresh No Owner Workflow",
+      stages: [{ id: "st1", name: "Stage 1" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    // createExecution inserts running with NULL ownership and leaves it for
+    // the launcher to claim. That window must never be treated as abandoned.
+    h.db.prepare(
+      `UPDATE workflow_executions
+       SET executor_owner = NULL, executor_lease_expires_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(Date.now(), Date.now(), execution.id);
+
+    const report = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
+
+    assert.equal(report.recovered, 0, "Fresh ownerless execution must be protected");
+    assert.equal(report.skipped.length, 1);
+    assert.equal(report.skipped[0]?.cause, "ownership-acquisition window still open");
+
+    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    assert.equal(String(execRowAfter.status), "running", "Execution must remain running");
+    const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
+    assert.equal(String(stages[0]?.status), "pending", "Stages must remain pending");
+  } finally {
+    h.close();
+  }
+});
+
+test("recovery: a stale null-owner execution is recovered after the grace period", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -192,29 +229,28 @@ test("recovery: no ownership (null executor_owner) is recovered", async () => {
     });
     const execution = createExecution(h.db, workflow);
 
-    // Set null ownership
-    const execRow = h.db.prepare(
+    // Older than the recovery grace (the execution lease TTL passed to the
+    // pass): ownership was never acquired and no activity happened since.
+    const stale = Date.now() - 130_000;
+    h.db.prepare(
       `UPDATE workflow_executions
-       SET executor_owner = NULL, executor_lease_expires_at = ?, updated_at = ?
+       SET executor_owner = NULL, executor_lease_expires_at = ?, started_at = ?, updated_at = ?
        WHERE id = ?`,
-    ).run(Date.now(), Date.now(), execution.id);
+    ).run(0, stale, stale, execution.id);
 
-    assert.ok(Number(execRow.changes) === 1);
-
-    // Mark stage as running (update from pending)
     const now = Date.now();
     h.db.prepare(
-      `UPDATE execution_stages 
+      `UPDATE execution_stages
        SET status = 'running', started_at = ?
        WHERE execution_id = ?`,
     ).run(now, execution.id);
 
     const report = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
 
-    assert.equal(report.recovered, 1, "Should recover with no ownership");
+    assert.equal(report.recovered, 1, "Should recover a stale ownerless execution");
+    assert.deepEqual(report.recoveredExecutionIds, [execution.id]);
     assert.equal(report.skipped.length, 0);
 
-    // Verify execution is now failed
     const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
     assert.equal(String(execRowAfter.status), "failed");
     assert.equal(execRowAfter.executor_owner, null);
@@ -237,6 +273,14 @@ test("recovery: completed stages remain completed", async () => {
       ],
     });
     const execution = createExecution(h.db, workflow);
+
+    // This execution is abandoned: its executor lease expired.
+    const expiredTime = Date.now() - 60_000;
+    h.db.prepare(
+      `UPDATE workflow_executions
+       SET executor_owner = 'old-executor', executor_lease_expires_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(expiredTime, expiredTime, execution.id);
 
     // Mark first stage as successful (completed) - update from pending
     const now = Date.now();
@@ -293,12 +337,19 @@ test("recovery: does not re-execute completed stages", async () => {
       ).run(now, now, `output ${i}`, execution.id, i);
     }
 
-    // Clear ownership to trigger recovery
-    h.db.prepare(`UPDATE workflow_executions SET executor_owner = NULL WHERE id = ?`).run(execution.id);
+    // Backdate ownership so recovery would consider the execution abandoned,
+    // then verify the all-stages-success guard still leaves it untouched.
+    const stale = Date.now() - 130_000;
+    h.db.prepare(
+      `UPDATE workflow_executions
+       SET executor_owner = NULL, executor_lease_expires_at = 0, started_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(stale, stale, execution.id);
 
     const report = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
 
     assert.equal(report.recovered, 0, "Should not recover fully completed execution");
+    assert.equal(report.skipped[0]?.cause, "all stages already completed");
     
     // Verify stages are unchanged
     const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
@@ -350,6 +401,57 @@ test("recovery: idempotent - repeated calls produce same result", async () => {
     const report2 = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
     assert.equal(report2.recovered, 0, "Second call should not recover again");
     assert.equal(report2.skipped.length, 0, "No skipped executions - failed ones are simply not processed");
+  } finally {
+    h.close();
+  }
+});
+
+test("recovery: publishes exactly one workflow.failed event per recovered execution", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_event",
+      name: "Event Workflow",
+      stages: [{ id: "st1", name: "Stage 1" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const expiredTime = Date.now() - 60_000;
+    h.db.prepare(
+      `UPDATE workflow_executions
+       SET executor_owner = 'old-executor', executor_lease_expires_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(expiredTime, expiredTime, execution.id);
+    h.db.prepare(
+      `UPDATE execution_stages SET status = 'running', started_at = ? WHERE execution_id = ?`,
+    ).run(Date.now(), execution.id);
+
+    const events: SupportedEventType[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.aggregateId === execution.id) events.push(event);
+    });
+
+    try {
+      const report = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
+      assert.equal(report.recovered, 1);
+      assert.deepEqual(report.recoveredExecutionIds, [execution.id]);
+
+      const failed = events.filter((event) => event.eventType === "workflow.failed");
+      assert.equal(failed.length, 1, "exactly one recovery event");
+      assert.equal(failed[0]?.payload.reason, "recovery");
+      assert.equal(failed[0]?.payload.cause, "lease-expired");
+
+      // A second pass sees no running execution and must not publish again.
+      const second = recoverWorkflowExecutions(h.db, h.coordinator, 120_000);
+      assert.equal(second.recovered, 0);
+      assert.equal(
+        events.filter((event) => event.eventType === "workflow.failed").length,
+        1,
+        "no duplicate event on an idempotent pass",
+      );
+    } finally {
+      unsubscribe();
+    }
   } finally {
     h.close();
   }
@@ -432,8 +534,86 @@ test("recovery: handles execution with no stages gracefully", async () => {
     assert.equal(report.recovered, 0);
     assert.ok(report.skipped.length > 0);
     const firstSkip = report.skipped[0];
-    assert.ok(firstSkip?.cause?.includes("all stages already completed") || 
+    assert.ok(firstSkip?.cause?.includes("workflow has no stages") ||
+                  firstSkip?.cause?.includes("all stages already completed") ||
                   firstSkip?.cause?.includes("no running stages"));
+  } finally {
+    h.close();
+  }
+});
+
+// ——— service lifecycle ————————————————————————————————————————————————————
+
+function freeCoordinatorLock(db: DatabaseSync): void {
+  db.prepare(
+    "UPDATE instance_locks SET owner = '', generation = generation + 1, expires_at = 0 WHERE id = 1",
+  ).run();
+}
+
+test("recovery service: startup pass recovers once and stop is idempotent", async () => {
+  const h = setup();
+  try {
+    freeCoordinatorLock(h.db);
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_service",
+      name: "Service Workflow",
+      stages: [{ id: "st1", name: "Stage 1" }],
+    });
+    const execution = createExecution(h.db, workflow);
+
+    const expiredTime = Date.now() - 60_000;
+    h.db.prepare(
+      `UPDATE workflow_executions
+       SET executor_owner = 'old-executor', executor_lease_expires_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(expiredTime, expiredTime, execution.id);
+    h.db.prepare(
+      `UPDATE execution_stages SET status = 'running', started_at = ? WHERE execution_id = ?`,
+    ).run(Date.now(), execution.id);
+
+    const reports: WorkflowRecoveryReport[] = [];
+    const service = new WorkflowRecoveryService({
+      db: h.db,
+      adapterFactory: () => new MockOpenCodeAdapter(() => "unused"),
+      executionLeaseTtlMs: 120_000,
+      checkIntervalMs: 1_000,
+      onRecovery: (report) => reports.push(report),
+    });
+
+    service.start();
+    assert.equal(reports.length, 1, "startup pass runs immediately");
+    assert.equal(reports[0]?.recovered, 1);
+    assert.deepEqual(reports[0]?.recoveredExecutionIds, [execution.id]);
+    assert.equal(service.isPassInFlight(), false);
+
+    service.stop();
+    service.stop(); // idempotent
+    service.start(); // a stopped service stays stopped
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(reports.length, 1, "no pass runs after stop");
+
+    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    assert.equal(String(execRowAfter.status), "failed");
+  } finally {
+    h.close();
+  }
+});
+
+test("recovery service: a non-positive check interval is rejected", () => {
+  const h = setup();
+  try {
+    for (const checkIntervalMs of [0, -1, Number.NaN]) {
+      assert.throws(
+        () =>
+          new WorkflowRecoveryService({
+            db: h.db,
+            adapterFactory: () => new MockOpenCodeAdapter(() => "unused"),
+            executionLeaseTtlMs: 120_000,
+            checkIntervalMs,
+          }),
+        /checkIntervalMs must be a positive number/,
+      );
+    }
   } finally {
     h.close();
   }

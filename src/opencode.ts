@@ -97,6 +97,12 @@ export interface OpenCodeAdapter {
   readonly options: OpenCodeAdapterOptions;
   probe(): Promise<string>;
   /**
+   * Verify that the adapter can actually serve requests (server reachable and
+   * the agent catalog readable). Never throws: a failed probe is `false`.
+   * Workflow stage execution calls this before starting a stage.
+   */
+  isReady(): Promise<boolean>;
+  /**
    * Create a brand-new session and switch the adapter to it, returning its
    * id. Every subsequent prompt() uses it until the next beginSession().
    *
@@ -325,6 +331,8 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     OpenCodeAdapterOptions;
   private server: ServerHandle | null = null;
   private client: V1Client | V2Client | null = null;
+  /** In-flight startup, shared by all concurrent callers. */
+  private starting: Promise<void> | null = null;
   private currentSessionId: string | null = null;
   /** Track the agent bound to the current session for v2. */
   private currentSessionAgent: string | undefined = undefined;
@@ -353,6 +361,21 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
 
   private async start(): Promise<void> {
     if (this.server !== null && this.client !== null) return;
+    // Concurrent callers (probe + prompt, catalog reads, stage execution)
+    // must share one spawn: a second `opencode serve` would race for the same
+    // configured port or leak an unreferenced child process.
+    if (this.starting !== null) return this.starting;
+
+    const attempt = this.startServer();
+    this.starting = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (this.starting === attempt) this.starting = null;
+    }
+  }
+
+  private async startServer(): Promise<void> {
     const { hostname, port, startupTimeoutMs, endpoint, configOverrides } = this.options;
     let baseConfig: Record<string, unknown> | undefined;
     if (endpoint !== undefined) {
@@ -377,31 +400,37 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
       timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
       ...(config !== undefined ? { config } : {}),
     });
-    const protocol = detectProtocol(server.banner ?? server.url);
-    const client =
-      protocol === "v1"
-        ? createV1Client(server, {
-            directory: this.options.projectDirectory,
-            password: server.password,
-            hostname: hostname ?? DEFAULT_HOSTNAME,
-            port: port ?? 0,
-            timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
-          })
-        : createV2Client(server, {
-            directory: this.locationDirectory,
-            location: { directory: this.locationDirectory },
-            model: { providerID: this.modelProvider, modelID: this.modelId },
-            // v2 selects the agent at session creation (no per-prompt agent);
-            // undefined keeps the server default.
-            agent: this.options.agent,
-            password: server.password,
-            hostname: hostname ?? DEFAULT_HOSTNAME,
-            port: port ?? 0,
-            timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
-            catalogReadiness: this.options.catalogReadiness,
-          });
-    this.server = server;
-    this.client = client;
+    try {
+      const protocol = detectProtocol(server.banner ?? server.url);
+      const client =
+        protocol === "v1"
+          ? createV1Client(server, {
+              directory: this.options.projectDirectory,
+              password: server.password,
+              hostname: hostname ?? DEFAULT_HOSTNAME,
+              port: port ?? 0,
+              timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
+            })
+          : createV2Client(server, {
+              directory: this.locationDirectory,
+              location: { directory: this.locationDirectory },
+              model: { providerID: this.modelProvider, modelID: this.modelId },
+              // v2 selects the agent at session creation (no per-prompt agent);
+              // undefined keeps the server default.
+              agent: this.options.agent,
+              password: server.password,
+              hostname: hostname ?? DEFAULT_HOSTNAME,
+              port: port ?? 0,
+              timeout: startupTimeoutMs ?? DEFAULT_STARTUP_MS,
+              catalogReadiness: this.options.catalogReadiness,
+            });
+      this.server = server;
+      this.client = client;
+    } catch (err) {
+      // A spawned server without a client is unusable; never leak it.
+      server.close();
+      throw err;
+    }
   }
 
   /** Create a session and make it the current one; the only create call site. */
@@ -439,6 +468,17 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
       throw new Error("opencode agents probe failed");
     }
     return agents;
+  }
+
+  /** Real readiness probe: starts the server if needed and verifies the agent
+   *  catalog is readable. Returns false instead of throwing. */
+  async isReady(): Promise<boolean> {
+    try {
+      await this.probe();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -531,6 +571,16 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
   }
 
   async close(): Promise<void> {
+    const pending = this.starting;
+    if (pending !== null) {
+      // A close during startup must wait for the attempt to settle, then close
+      // whatever handle it produced. A failed attempt cleans up after itself.
+      try {
+        await pending;
+      } catch {
+        // startup failure: nothing was assigned
+      }
+    }
     this.currentSessionId = null;
     this.currentSessionAgent = undefined;
     if (this.server !== null) {
@@ -607,6 +657,8 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
   readonly createdSessions: string[] = [];
   /** Track agents used for each session creation (for testing). */
   readonly sessionAgents: Array<string | undefined> = [];
+  /** Tests can flip this to model an adapter whose readiness probe fails. */
+  ready = true;
   private readonly reply: (input: { title: string; description: string; directory: string }) =>
     | string
     | Promise<string>;
@@ -634,6 +686,10 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async isReady(): Promise<boolean> {
+    return this.ready;
   }
 
   async beginSession(agent?: string): Promise<string> {

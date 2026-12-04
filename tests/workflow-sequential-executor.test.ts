@@ -988,3 +988,38 @@ test("fresh session: prompt uses the session created for that stage", async () =
     h.close();
   }
 });
+
+// ——— adapter readiness ————————————————————————————————————————————————————
+
+test("sequential executor: an unavailable adapter fails before any stage work", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_not_ready",
+      name: "Not Ready Workflow",
+      stages: [{ id: "st1", name: "Stage 1" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "must not run");
+    adapter.ready = false;
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, false);
+    assert.match(result.error ?? "", /not ready/i);
+    assert.equal(adapter.calls.length, 0, "no prompt may run on an unavailable adapter");
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "failed", "execution must not stay running");
+    assert.match(String(exec.error), /not ready/i);
+
+    const stages = stageRows(h.db, execution.id, 0);
+    assert.equal(stages.length, 1);
+    assert.equal(stages[0]?.status, "pending", "stage must not be marked running");
+    assert.equal(getWorkflowStageTaskId(h.db, execution.id, 0), null, "no stage task may be created");
+  } finally {
+    h.close();
+  }
+});

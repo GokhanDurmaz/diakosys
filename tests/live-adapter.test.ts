@@ -360,6 +360,49 @@ test("probe fails loudly when the /agent endpoint returns an HTTP error", async 
   }
 });
 
+test("isReady: true when the probe succeeds, false (never throws) when it fails", async () => {
+  const okStub = await startStub({ sseMode: "idle-after-prompt" });
+  setHolder(okStub.url);
+  const okAdapter = makeAdapter();
+  try {
+    assert.equal(await okAdapter.isReady(), true);
+    assert.equal(holder().createServerCalls, 1);
+  } finally {
+    await okAdapter.close().catch(() => undefined);
+    await okStub.close();
+    clearHolder();
+  }
+
+  const failingStub = await startStub({ sseMode: "idle-after-prompt", agentsStatus: 500 });
+  setHolder(failingStub.url);
+  const failingAdapter = makeAdapter();
+  try {
+    assert.equal(await failingAdapter.isReady(), false);
+  } finally {
+    await failingAdapter.close().catch(() => undefined);
+    await failingStub.close();
+    clearHolder();
+  }
+});
+
+test("start: concurrent readiness checks share one server spawn", async () => {
+  const stub = await startStub({ sseMode: "idle-after-prompt" });
+  setHolder(stub.url);
+  const adapter = makeAdapter();
+  try {
+    const results = await withDeadline(
+      Promise.all([adapter.isReady(), adapter.isReady(), adapter.probe()]),
+      "concurrent adapter startup",
+    );
+    assert.deepEqual(results, [true, true, stub.url]);
+    assert.equal(holder().createServerCalls, 1, "only one opencode serve process may be spawned");
+  } finally {
+    await adapter.close().catch(() => undefined);
+    await stub.close();
+    clearHolder();
+  }
+});
+
 test("prompt: session create, promptAsync request shape, SSE idle, final assistant message", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);

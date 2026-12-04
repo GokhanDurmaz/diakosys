@@ -987,6 +987,10 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     return "orphan-stub:localhost:4096";
   }
 
+  async isReady(): Promise<boolean> {
+    return true;
+  }
+
   async listAgents(): Promise<AgentDescriptor[]> {
     return listStubAgents();
   }
@@ -1223,6 +1227,10 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "stats-stub:localhost:4096";
+  }
+
+  async isReady(): Promise<boolean> {
+    return true;
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {

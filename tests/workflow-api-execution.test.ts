@@ -65,6 +65,10 @@ class CatalogOnlyAdapter implements OpenCodeAdapter {
     return "catalog-only:localhost:4096";
   }
 
+  async isReady(): Promise<boolean> {
+    return true;
+  }
+
   async listAgents(): Promise<AgentDescriptor[]> {
     this.listCalls += 1;
     if (this.failWith !== undefined) throw this.failWith;
@@ -309,6 +313,14 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
+  }
+
+  async isReady(): Promise<boolean> {
+    return true;
+  }
+
+  async beginSession(): Promise<string> {
+    return this.sessionId;
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {
