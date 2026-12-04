@@ -20,6 +20,15 @@ interface WorkerInput {
   mode: "direct" | "service";
 }
 
+interface WorkerMessage {
+  phase: "done" | "error";
+  recovered?: number;
+  recoveredExecutionIds?: string[];
+  skipped?: Array<{ executionId: string; cause?: string }>;
+  failedEvents: number;
+  error?: string;
+}
+
 const input = workerData as WorkerInput;
 
 const db = openDatabase(input.dbPath);
@@ -47,6 +56,7 @@ const authority: CoordinatorAuthority = {
   lockTtlMs: 120_000,
 };
 
+let message: WorkerMessage;
 try {
   if (input.mode === "service") {
     let recovered = 0;
@@ -63,30 +73,34 @@ try {
     });
     service.start();
     service.stop();
-    parentPort?.postMessage({
+    message = {
       phase: "done",
       recovered,
       recoveredExecutionIds,
       skipped: [],
       failedEvents,
-    });
+    };
   } else {
     const report = recoverWorkflowExecutions(db, authority, 120_000);
-    parentPort?.postMessage({
+    message = {
       phase: "done",
       recovered: report.recovered,
       recoveredExecutionIds: report.recoveredExecutionIds,
       skipped: report.skipped,
       failedEvents,
-    });
+    };
   }
 } catch (err) {
-  parentPort?.postMessage({
+  message = {
     phase: "error",
     error: err instanceof Error ? err.message : String(err),
     failedEvents,
-  });
+  };
 } finally {
   unsubscribe();
+  // Close before reporting completion: the parent opens its own connection as
+  // soon as the done message arrives and must never race this handle's lock.
   closeDatabase(db);
 }
+
+parentPort?.postMessage(message);

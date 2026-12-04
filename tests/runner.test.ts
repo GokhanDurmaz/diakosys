@@ -174,14 +174,15 @@ test("lease loss aborts the adapter with the in-flight session id", async () => 
     s.store.transition(t.id, "READY");
 
     const adapter = new MockOpenCodeAdapter(async () => {
-      // longer than the 1000ms lease, so the heartbeat at 1000ms loses it
+      // The 250ms lease expires well before the first heartbeat at 1000ms,
+      // so lease loss is deterministic instead of a same-millisecond race.
       await new Promise((resolve) => setTimeout(resolve, 1500));
       return "ran: long run @ /tmp/project";
     });
     const outcome = await executeNext(s.db, s.store, adapter, {
       directory: "/tmp/project",
       coordinator: coordinatorAuth(s.db),
-      taskLeaseTtlMs: 1000,
+      taskLeaseTtlMs: 250,
     });
     assert.ok(outcome);
     // the heartbeat lost the lease, so it requested cancellation naming the
@@ -209,7 +210,7 @@ test("cancellation names the session id the runner captured from the prompt", as
     const outcome = await executeNext(s.db, s.store, adapter, {
       directory: "/tmp/project",
       coordinator: coordinatorAuth(s.db),
-      taskLeaseTtlMs: 1000,
+      taskLeaseTtlMs: 250,
     });
     // the abort was issued with the session id the adapter reported for the
     // prompt, not with the adapter's own bookkeeping
@@ -235,7 +236,7 @@ test("late results arriving after lease loss are discarded, never persisted", as
     const outcome = await executeNext(s.db, s.store, adapter, {
       directory: "/tmp/project",
       coordinator: coordinatorAuth(s.db),
-      taskLeaseTtlMs: 1000,
+      taskLeaseTtlMs: 250,
     });
     assert.ok(outcome);
     assert.equal(outcome?.state, "coordinator-disowned");
