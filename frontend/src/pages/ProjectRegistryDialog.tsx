@@ -3,8 +3,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Alert, AlertDescription } from '../components/ui/alert';
-import { Loader2, Plus, Save, X, Edit, Trash2 } from 'lucide-react';
+import { Card, CardContent } from '../components/ui/card';
+import { AlertCircle, Loader2, Plus, Save, X, Edit, Trash2 } from 'lucide-react';
 import type { Project } from '../api/types';
 import { api } from '../api/client';
 
@@ -170,10 +170,14 @@ export function ProjectRegistryDialog({
 
         {/* Error display */}
         {error && (
-          <Alert variant="destructive" className="mb-4">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
+          <Card className="border-destructive/50 bg-destructive/10 mb-4">
+            <CardContent className="pt-6">
+              <div className="flex items-center gap-2 text-destructive">
+                <AlertCircle className="h-5 w-5" />
+                <span>{error}</span>
+              </div>
+            </CardContent>
+          </Card>
         )}
 
         {/* Registration button */}
@@ -196,11 +200,13 @@ export function ProjectRegistryDialog({
               <span>Loading projects...</span>
             </div>
           ) : projects.length === 0 ? (
-            <Alert variant="info" className="text-center">
-              <AlertDescription>
-                No registered projects yet. Click "Register New Project" to add one.
-              </AlertDescription>
-            </Alert>
+            <Card className="border-muted/50 bg-muted/30 text-center p-6">
+              <CardContent className="pt-6">
+                <p className="text-sm text-muted-foreground">
+                  No registered projects yet. Click "Register New Project" to add one.
+                </p>
+              </CardContent>
+            </Card>
           ) : (
             <div className="space-y-2">
               {projects.map((project) => (
