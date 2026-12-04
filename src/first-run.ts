@@ -103,55 +103,6 @@ function modelsFrom(models: Record<string, unknown> | undefined): Array<{ id: st
 }
 
 /**
- * Read the global OpenCode config into a provider/model/agent catalog.
- * Returns undefined when the file is missing, unparsable or not a JSON
- * object; a present-but-empty catalog is returned as-is so the caller can
- * report "no usable models" distinctly from "cannot read the config".
- */
-export function readOpencodeCatalog(configPath: string): OpencodeCatalog | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-
-  const providers: Array<OpencodeProviderInfo> = [];
-  const current = isRecord(parsed.providers) ? parsed.providers : undefined;
-  if (current !== undefined) {
-    for (const [id, block] of Object.entries(current)) {
-      if (!isRecord(block)) continue;
-      providers.push({
-        id,
-        name: displayString(block.name) ?? id,
-        endpoint: baseURLFrom(isRecord(block.settings) ? block.settings : undefined),
-        models: modelsFrom(isRecord(block.models) ? block.models : undefined),
-      });
-    }
-  }
-  const legacy = isRecord(parsed.provider) ? parsed.provider : undefined;
-  if (legacy !== undefined) {
-    for (const [id, block] of Object.entries(legacy)) {
-      if (!isRecord(block)) continue;
-      let models = modelsFrom(isRecord(block.models) ? block.models : undefined);
-      if (models.length === 0 && typeof parsed.model === "string" && parsed.model.startsWith(`${id}/`)) {
-        // Legacy configs name a single top-level model as "<provider>/<modelId>".
-        const modelId = parsed.model.slice(id.length + 1);
-        models = [{ id: modelId, name: modelId }];
-      }
-      providers.push({
-        id,
-        name: displayString(block.name) ?? id,
-        endpoint: baseURLFrom(isRecord(block.options) ? block.options : undefined),
-        models,
-      });
-    }
-  }
-
-  const agents = isRecord(parsed.agent) ? Object.keys(parsed.agent) : [];
-  return { providers, agents };
-}
 
 /**
  * Flatten the catalog into selectable (provider, model) pairs in config
@@ -194,6 +145,58 @@ export function formatModelChoices(choices: ReadonlyArray<ModelChoice>): string[
 
 export function formatAgentChoices(choices: ReadonlyArray<AgentChoice>): string[] {
   return choices.map((c, i) => `[${i + 1}] ${c.label}`);
+}
+
+/** Read the global OpenCode config into a provider/model/agent catalog.
+ * Returns undefined when the file is missing, unparsable or not a JSON object.
+ */
+export function readOpencodeCatalog(configPath: string): OpencodeCatalog | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+
+  const providers: Array<OpencodeProviderInfo> = [];
+
+  // Current schema: providers.<id>.{ name, settings.baseURL, models.<mid>.{ name } }
+  const current = isRecord(parsed.providers) ? parsed.providers : undefined;
+  if (current !== undefined) {
+    for (const [id, block] of Object.entries(current)) {
+      if (!isRecord(block)) continue;
+      providers.push({
+        id,
+        name: displayString(block.name) ?? id,
+        endpoint: baseURLFrom(isRecord(block.settings) ? block.settings : undefined),
+        models: modelsFrom(isRecord(block.models) ? block.models : undefined),
+      });
+    }
+  }
+
+  // Legacy schema: provider.<id>.{ name?, options.baseURL, models? }
+  const legacy = isRecord(parsed.provider) ? parsed.provider : undefined;
+  if (legacy !== undefined) {
+    for (const [id, block] of Object.entries(legacy)) {
+      if (!isRecord(block)) continue;
+      let models = modelsFrom(isRecord(block.models) ? block.models : undefined);
+      if (models.length === 0 && typeof parsed.model === "string" && parsed.model.startsWith(`${id}/`)) {
+        // Legacy configs name a single top-level model as "<provider>/<modelId>".
+        const modelId = parsed.model.slice(id.length + 1);
+        models = [{ id: modelId, name: modelId }];
+      }
+      providers.push({
+        id,
+        name: displayString(block.name) ?? id,
+        endpoint: baseURLFrom(isRecord(block.options) ? block.options : undefined),
+        models,
+      });
+    }
+  }
+
+  const agents = isRecord(parsed.agent) ? Object.keys(parsed.agent) : [];
+  return { providers, agents };
 }
 
 export type FirstRunResult =
