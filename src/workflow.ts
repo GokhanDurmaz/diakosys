@@ -15,6 +15,7 @@ export interface Workflow {
   id: string;
   name: string;
   description: string;
+  projectDirectory?: string; // Optional project working directory for execution
   stages: WorkflowStage[];
   createdAt: number;
   updatedAt: number;
@@ -44,6 +45,7 @@ export function createWorkflowsTable(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       description TEXT DEFAULT '',
+      project_directory TEXT DEFAULT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )
@@ -85,17 +87,18 @@ export function createWorkflow(
   const workflowId = workflow.id || `wf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
   const stmt = db.prepare(`
-    INSERT INTO ${WORKFLOW_TABLE_NAME} (id, name, description, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO ${WORKFLOW_TABLE_NAME} (id, name, description, project_directory, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
-  stmt.run(workflowId, workflow.name, workflow.description, now, now);
+  stmt.run(workflowId, workflow.name, workflow.description, String(workflow.projectDirectory ?? ''), now, now);
 
   // Save stages
   saveWorkflowStages(db, workflow.id, workflow.stages);
 
   return {
     ...workflow,
+    projectDirectory: String(workflow.projectDirectory) || undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -116,6 +119,7 @@ export function getWorkflow(db: DatabaseSync, id: WorkflowId): Workflow | undefi
 
   return {
     ...row,
+    projectDirectory: row.project_directory ? String(row.project_directory) : undefined,
     updatedAt: Number(row.updated_at),
     stages: stages.map((s: any) => ({
       ...s,
@@ -135,11 +139,11 @@ export function updateWorkflow(
 ): Workflow {
   const stmt = db.prepare(`
     UPDATE ${WORKFLOW_TABLE_NAME}
-    SET name = ?, description = ?, updated_at = ?
+    SET name = ?, description = ?, project_directory = ?, updated_at = ?
     WHERE id = ?
   `);
 
-  stmt.run(workflow.name, workflow.description, Date.now(), workflow.id);
+  stmt.run(workflow.name, workflow.description, String(workflow.projectDirectory ?? ''), Date.now(), workflow.id);
 
   // Save or update stages
   saveWorkflowStages(db, workflow.id, workflow.stages);

@@ -35,6 +35,7 @@ export function WorkflowPage() {
   const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null);
   const [newWorkflowName, setNewWorkflowName] = useState('');
   const [newWorkflowDescription, setNewWorkflowDescription] = useState('');
+  const [newWorkflowProjectDirectory, setNewWorkflowProjectDirectory] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [duplicateConfirmId, setDuplicateConfirmId] = useState<string | null>(null);
@@ -168,6 +169,7 @@ export function WorkflowPage() {
         id: `wf_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         name: newWorkflowName.trim(),
         description: newWorkflowDescription.trim(),
+        projectDirectory: newWorkflowProjectDirectory || undefined,
         stages: [{ 
           id: `stage_${Date.now()}`,
           name: 'Initial Stage',
@@ -179,6 +181,7 @@ export function WorkflowPage() {
       setShowCreateForm(false);
       setNewWorkflowName('');
       setNewWorkflowDescription('');
+      setNewWorkflowProjectDirectory('');
       loadWorkflows();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create workflow');
@@ -264,6 +267,7 @@ export function WorkflowPage() {
     }
     setNewStageInstructions(workflow.stages[0]?.instructions || '');
     setSelectedAgentForStage(workflow.stages[0]?.agentAssignments?.[0] || '');
+    setNewWorkflowProjectDirectory(workflow.projectDirectory || '');
   };
 
   const handleSaveWorkflow = async () => {
@@ -292,6 +296,7 @@ export function WorkflowPage() {
       await api.workflows.update(editingWorkflow.id, {
         name: editingWorkflow.name,
         description: editingWorkflow.description,
+        projectDirectory: newWorkflowProjectDirectory || undefined,
         stages,
       });
 
@@ -683,11 +688,25 @@ export function WorkflowPage() {
                   rows={3}
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="workflow-project">Project Directory</Label>
+                <Input
+                  id="workflow-project"
+                  value={newWorkflowProjectDirectory || ''}
+                  onChange={(e) => setNewWorkflowProjectDirectory(e.target.value)}
+                  placeholder="/path/to/project (optional)"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Optional: Select a project directory for this workflow's execution context.
+                  If not specified, stages will run in the current working directory.
+                </p>
+              </div>
               <div className="flex justify-end gap-2 pt-4">
                 <Button variant="outline" onClick={() => {
                   setShowCreateForm(false);
                   setNewWorkflowName('');
                   setNewWorkflowDescription('');
+                  setNewWorkflowProjectDirectory('');
                 }}>
                   Cancel
                 </Button>
@@ -741,6 +760,21 @@ export function WorkflowPage() {
                 </div>
 
                 <div className="space-y-4 pt-4 border-t">
+                  {/* Project Directory Selection */}
+                  <div className="space-y-2">
+                    <Label htmlFor="workflow-project">Project Directory</Label>
+                    <Input
+                      id="workflow-project"
+                      value={newWorkflowProjectDirectory || ''}
+                      onChange={(e) => setNewWorkflowProjectDirectory(e.target.value)}
+                      placeholder="/path/to/project (optional)"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Optional: Select a project directory for this workflow's execution context.
+                      If not specified, stages will run in the current working directory.
+                    </p>
+                  </div>
+                  
                   <div className="flex items-center justify-between">
                     <h3 className="text-lg font-semibold">Stages ({editingWorkflow.stages.length})</h3>
                     <Button size="sm" onClick={handleAddStage}>
@@ -821,6 +855,7 @@ export function WorkflowPage() {
                   setNewStageInstructions('');
                   setSelectedAgentForStage('');
                   setEditingStageNameIndex(null);
+                  setNewWorkflowProjectDirectory('');
                 }}>
                   Cancel
                 </Button>

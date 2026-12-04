@@ -26,7 +26,7 @@ test("schema is versioned and migrations run once", () => {
     return rows.map((r) => (r as { version: number }).version);
   };
   const v1 = (db1.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v1, 5, "every versioned migration records its version on first open");
+  assert.equal(v1, 6, "every versioned migration records its version on first open");
   applyMigrations(db1);
   const reapplied = versions();
   const seenOnce = reapplied.length === new Set(reapplied).size;
@@ -35,11 +35,11 @@ test("schema is versioned and migrations run once", () => {
 
   const db2 = openDatabase(dbPath);
   const v2 = (db2.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v2, 5, "no duplicate migration on reopen");
+  assert.equal(v2, 6, "no duplicate migration on reopen");
   const reopened = (db2.prepare("SELECT version FROM schema_info ORDER BY version").all() as unknown[]).map(
     (r) => (r as { version: number }).version,
   );
-  assert.deepEqual(reopened, [1, 2, 3, 4, 5], "all migration records present exactly once");
+  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6], "all migration records present exactly once");
   closeDatabase(db2);
 });
 
@@ -223,7 +223,7 @@ test("schema_info missing upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 5, "all migrations applied when schema_info is absent");
+  assert.equal(version, 6, "all migrations applied when schema_info is absent");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'discovery_runs'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_info'").get() !== undefined, true);
   closeDatabase(db);
@@ -244,7 +244,7 @@ test("empty schema_info table upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 5, "empty schema_info is not a version");
+  assert.equal(version, 6, "empty schema_info is not a version");
   closeDatabase(db);
 });
 
@@ -266,7 +266,7 @@ test("duplicate schema_info version rows report the highest version", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 5, "duplicate rows resolve to the maximum version");
+  assert.equal(version, 6, "duplicate rows resolve to the maximum version");
   closeDatabase(db);
 });
 
@@ -599,7 +599,7 @@ function createPreV5Database(dbPath: string, events: readonly PreV5Event[] = [])
 
 test("migration v5 creates sse_events with sequence as primary key", () => {
   const dir = tempDir();
-  const dbPath = path.join(dir, "tasks_v5.db");
+  const dbPath = path.join(dir, "workflows_v6.db");
   createPreV5Database(dbPath);
 
   const db = openDatabase(dbPath);
@@ -609,10 +609,10 @@ test("migration v5 creates sse_events with sequence as primary key", () => {
       .all() as unknown as { version: number; name: string }[];
     assert.deepEqual(
       applied.map((row) => row.version),
-      [1, 2, 3, 4, 5],
-      "migration v5 is recorded on top of the existing v1-v4 rows",
+      [1, 2, 3, 4, 5, 6],
+      "migration v6 is recorded on top of the existing v1-v5 rows",
     );
-    assert.equal(applied[4]?.name, "migrate-sse-events-to-sequence", "v5 migration name is recorded");
+    assert.equal(applied[5]?.name, "add-workflow-project-directory", "v6 migration name is recorded");
 
     const columns = db.prepare("PRAGMA table_info(sse_events)").all() as unknown as {
       name: string;
@@ -761,9 +761,9 @@ test("migration v5 creates proper indexes on sse_events", () => {
   }
 });
 
-test("migration v5 uses sequence for ordering", () => {
+test("migration v6 uses sequence for ordering", () => {
   const dir = tempDir();
-  const dbPath = path.join(dir, "tasks_v5_order.db");
+  const dbPath = path.join(dir, "tasks_v6_order.db");
 
   // Insertion order deliberately disagrees with timestamp order.
   const events: readonly PreV5Event[] = [
@@ -828,9 +828,9 @@ test("migration v5 uses sequence for ordering", () => {
   }
 });
 
-test("reopening a migrated database does not execute migration v5 again", () => {
+test("reopening a migrated database does not execute migration v6 again", () => {
   const dir = tempDir();
-  const dbPath = path.join(dir, "tasks_v5_reopen.db");
+  const dbPath = path.join(dir, "tasks_v6_reopen.db");
   createPreV5Database(dbPath, [
     {
       id: "evt_reopen",
@@ -844,7 +844,7 @@ test("reopening a migrated database does not execute migration v5 again", () => 
 
   const first = openDatabase(dbPath);
   const firstAppliedAt = (
-    first.prepare("SELECT applied_at FROM schema_info WHERE version = 5").get() as {
+    first.prepare("SELECT applied_at FROM schema_info WHERE version = 6").get() as {
       applied_at: number;
     }
   ).applied_at;
@@ -853,17 +853,17 @@ test("reopening a migrated database does not execute migration v5 again", () => 
       sequence: number;
     }).sequence,
     1,
-    "migration v5 ran on the first open",
+    "migration v6 ran on the first open",
   );
   closeDatabase(first);
 
   const reopened = openDatabase(dbPath);
   try {
-    const v5Rows = reopened
-      .prepare("SELECT version, applied_at FROM schema_info WHERE version = 5")
+    const v6Rows = reopened
+      .prepare("SELECT version, applied_at FROM schema_info WHERE version = 6")
       .all() as unknown as { version: number; applied_at: number }[];
-    assert.equal(v5Rows.length, 1, "migration v5 is recorded exactly once");
-    assert.equal(v5Rows[0]?.applied_at, firstAppliedAt, "the v5 record was not rewritten on reopen");
+    assert.equal(v6Rows.length, 1, "migration v6 is recorded exactly once");
+    assert.equal(v6Rows[0]?.applied_at, firstAppliedAt, "the v6 record was not rewritten on reopen");
 
     const duplicates = reopened
       .prepare(
@@ -874,8 +874,8 @@ test("reopening a migrated database does not execute migration v5 again", () => 
 
     assert.equal(
       (reopened.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      5,
-      "the reopened database is still at version 5",
+      6,
+      "the reopened database is still at version 6",
     );
     assert.equal(
       (reopened.prepare("SELECT COUNT(*) AS c FROM sse_events").get() as { c: number }).c,

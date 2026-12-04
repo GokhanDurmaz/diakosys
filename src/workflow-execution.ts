@@ -174,6 +174,7 @@ export async function executeWorkflowStage(
   stageIndex: number,
   workflow: Workflow,
   coordinatorAuthority: CoordinatorAuthority,
+  projectDirectory?: string,
 ): Promise<WorkflowStageResult> {
   try {
     // Readiness is a public adapter contract: probe the server/catalog before
@@ -321,7 +322,7 @@ export async function executeWorkflowStage(
     });
 
     const executionOptions: ExecutionOptions = {
-      directory: process.cwd(),
+      directory: projectDirectory ?? process.cwd(),
       coordinator: coordinatorAuthority,
       taskLeaseTtlMs: STAGE_TASK_LEASE_TTL_MS,
       agent: selectedAgentId,

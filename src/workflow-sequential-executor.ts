@@ -321,6 +321,7 @@ export async function executeWorkflowSequentially(
         i,
         workflow,
         coordinatorAuthority,
+        workflow.projectDirectory,
       );
 
       if (!result.success) {

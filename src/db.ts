@@ -154,6 +154,25 @@ const MIGRATIONS: readonly Migration[] = [
       db.exec("CREATE INDEX IF NOT EXISTS idx_sse_events_id ON sse_events(id);");
     },
   },
+  // Migration v6: Add project_directory column to workflows table
+  {
+    version: 6,
+    name: "add-workflow-project-directory",
+    apply: (db) => {
+      // Check if table exists - this can happen during initial schema creation before the table is created
+      try {
+        const columns = db.prepare("PRAGMA table_info(workflows)").all() as unknown as { name: string }[];
+        const hasColumn = columns.some((c) => c.name === "project_directory");
+        
+        if (!hasColumn) {
+          db.exec(`ALTER TABLE workflows ADD COLUMN project_directory TEXT DEFAULT NULL`);
+        }
+      } catch (err) {
+        // Table doesn't exist yet - workflow table will be created with the column by createWorkflowsTable
+        return;
+      }
+    },
+  },
 ];
 
 const SQLITE_MAGIC = "SQLite format 3";

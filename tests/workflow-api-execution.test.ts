@@ -138,6 +138,8 @@ async function startHarness(
 type CreatedWorkflow = {
   id: string;
   name: string;
+  description?: string;
+  projectDirectory?: string;
   stages: Array<{ id: string; name: string }>;
 };
 
@@ -173,8 +175,9 @@ async function createWorkflowViaApi(
   harness: Harness,
   stages: StageInput[],
   name: string = "API Workflow",
+  options?: { projectDirectory?: string },
 ): Promise<CreatedWorkflow> {
-  const result = await postWorkflow(harness, stages, name);
+  const result = await postWorkflow(harness, stages, name, options);
   if (result.status !== 201) {
     assert.fail(`workflow creation failed: ${result.status} ${JSON.stringify(result.body)}`);
   }
@@ -1602,3 +1605,4 @@ test(
     }
   },
 );
+
