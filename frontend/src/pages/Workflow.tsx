@@ -784,7 +784,10 @@ export function WorkflowPage() {
                             <select
                               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                               value={selectedAgentForStage}
-                              onChange={(e) => setSelectedAgentForStage(e.target.value)}
+                              onChange={(e) => {
+                                setSelectedAgentForStage(e.target.value);
+                                handleUpdateStage(index, 'agentAssignments', e.target.value ? [e.target.value] : []);
+                              }}
                             >
                               <option value="">No agent assigned</option>
                               {agents.map((agent) => (
