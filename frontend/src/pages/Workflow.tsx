@@ -43,6 +43,9 @@ export function WorkflowPage() {
   const [newStageName, setNewStageName] = useState('');
   const [newStageInstructions, setNewStageInstructions] = useState('');
   const [selectedAgentForStage, setSelectedAgentForStage] = useState<string>('');
+  
+  // Track which stage name is being edited in the edit modal
+  const [editingStageNameIndex, setEditingStageNameIndex] = useState<number | null>(null);
 
   // Execution state, keyed by workflow id
   const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
@@ -251,7 +254,14 @@ export function WorkflowPage() {
 
   const handleEditWorkflow = (workflow: Workflow) => {
     setEditingWorkflow(workflow);
-    setNewStageName(workflow.stages[0]?.name || '');
+    // Set the first stage's name as the default for editing
+    if (workflow.stages.length > 0) {
+      setEditingStageNameIndex(0);
+      setNewStageName(workflow.stages[0].name || 'Initial Stage');
+    } else {
+      setEditingStageNameIndex(null);
+      setNewStageName('');
+    }
     setNewStageInstructions(workflow.stages[0]?.instructions || '');
     setSelectedAgentForStage(workflow.stages[0]?.agentAssignments?.[0] || '');
   };
@@ -259,9 +269,16 @@ export function WorkflowPage() {
   const handleSaveWorkflow = async () => {
     if (!editingWorkflow) return;
     
-    if (!newStageName.trim()) {
-      alert('Stage name is required');
-      return;
+    // Validate all stage names are present and non-empty
+    for (const stage of editingWorkflow.stages) {
+      if (!stage.name || !stage.name.trim()) {
+        alert('All stage names are required');
+        return;
+      }
+      if (stage.name.trim().length === 0) {
+        alert(`Stage "${stage.order + 1}" name cannot be empty`);
+        return;
+      }
     }
 
     try {
@@ -283,6 +300,7 @@ export function WorkflowPage() {
       setNewStageName('');
       setNewStageInstructions('');
       setSelectedAgentForStage('');
+      setEditingStageNameIndex(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update workflow');
     } finally {
@@ -304,12 +322,21 @@ export function WorkflowPage() {
 
   const handleDuplicateWorkflow = async (workflow: Workflow) => {
     try {
+      // Preserve all stage names and configurations when duplicating
+      const duplicatedStages = workflow.stages.map((stage, index) => ({
+        ...stage,
+        id: `stage_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        name: stage.name || (index === 0 ? 'Initial Stage' : `Stage ${index + 1}`),
+        order: index,
+      }));
+      
       const duplicatedWorkflow = {
         ...workflow,
         id: `workflow_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         name: `${workflow.name} (Copy)`,
         createdAt: Date.now(),
         updatedAt: Date.now(),
+        stages: duplicatedStages,
       };
 
       await api.workflows.create(duplicatedWorkflow);
@@ -326,9 +353,13 @@ export function WorkflowPage() {
     const stages = [...editingWorkflow.stages];
     const maxOrder = Math.max(...stages.map(s => s.order), 0);
     
+    // Generate sensible default name based on position
+    const stageNum = stages.length + 1;
+    const defaultName = stageNum === 1 ? 'Initial Stage' : `Stage ${stageNum}`;
+    
     stages.push({
       id: `stage_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      name: newStageName.trim(),
+      name: newStageName.trim() || defaultName,
       description: '',
       instructions: newStageInstructions,
       agentAssignments: selectedAgentForStage ? [selectedAgentForStage] : [],
@@ -340,6 +371,7 @@ export function WorkflowPage() {
     setNewStageName('');
     setNewStageInstructions('');
     setSelectedAgentForStage('');
+    setEditingStageNameIndex(null);
   };
 
   const handleRemoveStage = (index: number) => {
@@ -359,6 +391,12 @@ export function WorkflowPage() {
     const reorderedStages = stages.map((s, i) => ({ ...s, order: i }));
     
     setEditingWorkflow({ ...editingWorkflow, stages: reorderedStages });
+  };
+
+  // Handler specifically for editing stage names in the edit modal
+  const handleStageNameChange = (index: number, value: string) => {
+    if (!editingWorkflow) return;
+    handleUpdateStage(index, 'name', value);
   };
 
   if (loading && workflows.length === 0) {
@@ -717,7 +755,17 @@ export function WorkflowPage() {
                         <div className="flex-1 space-y-2">
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-medium text-muted-foreground">Stage {index + 1}</span>
-                            <Badge variant="outline" className="text-xs">{stage.name}</Badge>
+                          </div>
+                          
+                          {/* Editable stage name input */}
+                          <div className="space-y-1">
+                            <Label htmlFor={`stage-${index}-name`}>Stage Name</Label>
+                            <Input
+                              id={`stage-${index}-name`}
+                              value={stage.name || ''}
+                              onChange={(e) => handleStageNameChange(index, e.target.value)}
+                              placeholder="Enter a name for this stage"
+                            />
                           </div>
                           
                           <div className="space-y-2">
@@ -769,6 +817,7 @@ export function WorkflowPage() {
                   setNewStageName('');
                   setNewStageInstructions('');
                   setSelectedAgentForStage('');
+                  setEditingStageNameIndex(null);
                 }}>
                   Cancel
                 </Button>
