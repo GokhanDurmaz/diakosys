@@ -4,7 +4,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Card, CardContent } from '../components/ui/card';
-import { AlertCircle, Loader2, Plus, Save, X, Edit, Trash2 } from 'lucide-react';
+import { AlertCircle, Loader2, Plus, Edit, Trash2 } from 'lucide-react';
 import type { Project } from '../api/types';
 import { api } from '../api/client';
 
@@ -381,9 +381,9 @@ export function ProjectRegistryDialog({
                 </div>
 
                 {updateError && (
-                  <Alert variant="destructive">
-                    <AlertDescription>{updateError}</AlertDescription>
-                  </Alert>
+                  <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
+                    <div className="text-sm text-destructive font-medium">{updateError}</div>
+                  </div>
                 )}
               </div>
 

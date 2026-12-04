@@ -82,6 +82,7 @@ export interface Workflow {
   stages: WorkflowStage[];
   createdAt: number;
   updatedAt: number;
+  projectDirectory?: string;
 }
 
 export interface Agent {

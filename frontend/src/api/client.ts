@@ -6,6 +6,7 @@ import type {
   PaginatedList,
   Agent,
   WorkflowExecution,
+  Project,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';

@@ -49,9 +49,6 @@ export function WorkflowPage() {
   const [newStageName, setNewStageName] = useState('');
   const [newStageInstructions, setNewStageInstructions] = useState('');
   const [selectedAgentForStage, setSelectedAgentForStage] = useState<string>('');
-  
-  // Track which stage name is being edited in the edit modal
-  const [editingStageNameIndex, setEditingStageNameIndex] = useState<number | null>(null);
 
   // Execution state, keyed by workflow id
   const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
@@ -280,12 +277,10 @@ export function WorkflowPage() {
 
   const handleEditWorkflow = (workflow: Workflow) => {
     setEditingWorkflow(workflow);
-    // Set the first stage's name as the default for editing
+    // Set default values for creating a new stage
     if (workflow.stages.length > 0) {
-      setEditingStageNameIndex(0);
       setNewStageName(workflow.stages[0].name || 'Initial Stage');
     } else {
-      setEditingStageNameIndex(null);
       setNewStageName('');
     }
     setNewStageInstructions(workflow.stages[0]?.instructions || '');
@@ -335,7 +330,6 @@ export function WorkflowPage() {
       setNewStageName('');
       setNewStageInstructions('');
       setSelectedAgentForStage('');
-      setEditingStageNameIndex(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update workflow');
     } finally {
@@ -406,7 +400,6 @@ export function WorkflowPage() {
     setNewStageName('');
     setNewStageInstructions('');
     setSelectedAgentForStage('');
-    setEditingStageNameIndex(null);
   };
 
   const handleRemoveStage = (index: number) => {
@@ -906,7 +899,6 @@ export function WorkflowPage() {
                   setNewStageName('');
                   setNewStageInstructions('');
                   setSelectedAgentForStage('');
-                  setEditingStageNameIndex(null);
                   setSelectedProjectId(null);
                 }}>
                   Cancel
