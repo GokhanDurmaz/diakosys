@@ -159,161 +159,246 @@ export function ProjectRegistryDialog({
   const selectedProject = projects.find(p => p.id === selectedProjectId);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <button type="button" className="hidden" aria-hidden />
-      </DialogTrigger>
-      <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Project Registry</DialogTitle>
-          <DialogDescription>
-            Select a registered project for workflow execution. Projects are validated directories on the server.
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      {/* Main Project Registry Dialog */}
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogTrigger asChild>
+          <button type="button" className="hidden" aria-hidden />
+        </DialogTrigger>
+        <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Project Registry</DialogTitle>
+            <DialogDescription>
+              Select a registered project for workflow execution. Projects are validated directories on the server.
+            </DialogDescription>
+          </DialogHeader>
 
-        {/* Error display */}
-        {error && (
-          <Card className="border-destructive/50 bg-destructive/10 mb-4">
-            <CardContent className="pt-6">
-              <div className="flex items-center gap-2 text-destructive">
-                <AlertCircle className="h-5 w-5" />
-                <span>{error}</span>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Registration button */}
-        <div className="flex justify-end mb-4">
-          <Button 
-            size="sm" 
-            onClick={() => setShowRegistration(true)}
-            variant="outline"
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            Register New Project
-          </Button>
-        </div>
-
-        {/* Project list */}
-        <div className="space-y-2 mb-6">
-          {loading ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-8 w-8 animate-spin mr-2" />
-              <span>Loading projects...</span>
-            </div>
-          ) : projects.length === 0 ? (
-            <Card className="border-muted/50 bg-muted/30 text-center p-6">
+          {/* Error display */}
+          {error && (
+            <Card className="border-destructive/50 bg-destructive/10 mb-4">
               <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground">
-                  No registered projects yet. Click "Register New Project" to add one.
-                </p>
+                <div className="flex items-center gap-2 text-destructive">
+                  <AlertCircle className="h-5 w-5" />
+                  <span>{error}</span>
+                </div>
               </CardContent>
             </Card>
-          ) : (
-            <div className="space-y-2">
-              {projects.map((project) => (
-                <div 
-                  key={project.id}
-                  className={`p-3 rounded-lg border cursor-pointer transition-colors ${
-                    selectedProjectId === project.id 
-                      ? 'border-primary bg-primary/10' 
-                      : 'border-input hover:bg-muted/50'
-                  }`}
-                  onClick={() => onSelectProject(project.id)}
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="font-medium">{project.name}</div>
-                      <div className="text-sm text-muted-foreground truncate" title={project.path}>
-                        {project.path}
+          )}
+
+          {/* Registration button */}
+          <div className="flex justify-end mb-4">
+            <Button 
+              size="sm" 
+              onClick={() => setShowRegistration(true)}
+              variant="outline"
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Register New Project
+            </Button>
+          </div>
+
+          {/* Project list */}
+          <div className="space-y-2 mb-6">
+            {loading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="h-8 w-8 animate-spin mr-2" />
+                <span>Loading projects...</span>
+              </div>
+            ) : projects.length === 0 ? (
+              <Card className="border-muted/50 bg-muted/30 text-center p-6">
+                <CardContent className="pt-6">
+                  <p className="text-sm text-muted-foreground">
+                    No registered projects yet. Click "Register New Project" to add one.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              <div className="space-y-2">
+                {projects.map((project) => (
+                  <div 
+                    key={project.id}
+                    className={`p-3 rounded-lg border cursor-pointer transition-colors ${
+                      selectedProjectId === project.id 
+                        ? 'border-primary bg-primary/10' 
+                        : 'border-input hover:bg-muted/50'
+                    }`}
+                    onClick={() => onSelectProject(project.id)}
+                  >
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1">
+                        <div className="font-medium">{project.name}</div>
+                        <div className="text-sm text-muted-foreground truncate" title={project.path}>
+                          {project.path}
+                        </div>
+                        {project.isDefault && (
+                          <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-primary/20 text-primary">
+                            Default
+                          </span>
+                        )}
                       </div>
-                      {project.isDefault && (
-                        <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-primary/20 text-primary">
-                          Default
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex gap-1 ml-4">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingProject(project);
-                          setEditName(project.name);
-                          setEditPath(project.path);
-                        }}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteConfirmId(project.id);
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
+                      <div className="flex gap-1 ml-4">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingProject(project);
+                            setEditName(project.name);
+                            setEditPath(project.path);
+                          }}
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteConfirmId(project.id);
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-        {/* Registration Dialog */}
-        <Dialog open={showRegistration} onOpenChange={(open) => {
-          setShowRegistration(open);
-          if (!open) {
-            setProjectName('');
-            setProjectPath('');
-            setRegistrationError(null);
-          }
+          {/* Project selection footer */}
+          <DialogFooter>
+            <Button 
+              variant="outline" 
+              onClick={() => setShowRegistration(true)}
+              disabled={loading}
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Register New Project
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Registration Dialog - OUTSIDE main dialog to avoid nesting */}
+      <Dialog open={showRegistration} onOpenChange={(open) => {
+        setShowRegistration(open);
+        if (!open) {
+          setProjectName('');
+          setProjectPath('');
+          setRegistrationError(null);
+        }
+      }}>
+        <DialogTrigger asChild>
+          <button type="button" className="hidden" aria-hidden />
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Register New Project</DialogTitle>
+            <DialogDescription>
+              Enter the project name and directory path. The path will be validated on the server.
+            </DialogDescription>
+          </DialogHeader>
+          
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="project-name">Project Name</Label>
+              <Input
+                id="project-name"
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                placeholder="My Project"
+                disabled={registering}
+              />
+            </div>
+            
+            <div className="space-y-2">
+              <Label htmlFor="project-path">Project Directory Path</Label>
+              <Input
+                id="project-path"
+                value={projectPath}
+                onChange={(e) => setProjectPath(e.target.value)}
+                placeholder="/path/to/project"
+                disabled={registering}
+              />
+              <p className="text-xs text-muted-foreground">
+                The path must exist and be a valid directory on the server.
+              </p>
+            </div>
+
+            {registrationError && (
+              <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
+                <div className="text-sm text-destructive font-medium">{registrationError}</div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button 
+              variant="outline" 
+              onClick={() => setShowRegistration(false)}
+              disabled={registering}
+            >
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleRegisterProject}
+              disabled={registering || !projectName.trim() || !projectPath.trim()}
+            >
+              {registering ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Registering...
+                </>
+              ) : (
+                'Register Project'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Dialog - OUTSIDE main dialog to avoid nesting */}
+      {editingProject && (
+        <Dialog open={!!editingProject} onOpenChange={(open) => {
+          if (!open) setEditingProject(null);
         }}>
-          <DialogTrigger asChild>
-            <button type="button" className="hidden" aria-hidden />
-          </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Register New Project</DialogTitle>
+              <DialogTitle>Edit Project</DialogTitle>
               <DialogDescription>
-                Enter the project name and directory path. The path will be validated on the server.
+                Update the project name or directory path.
               </DialogDescription>
             </DialogHeader>
             
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <Label htmlFor="project-name">Project Name</Label>
+                <Label htmlFor="edit-name">Project Name</Label>
                 <Input
-                  id="project-name"
-                  value={projectName}
-                  onChange={(e) => setProjectName(e.target.value)}
-                  placeholder="My Project"
-                  disabled={registering}
+                  id="edit-name"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  disabled={updating}
                 />
               </div>
               
               <div className="space-y-2">
-                <Label htmlFor="project-path">Project Directory Path</Label>
+                <Label htmlFor="edit-path">Project Directory Path</Label>
                 <Input
-                  id="project-path"
-                  value={projectPath}
-                  onChange={(e) => setProjectPath(e.target.value)}
-                  placeholder="/path/to/project"
-                  disabled={registering}
+                  id="edit-path"
+                  value={editPath}
+                  onChange={(e) => setEditPath(e.target.value)}
+                  disabled={updating}
                 />
                 <p className="text-xs text-muted-foreground">
-                  The path must exist and be a valid directory on the server.
+                  Only change this if you know the correct server path.
                 </p>
               </div>
 
-              {registrationError && (
+              {updateError && (
                 <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
-                  <div className="text-sm text-destructive font-medium">{registrationError}</div>
+                  <div className="text-sm text-destructive font-medium">{updateError}</div>
                 </div>
               )}
             </div>
@@ -321,138 +406,68 @@ export function ProjectRegistryDialog({
             <DialogFooter>
               <Button 
                 variant="outline" 
-                onClick={() => setShowRegistration(false)}
-                disabled={registering}
+                onClick={() => setEditingProject(null)}
+                disabled={updating}
               >
                 Cancel
               </Button>
               <Button 
-                onClick={handleRegisterProject}
-                disabled={registering || !projectName.trim() || !projectPath.trim()}
+                onClick={handleUpdateProject}
+                disabled={updating}
               >
-                {registering ? (
+                {updating ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Registering...
+                    Updating...
                   </>
                 ) : (
-                  'Register Project'
+                  'Save Changes'
                 )}
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
 
-        {/* Edit Dialog */}
-        {editingProject && (
-          <Dialog open={!!editingProject} onOpenChange={(open) => {
-            if (!open) setEditingProject(null);
-          }}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Edit Project</DialogTitle>
-                <DialogDescription>
-                  Update the project name or directory path.
-                </DialogDescription>
-              </DialogHeader>
-              
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label htmlFor="edit-name">Project Name</Label>
-                  <Input
-                    id="edit-name"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    disabled={updating}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="edit-path">Project Directory Path</Label>
-                  <Input
-                    id="edit-path"
-                    value={editPath}
-                    onChange={(e) => setEditPath(e.target.value)}
-                    disabled={updating}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Only change this if you know the correct server path.
-                  </p>
-                </div>
-
-                {updateError && (
-                  <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
-                    <div className="text-sm text-destructive font-medium">{updateError}</div>
-                  </div>
-                )}
+      {/* Delete Confirmation Dialog - OUTSIDE main dialog to avoid nesting */}
+      {deleteConfirmId && (
+        <Dialog open={!!deleteConfirmId} onOpenChange={(open) => {
+          if (!open) setDeleteConfirmId(null);
+        }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Delete Project</DialogTitle>
+              <DialogDescription>
+                Are you sure you want to delete this project?
+              </DialogDescription>
+            </DialogHeader>
+            
+            {selectedProject && (
+              <div className="py-4">
+                <p className="text-sm text-muted-foreground">
+                  <strong>{selectedProject.name}</strong> ({selectedProject.path})
+                </p>
               </div>
+            )}
 
-              <DialogFooter>
-                <Button 
-                  variant="outline" 
-                  onClick={() => setEditingProject(null)}
-                  disabled={updating}
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  onClick={handleUpdateProject}
-                  disabled={updating}
-                >
-                  {updating ? (
-                    <>
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      Updating...
-                    </>
-                  ) : (
-                    'Save Changes'
-                  )}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
-
-        {/* Delete Confirmation */}
-        {deleteConfirmId && (
-          <Dialog open={!!deleteConfirmId} onOpenChange={(open) => {
-            if (!open) setDeleteConfirmId(null);
-          }}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Delete Project</DialogTitle>
-                <DialogDescription>
-                  Are you sure you want to delete this project?
-                </DialogDescription>
-              </DialogHeader>
-              
-              {selectedProject && (
-                <div className="py-4">
-                  <p className="text-sm text-muted-foreground">
-                    <strong>{selectedProject.name}</strong> ({selectedProject.path})
-                  </p>
-                </div>
-              )}
-
-              <DialogFooter>
-                <Button 
-                  variant="outline" 
-                  onClick={() => setDeleteConfirmId(null)}
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  variant="destructive" 
-                  onClick={handleDeleteProject}
-                >
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Delete Project
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
-      </DialogContent>
-    </Dialog>
+            <DialogFooter>
+              <Button 
+                variant="outline" 
+                onClick={() => setDeleteConfirmId(null)}
+              >
+                Cancel
+              </Button>
+              <Button 
+                variant="destructive" 
+                onClick={handleDeleteProject}
+              >
+                <Trash2 className="h-4 w-4 mr-2" />
+                Delete Project
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   );
 }
