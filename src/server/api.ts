@@ -880,6 +880,239 @@ export async function createApiServer(
     }
   });
 
+  // Project management endpoints
+
+  server.get("/api/projects", async (_request, reply) => {
+    try {
+      const projectsStmt = db.prepare(`
+        SELECT id, name, path, is_default, created_at, updated_at 
+        FROM projects 
+        ORDER BY is_default DESC, name ASC
+      `);
+      const rows = projectsStmt.all() as unknown as Array<{
+        id: string;
+        name: string;
+        path: string;
+        is_default: number;
+        created_at: number;
+        updated_at: number;
+      }>;
+
+      return reply.send(
+        rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          path: row.path,
+          isDefault: Boolean(row.is_default),
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        })),
+      );
+    } catch (err) {
+      console.error("[API] Error listing projects:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: string; path: string } }>, reply) => {
+    try {
+      const { name, path } = request.body;
+
+      if (!name || !path) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "Project name and path are required",
+        });
+      }
+
+      // Validate path exists and is a directory
+      try {
+        const stat = fs.statSync(path);
+        if (!stat.isDirectory()) {
+          return reply.status(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: `Path "${path}" is not a valid directory`,
+          });
+        }
+
+        // Normalize the path to prevent traversal issues
+        const normalizedPath = path.normalize();
+        const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
+
+        // Security check: ensure the path doesn't escape intended directory
+        if (!resolvedPath.startsWith(path.dirname(dbPath))) {
+          return reply.status(403).send({
+            statusCode: 403,
+            error: "Forbidden",
+            message: "Invalid path - potential path traversal detected",
+          });
+        }
+
+        // Check for duplicate
+        const existing = db.prepare("SELECT id FROM projects WHERE path = ?").get(normalizedPath);
+        if (existing) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: `Project with path "${normalizedPath}" already exists`,
+          });
+        }
+
+        const now = Date.now();
+        db.prepare(`INSERT INTO projects (id, name, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(
+          `proj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          name,
+          normalizedPath,
+          now,
+          now,
+        );
+
+        return reply.status(201).send({
+          id: `proj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          name,
+          path: normalizedPath,
+          isDefault: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+      } catch (err) {
+        console.error("[API] Error registering project:", err instanceof Error ? err.message : String(err));
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } catch (err) {
+      console.error("[API] Error handling project registration:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.delete("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      // Check if any workflows use this project
+      const usage = db.prepare("SELECT COUNT(*) as count FROM workflows WHERE project_directory = ?").get(request.params.id);
+      if (usage && Number(usage.count) > 0) {
+        return reply.status(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: `Cannot delete project "${request.params.id}" - it is referenced by existing workflows`,
+        });
+      }
+
+      const deleted = db.prepare("DELETE FROM projects WHERE id = ?").run(request.params.id);
+      if (deleted.changes === 0) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Project ${request.params.id} not found`,
+        });
+      }
+
+      return reply.status(204).send();
+    } catch (err) {
+      console.error("[API] Error deleting project:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.put("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: { name?: string; path?: string } }>, reply) => {
+    try {
+      const { name, path } = request.body;
+
+      // Get existing project
+      const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as any;
+      if (!existing) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Project ${request.params.id} not found`,
+        });
+      }
+
+      // Validate new path if provided
+      if (path) {
+        try {
+          const stat = fs.statSync(path);
+          if (!stat.isDirectory()) {
+            return reply.status(400).send({
+              statusCode: 400,
+              error: "Bad Request",
+              message: `Path "${path}" is not a valid directory`,
+            });
+          }
+
+          const normalizedPath = path.normalize();
+          const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
+
+          if (!resolvedPath.startsWith(path.dirname(dbPath))) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: "Forbidden",
+              message: "Invalid path - potential path traversal detected",
+            });
+          }
+
+          // Check for duplicate (excluding current path)
+          const existingPath = db.prepare("SELECT id FROM projects WHERE path = ? AND id != ?").get(normalizedPath, request.params.id);
+          if (existingPath) {
+            return reply.status(409).send({
+              statusCode: 409,
+              error: "Conflict",
+              message: `Project with path "${normalizedPath}" already exists`,
+            });
+          }
+        } catch (err) {
+          console.error("[API] Error validating project path:", err instanceof Error ? err.message : String(err));
+          return reply.status(500).send({
+            statusCode: 500,
+            error: "Internal Server Error",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      const now = Date.now();
+      db.prepare(`UPDATE projects SET name = ?, path = ?, updated_at = ? WHERE id = ?`).run(
+        name ?? existing.name,
+        path ?? existing.path,
+        now,
+        request.params.id,
+      );
+
+      return reply.send({
+        id: request.params.id,
+        name: name ?? existing.name,
+        path: path ?? existing.path,
+        isDefault: Boolean(existing.is_default),
+        createdAt: existing.created_at,
+        updatedAt: now,
+      });
+    } catch (err) {
+      console.error("[API] Error updating project:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
   // Workflow Execution endpoints
 
   server.get("/api/workflows/:id/executions", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
