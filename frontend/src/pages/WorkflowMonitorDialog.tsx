@@ -62,16 +62,6 @@ export function WorkflowMonitorDialog({
               <TabsTrigger value="timeline">Timeline</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
             </TabsList>
-          </Tabs>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto pt-4 pb-2">
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="mt-4">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="timeline">Timeline</TabsTrigger>
-              <TabsTrigger value="activity">Activity</TabsTrigger>
-            </TabsList>
             <TabsContent value="overview" className="space-y-4 mt-2">
               {!latestExec ? (
                 <div className="text-center py-12 text-muted-foreground">
