@@ -49,7 +49,8 @@ export function WorkflowPage() {
   // Stage form state
   const [newStageName, setNewStageName] = useState('');
   const [newStageInstructions, setNewStageInstructions] = useState('');
-  const [selectedAgentForStage, setSelectedAgentForStage] = useState<string>('');
+  // Per-stage agent assignment state: stage.id -> agent id or empty string
+  const [stageAgents, setStageAgents] = useState<Record<string, string>>({});
 
   // Execution state, keyed by workflow id
   const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
@@ -312,7 +313,13 @@ export function WorkflowPage() {
       setNewStageName('');
     }
     setNewStageInstructions(workflow.stages[0]?.instructions || '');
-    setSelectedAgentForStage(workflow.stages[0]?.agentAssignments?.[0] || '');
+    // Initialize per-stage agent assignments
+    const agentsMap: Record<string, string> = {};
+    workflow.stages.forEach(stage => {
+      const agent = stage.agentAssignments?.[0] || '';
+      agentsMap[stage.id] = agent;
+    });
+    setStageAgents(agentsMap);
     
     // Find and select the project associated with this workflow
     const project = projects.find(p => p.path === workflow.projectDirectory);
@@ -357,7 +364,6 @@ export function WorkflowPage() {
       setEditingWorkflow(null);
       setNewStageName('');
       setNewStageInstructions('');
-      setSelectedAgentForStage('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update workflow');
     } finally {
@@ -419,7 +425,7 @@ export function WorkflowPage() {
       name: newStageName.trim() || defaultName,
       description: '',
       instructions: newStageInstructions,
-      agentAssignments: selectedAgentForStage ? [selectedAgentForStage] : [],
+      agentAssignments: [], // New stages start with no agent; user selects during edit
       conditions: {},
       order: maxOrder + 1,
     });
@@ -427,7 +433,6 @@ export function WorkflowPage() {
     setEditingWorkflow({ ...editingWorkflow, stages });
     setNewStageName('');
     setNewStageInstructions('');
-    setSelectedAgentForStage('');
   };
 
   const handleRemoveStage = (index: number) => {
@@ -798,7 +803,7 @@ export function WorkflowPage() {
                 setEditingWorkflow(null);
                 setNewStageName('');
                 setNewStageInstructions('');
-                setSelectedAgentForStage('');
+
               }}>
                 <X className="h-4 w-4" />
               </Button>
@@ -894,10 +899,11 @@ export function WorkflowPage() {
                             <Label>Agent Assignment</Label>
                             <select
                               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                              value={selectedAgentForStage}
+                              value={stageAgents[stage.id] || ''}
                               onChange={(e) => {
-                                setSelectedAgentForStage(e.target.value);
-                                handleUpdateStage(index, 'agentAssignments', e.target.value ? [e.target.value] : []);
+                                const newAgent = e.target.value;
+                                setStageAgents(prev => ({ ...prev, [stage.id]: newAgent }));
+                                handleUpdateStage(index, 'agentAssignments', newAgent ? [newAgent] : []);
                               }}
                             >
                               <option value="">No agent assigned</option>
@@ -930,7 +936,7 @@ export function WorkflowPage() {
                   setEditingWorkflow(null);
                   setNewStageName('');
                   setNewStageInstructions('');
-                  setSelectedAgentForStage('');
+  
                   setSelectedProjectId(null);
                 }}>
                   Cancel
