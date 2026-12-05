@@ -66,62 +66,69 @@ export function WorkflowMonitorDialog({
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto pt-4 pb-2">
-          <TabsContent value="overview" className="space-y-4">
-            {!latestExec ? (
-              <div className="text-center py-12 text-muted-foreground">
-                <Play className="h-12 w-12 mx-auto mb-4 opacity-30" />
-                <h3 className="text-lg font-medium mb-2">No Active Execution</h3>
-                <p className="text-sm">Start a workflow execution to see real-time monitoring.</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="rounded-lg border bg-card p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="font-medium">Execution {latestExec.id.slice(0, 8)}...</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Workflow: {workflowId.slice(0, 8)}...
-                      </p>
+          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="mt-4">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="timeline">Timeline</TabsTrigger>
+              <TabsTrigger value="activity">Activity</TabsTrigger>
+            </TabsList>
+            <TabsContent value="overview" className="space-y-4 mt-2">
+              {!latestExec ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  <Play className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                  <h3 className="text-lg font-medium mb-2">No Active Execution</h3>
+                  <p className="text-sm">Start a workflow execution to see real-time monitoring.</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="rounded-lg border bg-card p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-medium">Execution {latestExec.id.slice(0, 8)}...</h4>
+                        <p className="text-xs text-muted-foreground">
+                          Workflow: {workflowId.slice(0, 8)}...
+                        </p>
+                      </div>
+                      <span className={`px-2 py-1 rounded-full text-xs ${
+                        latestExec.status === 'running' ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400' :
+                        latestExec.status === 'completed' ? 'bg-green-500/20 text-green-600 dark:text-green-400' :
+                        latestExec.status === 'failed' ? 'bg-red-500/20 text-red-600 dark:text-red-400' :
+                        'bg-gray-500/20 text-gray-600 dark:text-gray-400'
+                      }`}>
+                        {latestExec.status}
+                      </span>
                     </div>
-                    <span className={`px-2 py-1 rounded-full text-xs ${
-                      latestExec.status === 'running' ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400' :
-                      latestExec.status === 'completed' ? 'bg-green-500/20 text-green-600 dark:text-green-400' :
-                      latestExec.status === 'failed' ? 'bg-red-500/20 text-red-600 dark:text-red-400' :
-                      'bg-gray-500/20 text-gray-600 dark:text-gray-400'
-                    }`}>
-                      {latestExec.status}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div>
-                      <span className="text-muted-foreground">Stages:</span>{' '}
-                      {latestExec.currentStage + 1}/{latestExec.totalStages}
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Started:</span>{' '}
-                      {latestExec.startedAt ? new Date(latestExec.startedAt).toLocaleString() : '-'}
+                    <div className="grid grid-cols-2 gap-2 text-sm">
+                      <div>
+                        <span className="text-muted-foreground">Stages:</span>{' '}
+                        {latestExec.currentStage + 1}/{latestExec.totalStages}
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Started:</span>{' '}
+                        {latestExec.startedAt ? new Date(latestExec.startedAt).toLocaleString() : '-'}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
-          </TabsContent>
+              )}
+            </TabsContent>
 
-          <TabsContent value="timeline" className="space-y-4">
-            <StageTimeline executionId={executionId || ''} workflowId={workflowId} />
-          </TabsContent>
+            <TabsContent value="timeline" className="space-y-4 mt-2">
+              <StageTimeline executionId={executionId || ''} workflowId={workflowId} />
+            </TabsContent>
 
-          <TabsContent value="activity" className="space-y-4">
-            {executionId ? (
-              <ActivityMonitor executionId={executionId} workflowId={workflowId} />
-            ) : (
-              <div className="text-center py-12 text-muted-foreground">
-                <Terminal className="h-12 w-12 mx-auto mb-4 opacity-30" />
-                <h3 className="text-lg font-medium mb-2">No Activity Available</h3>
-                <p className="text-sm">Start a workflow execution to see agent activity.</p>
-              </div>
-            )}
-          </TabsContent>
+            <TabsContent value="activity" className="space-y-4 mt-2">
+              {executionId ? (
+                <ActivityMonitor executionId={executionId} workflowId={workflowId} />
+              ) : (
+                <div className="text-center py-12 text-muted-foreground">
+                  <Terminal className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                  <h3 className="text-lg font-medium mb-2">No Activity Available</h3>
+                  <p className="text-sm">Start a workflow execution to see agent activity.</p>
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
         </div>
 
         <DialogFooter className="flex-shrink-0 pt-2">

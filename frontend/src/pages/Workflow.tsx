@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
-import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2 } from 'lucide-react';
+import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, Eye } from 'lucide-react';
 import { api } from '../api/client';
 import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
@@ -701,6 +701,10 @@ export function WorkflowPage() {
                       <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(workflow.id)} className="text-destructive hover:text-destructive">
                         <Trash2 className="h-4 w-4 mr-1" />
                         Delete
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => setMonitorWorkflowId(workflow.id)}>
+                        <Eye className="h-4 w-4 mr-1" />
+                        Monitor
                       </Button>
                     </div>
                   </div>
