@@ -113,6 +113,52 @@ export interface WorkflowExecution {
   stages: WorkflowExecutionStage[];
 }
 
+export type WorkflowActivityKind =
+  | 'stage.started'
+  | 'stage.completed'
+  | 'stage.failed'
+  | 'step.started'
+  | 'step.completed'
+  | 'text.delta'
+  | 'text.completed'
+  | 'tool.started'
+  | 'tool.completed'
+  | 'tool.failed'
+  | 'status';
+
+export interface WorkflowActivityPayload {
+  stageName?: string;
+  agentId?: string;
+  taskId?: string;
+  step?: number;
+  finish?: string;
+  tokens?: {
+    input?: number;
+    output?: number;
+    reasoning?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
+  text?: string;
+  tool?: string;
+  toolCallId?: string;
+  durationMs?: number;
+  status?: string;
+  attempt?: number;
+  error?: string;
+}
+
+export interface WorkflowActivity {
+  id: string;
+  executionId: string;
+  stageIndex: number;
+  kind: WorkflowActivityKind;
+  timestamp: number;
+  /** Monotonic persistence order; absent on live-only events. */
+  sequence?: number;
+  payload: WorkflowActivityPayload;
+}
+
 export interface Project {
   id: string;
   name: string;

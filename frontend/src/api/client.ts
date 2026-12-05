@@ -6,6 +6,7 @@ import type {
   PaginatedList,
   Agent,
   WorkflowExecution,
+  WorkflowActivity,
   Project,
   DirectorySelection,
 } from './types';
@@ -54,7 +55,26 @@ async function request<T>(
     throw new ApiError(errorData);
   }
 
-  return response.json();
+  // Successful DELETE endpoints (tasks, projects, workflows) return
+  // `204 No Content`. Parsing that empty body as JSON throws and makes a
+  // successful deletion look like a failure, so only parse real JSON bodies.
+  if (response.status === 204 || response.status === 205) {
+    return undefined as T;
+  }
+
+  const body = await response.text();
+  if (body.length === 0) {
+    return undefined as T;
+  }
+
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    throw new ApiError({
+      message: 'The server returned an invalid JSON response',
+      statusCode: response.status,
+    });
+  }
 }
 
 export class ApiError extends Error {
@@ -162,6 +182,17 @@ export const api = {
     get: async (workflowId: string, executionId: string): Promise<WorkflowExecution> => {
       return request<WorkflowExecution>(
         `/workflows/${encodeURIComponent(workflowId)}/executions/${encodeURIComponent(executionId)}`,
+      );
+    },
+
+    activity: async (
+      workflowId: string,
+      executionId: string,
+      params?: { limit?: number },
+    ): Promise<WorkflowActivity[]> => {
+      return request<WorkflowActivity[]>(
+        `/workflows/${encodeURIComponent(workflowId)}/executions/${encodeURIComponent(executionId)}/activity`,
+        { params },
       );
     },
 

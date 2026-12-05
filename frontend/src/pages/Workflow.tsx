@@ -10,6 +10,7 @@ import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Pl
 import { api } from '../api/client';
 import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
+import { WorkflowMonitorDialog } from './WorkflowMonitorDialog';
 
 function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
   switch (status) {
@@ -53,6 +54,10 @@ export function WorkflowPage() {
   // Execution state, keyed by workflow id
   const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
   const [startingWorkflows, setStartingWorkflows] = useState<Set<string>>(new Set());
+  
+  // Monitor dialog state per workflow
+  const [monitorWorkflowId, setMonitorWorkflowId] = useState<string | null>(null);
+  const [latestExecutions, setLatestExecutions] = useState<Record<string, WorkflowExecution>>({});
 
   useEffect(() => {
     loadWorkflows();
@@ -135,6 +140,29 @@ export function WorkflowPage() {
       cancelled = true;
     };
   }, [workflows]);
+
+  // Fetch latest execution when monitor dialog opens
+  useEffect(() => {
+    if (!monitorWorkflowId) return;
+    
+    const fetchLatest = async () => {
+      try {
+        const executions = await api.workflowExecutions.list(monitorWorkflowId);
+        const sorted = [...executions].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+        setLatestExecutions(prev => ({
+          ...prev,
+          [monitorWorkflowId]: sorted[sorted.length - 1] || null
+        }));
+      } catch {
+        // Ignore errors
+      }
+    };
+
+    void fetchLatest();
+    return () => {
+      setMonitorWorkflowId(null);
+    };
+  }, [monitorWorkflowId]);
 
   const runningExecutionKey = Object.entries(executionStates)
     .filter(([, execution]) => execution.status === 'running')
@@ -938,7 +966,17 @@ export function WorkflowPage() {
         </div>
       )}
 
-      {/* Duplicate Confirmation Modal */}
+      {/* Monitor Dialog */}
+      {monitorWorkflowId && (
+        <WorkflowMonitorDialog
+          open={true}
+          onOpenChange={(open) => open ? null : setMonitorWorkflowId(null)}
+          executionId={latestExecutions[monitorWorkflowId]?.id || null}
+          workflowId={monitorWorkflowId}
+        />
+      )}
+
+       {/* Duplicate Confirmation Modal */}
       {duplicateConfirmId && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <Card className="w-full max-w-md">

@@ -1,7 +1,7 @@
 import { createOpencodeClient, type Agent, type OpencodeClient } from "@opencode-ai/sdk";
 import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
 
-import type { OpenCodePromptResult } from "./opencode.ts";
+import type { OpenCodeActivity, OpenCodePromptResult } from "./opencode.ts";
 
 /** Map v1 SDK Agent to AgentDescriptor. */
 function mapV1Agent(v1Agent: Agent): import("./agent-catalog.ts").AgentDescriptor {
@@ -88,6 +88,8 @@ export interface V1PromptInput {
   model: { providerID: string; modelID: string };
   agent?: string;
   tools?: Record<string, boolean>;
+  /** Observational side channel; never affects the prompt result. */
+  onActivity?: (activity: OpenCodeActivity) => void;
 }
 
 export interface V1ServerOptions extends ServerOptions {
@@ -188,6 +190,75 @@ export function v1ReplyText(parts: unknown[]): string {
   return texts.join(" ").trim();
 }
 
+/**
+ * Emit the privacy-safe activity the final v1 parts prove happened.
+ *
+ * The v1 wire protocol has no live tool stream, so this runs once the turn is
+ * complete. Reasoning text and tool input/output stay out of the feed.
+ */
+function emitV1PartActivity(
+  parts: unknown[],
+  onActivity: ((activity: OpenCodeActivity) => void) | undefined,
+): void {
+  if (onActivity === undefined) return;
+  const emit = (activity: OpenCodeActivity): void => {
+    try {
+      onActivity(activity);
+    } catch {
+      // activity is observational: never break the prompt
+    }
+  };
+  const seenTools = new Set<string>();
+  let stepCount = 0;
+  for (const part of parts) {
+    const p = part as {
+      type?: unknown;
+      id?: unknown;
+      callID?: unknown;
+      tool?: unknown;
+      reason?: unknown;
+      state?: { status?: unknown; time?: { start?: unknown; end?: unknown } };
+    };
+    if (p.type === "step-start") {
+      stepCount += 1;
+      emit({ type: "step.started", step: stepCount });
+      continue;
+    }
+    if (p.type === "step-finish") {
+      emit({
+        type: "step.completed",
+        step: stepCount > 0 ? stepCount : undefined,
+        finish: typeof p.reason === "string" ? p.reason.slice(0, 80) : undefined,
+      });
+      continue;
+    }
+    if (p.type !== "tool") continue;
+    const callId =
+      typeof p.callID === "string" && p.callID.length > 0
+        ? p.callID
+        : typeof p.id === "string" && p.id.length > 0
+          ? p.id
+          : undefined;
+    const tool = typeof p.tool === "string" && p.tool.length > 0 ? p.tool : "unknown";
+    const identity = callId ?? `tool:${tool}`;
+    if (seenTools.has(identity)) continue;
+    seenTools.add(identity);
+    const status = p.state?.status;
+    const start = typeof p.state?.time?.start === "number" ? p.state.time.start : undefined;
+    const end = typeof p.state?.time?.end === "number" ? p.state.time.end : undefined;
+    const durationMs =
+      start !== undefined && end !== undefined && end >= start ? end - start : undefined;
+    if (status === "completed") {
+      emit({ type: "tool.completed", tool, toolCallId: callId, durationMs });
+    } else if (status === "error") {
+      emit({ type: "tool.failed", tool, toolCallId: callId, durationMs });
+    } else {
+      emit({ type: "tool.started", tool, toolCallId: callId });
+    }
+  }
+  emit({ type: "text.completed" });
+}
+
 async function v1Prompt(client: OpencodeClient, input: V1PromptInput): Promise<OpenCodePromptResult> {
   const text = [
     `Task: ${input.title}`,
@@ -262,6 +333,7 @@ async function v1Prompt(client: OpencodeClient, input: V1PromptInput): Promise<O
     }
     const parts = assistant.parts ?? [];
     const info = assistant.info as { finish?: string; role?: string };
+    emitV1PartActivity(parts, input.onActivity);
     return {
       sessionId: input.sessionId,
       finish: String(info.finish ?? "unknown"),

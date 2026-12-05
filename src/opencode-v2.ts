@@ -8,7 +8,7 @@ import {
 } from "@opencode/client";
 import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
 
-import type { OpenCodePromptResult, TurnStats } from "./opencode.ts";
+import type { OpenCodeActivity, OpenCodePromptResult, TurnStats } from "./opencode.ts";
 import type { AgentDescriptor } from "./agent-catalog.ts";
 import { UnknownAgentError, CatalogUnavailableError } from "./errors.ts";
 import { isAgentNotFoundError } from "@opencode/client";
@@ -177,6 +177,7 @@ export interface V2PromptInput {
   title: string;
   description: string;
   projectDirectory: string;
+  onActivity?: (activity: OpenCodeActivity) => void;
 }
 
 export interface V2ServerOptions extends ServerOptions {
@@ -623,6 +624,204 @@ function createTurnStatsCollector(sessionId: string): TurnStatsCollector {
   };
 }
 
+type ActivityTokens = NonNullable<
+  Extract<OpenCodeActivity, { type: "step.completed" }>["tokens"]
+>;
+
+/** Per-step token fields, validated independently; never summed with aggregates. */
+function activityTokens(raw: unknown): ActivityTokens | undefined {
+  if (!isRecord(raw)) return undefined;
+  const cache = isRecord(raw.cache) ? raw.cache : {};
+  const tokens: {
+    input?: number;
+    output?: number;
+    reasoning?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  } = {};
+  const fields: Array<["input" | "output" | "reasoning" | "cacheRead" | "cacheWrite", unknown]> = [
+    ["input", raw.input],
+    ["output", raw.output],
+    ["reasoning", raw.reasoning],
+    ["cacheRead", cache.read],
+    ["cacheWrite", cache.write],
+  ];
+  for (const [key, value] of fields) {
+    const number = asCount(value);
+    if (number !== undefined) tokens[key] = number;
+  }
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
+}
+
+export interface V2ActivityObserver {
+  /** Feed one raw SSE event; malformed input is ignored. */
+  observe(rawEvent: unknown): void;
+  /** Emit the end-of-text marker exactly once for the turn. */
+  complete(): void;
+}
+
+/**
+ * Normalize the v2 SSE stream into privacy-safe activity events.
+ *
+ * Canonical sources are the durable parts the prompt already receives:
+ * `step-start` / `step-finish` / `tool` parts, plus `session.text.delta`.
+ * Reasoning events and tool input/output are never forwarded. Dedupe by part
+ * identity so an incrementally updated part is reported once per transition.
+ */
+export function createV2ActivityObserver(
+  onActivity: ((activity: OpenCodeActivity) => void) | undefined,
+): V2ActivityObserver {
+  const state = {
+    stepPartIds: new Set<string>(),
+    finishPartIds: new Set<string>(),
+    textEndedIds: new Set<string>(),
+    toolStatusById: new Map<string, string>(),
+    stepCount: 0,
+    lastRetry: 0,
+    errorReported: false,
+    textCompleted: false,
+  };
+
+  const emit = (activity: OpenCodeActivity): void => {
+    if (onActivity === undefined) return;
+    try {
+      onActivity(activity);
+    } catch {
+      // activity is observational: never break the prompt
+    }
+  };
+
+  return {
+    observe(rawEvent: unknown): void {
+      try {
+    if (!isRecord(rawEvent)) return;
+    const type = rawEvent.type;
+    if (typeof type !== "string") return;
+    const data = isRecord(rawEvent.data) ? rawEvent.data : {};
+
+    if (type === "message.part.updated") {
+      const part = data.part;
+      if (!isRecord(part)) return;
+      if (part.type === "step-start") {
+        const id = typeof part.id === "string" && part.id.length > 0 ? part.id : undefined;
+        if (id !== undefined && state.stepPartIds.has(id)) return;
+        if (id !== undefined) state.stepPartIds.add(id);
+        state.stepCount += 1;
+        emit({ type: "step.started", step: state.stepCount });
+        return;
+      }
+      if (part.type === "step-finish") {
+        const id = typeof part.id === "string" && part.id.length > 0 ? part.id : undefined;
+        if (id !== undefined && state.finishPartIds.has(id)) return;
+        if (id !== undefined) state.finishPartIds.add(id);
+        emit({
+          type: "step.completed",
+          step: state.stepCount > 0 ? state.stepCount : undefined,
+          finish: typeof part.reason === "string" ? part.reason.slice(0, 80) : undefined,
+          tokens: activityTokens(part.tokens),
+        });
+        return;
+      }
+      if (part.type === "tool") {
+        const callId =
+          typeof part.callID === "string" && part.callID.length > 0
+            ? part.callID
+            : typeof part.id === "string" && part.id.length > 0
+              ? part.id
+              : undefined;
+        const tool = typeof part.tool === "string" && part.tool.length > 0 ? part.tool : "unknown";
+        const toolState = isRecord(part.state) ? part.state : {};
+        const status = typeof toolState.status === "string" ? toolState.status : "unknown";
+        const identity = callId ?? `tool:${tool}`;
+        const previous = state.toolStatusById.get(identity);
+        const time = isRecord(toolState.time) ? toolState.time : {};
+        const start = asCount(time.start);
+        const end = asCount(time.end);
+        const durationMs =
+          start !== undefined && end !== undefined && end >= start ? end - start : undefined;
+
+        if (status === "completed") {
+          if (previous === "completed") return;
+          state.toolStatusById.set(identity, status);
+          emit({ type: "tool.completed", tool, toolCallId: callId, durationMs });
+          return;
+        }
+        if (status === "error") {
+          if (previous === "error") return;
+          state.toolStatusById.set(identity, status);
+          emit({ type: "tool.failed", tool, toolCallId: callId, durationMs });
+          return;
+        }
+        // pending / running: report the call once, when first observed.
+        if (previous !== undefined) return;
+        state.toolStatusById.set(identity, status);
+        emit({ type: "tool.started", tool, toolCallId: callId });
+      }
+      return;
+    }
+
+    if (type === "session.text.delta") {
+      const delta = data.delta;
+      if (typeof delta !== "string" || delta.length === 0) return;
+      emit({ type: "text.delta", text: delta });
+      return;
+    }
+
+    if (type === "session.text.ended") {
+      const messageId = typeof data.assistantMessageID === "string" ? data.assistantMessageID : "";
+      const ordinal = asCount(data.ordinal);
+      const identity = `${messageId}:${ordinal ?? ""}`;
+      if (state.textEndedIds.has(identity)) return;
+      state.textEndedIds.add(identity);
+      state.textCompleted = true;
+      emit({ type: "text.completed" });
+      return;
+    }
+
+    if (type === "session.status") {
+      const status = data.status;
+      if (isRecord(status)) {
+        const attempt = asCount(status.attempt);
+        if (attempt !== undefined && attempt > state.lastRetry) {
+          state.lastRetry = attempt;
+          emit({ type: "status", status: "retry", attempt });
+        }
+      }
+      return;
+    }
+
+    if (type === "session.retry.scheduled") {
+      const attempt = asCount(data.attempt);
+      if (attempt !== undefined && attempt > state.lastRetry) {
+        state.lastRetry = attempt;
+        emit({ type: "status", status: "retry", attempt });
+      }
+      return;
+    }
+
+    if (type === "session.error" || type === "session.execution.failed") {
+      if (state.errorReported) return;
+      state.errorReported = true;
+      emit({ type: "status", status: "error" });
+      return;
+    }
+
+    if (type === "session.execution.interrupted") {
+      emit({ type: "status", status: "interrupted" });
+    }
+    // Reasoning, tool input/output, and every other event are ignored.
+      } catch {
+        // activity is observational: malformed events never break the prompt
+      }
+    },
+    complete(): void {
+      if (state.textCompleted) return;
+      state.textCompleted = true;
+      emit({ type: "text.completed" });
+    },
+  };
+}
+
 async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2PromptInput): Promise<OpenCodePromptResult> {
   const text = [
     `Task: ${input.title}`,
@@ -642,6 +841,7 @@ async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2Promp
   // receives — no extra request. The collector lives in THIS scope (not the
   // consumer task's) so the snapshot can still be attached after an error.
   const stats = createTurnStatsCollector(input.sessionId);
+  const activity = createV2ActivityObserver(input.onActivity);
 
   // The consumer is awaited directly inside the try block below: its
   // rejection is either propagated as a genuine error or wrapped, never left
@@ -661,6 +861,7 @@ async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2Promp
       // statistics first, so the terminal event itself is recorded too;
       // observe() is defensive and never throws
       stats.observe(rawEvent);
+      activity.observe(rawEvent);
       if (event.type === "session.error" || event.type === "session.execution.failed") {
         streamErrorMessage = JSON.stringify(event.data ?? {}).slice(0, 400);
         break;
@@ -686,6 +887,10 @@ async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2Promp
           : `opencode prompt returned no terminal event (session ${input.sessionId})`,
       );
     }
+
+    // The turn is complete; make sure the activity feed gets an end-of-text
+    // marker even when the server never sent `session.text.ended`.
+    activity.complete();
 
     // Reading the final assistant message is part of the same prompt
     // operation. The list MUST be requested in chronological order explicitly:

@@ -1,7 +1,7 @@
 import type { Task } from "./types.ts";
 import type { TaskStore } from "./store.ts";
 import type { DatabaseSync } from "node:sqlite";
-import type { OpenCodeAdapter } from "./opencode.ts";
+import type { OpenCodeAdapter, OpenCodeActivity } from "./opencode.ts";
 import type { LifecycleLogger } from "./lifecycle.ts";
 import { claimTask, claimTaskById } from "./queue.ts";
 import type { CoordinatorAuthority } from "./locks.ts";
@@ -36,6 +36,11 @@ export interface ExecutionOptions {
   lifecycle?: LifecycleLogger;
   /** Optional agent ID for this execution. Defaults to undefined. */
   agent?: string;
+  /**
+   * Optional privacy-safe activity observer forwarded to the adapter. Used by
+   * workflow monitoring; never affects execution behaviour.
+   */
+  onActivity?: (activity: OpenCodeActivity) => void;
   /**
    * Force creation of a brand-new session before executing the prompt.
    * When true, calls adapter.beginSession(options.agent) after the task
@@ -174,6 +179,7 @@ async function executeClaimedTask(
       description: task.description,
       directory: options.directory,
       agent: options.agent,
+      onActivity: options.onActivity,
     });
 
     // Set up timeout - reject through the awaited chain, never throw from the

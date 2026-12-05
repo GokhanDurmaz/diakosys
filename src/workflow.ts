@@ -4,6 +4,7 @@ import { resolveConfig } from "./config.ts";
 import { withWriteTx } from "./tx.ts";
 import { validateAssignments } from "./agent-catalog.ts";
 import type { WorkflowValidationOptions } from "./agent-catalog.ts";
+import { createWorkflowActivityTable } from "./workflow-activity.ts";
 
 /**
  * Workflow definition for agent orchestration.
@@ -517,6 +518,10 @@ export function createExecutionTables(db: DatabaseSync): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_exec ON execution_stages(execution_id, stage_index)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_stage_tasks_exec ON workflow_stage_tasks(execution_id, stage_index)`);
+
+  // Activity is persisted per execution and cascades with it. The helper is
+  // idempotent, so existing databases gain the table without data loss.
+  createWorkflowActivityTable(db);
 }
 
 /** Add a column only when it is missing; `table` and `ddl` are internal constants. */

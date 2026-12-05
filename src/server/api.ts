@@ -40,6 +40,7 @@ import {
   listExecutionsForWorkflow,
   cancelExecution,
 } from "../workflow.ts";
+import { listWorkflowActivity } from "../workflow-activity.ts";
 import {
   CoordinatorUnavailableError,
   WorkflowExecutionLauncher,
@@ -899,13 +900,41 @@ export async function createApiServer(
 
   server.delete("/api/workflows/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     try {
-      const deleted = deleteWorkflow(db, request.params.id);
+      const workflowId = request.params.id;
+
+      // Refuse deletion while an execution is live. Cascading the execution
+      // rows away mid-run would orphan the adapter process and lose the only
+      // record of what is running. Historical executions still cascade exactly
+      // as before once they are terminal.
+      const running = db
+        .prepare(`SELECT id FROM workflow_executions WHERE workflow_id = ? AND status = 'running'`)
+        .all(workflowId) as { id: string }[];
+      const busy = new Set(running.map((row) => row.id));
+      if (launcherPromise !== null) {
+        const launcher = await launcherPromise;
+        for (const executionId of launcher.listInFlight()) {
+          const row = db
+            .prepare(`SELECT 1 AS present FROM workflow_executions WHERE id = ? AND workflow_id = ?`)
+            .get(executionId, workflowId) as { present?: number } | undefined;
+          if (row !== undefined) busy.add(executionId);
+        }
+      }
+      if (busy.size > 0) {
+        return reply.status(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: `Workflow ${workflowId} has a running execution; cancel it before deleting the workflow`,
+          executionIds: [...busy],
+        });
+      }
+
+      const deleted = deleteWorkflow(db, workflowId);
 
       if (!deleted) {
         return reply.status(404).send({
           statusCode: 404,
           error: "Not Found",
-          message: `Workflow ${request.params.id} not found`,
+          message: `Workflow ${workflowId} not found`,
         });
       }
 
@@ -1258,6 +1287,38 @@ export async function createApiServer(
     },
   );
 
+  server.get(
+    "/api/workflows/:id/executions/:executionId/activity",
+    async (
+      request: FastifyRequest<{
+        Params: { id: string; executionId: string };
+        Querystring: { limit?: string };
+      }>,
+      reply,
+    ) => {
+      try {
+        const execution = getExecution(db, request.params.executionId);
+        if (!execution || execution.workflowId !== request.params.id) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Execution ${request.params.executionId} not found for workflow ${request.params.id}`,
+          });
+        }
+        const rawLimit = Number(request.query?.limit ?? 500);
+        const limit = Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 500;
+        return reply.send(listWorkflowActivity(db, request.params.executionId, limit));
+      } catch (err) {
+        console.error("[API] Error listing workflow activity:", err instanceof Error ? err.message : String(err));
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
+
   server.post("/api/workflows/:id/execute", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     try {
       const workflow = getWorkflow(db, request.params.id);
@@ -1467,6 +1528,12 @@ export async function createApiServer(
     // Support Last-Event-ID for reconnection replay
     const lastEventIdHeader = request.headers["last-event-id"];
     const lastEventId = typeof lastEventIdHeader === "string" ? lastEventIdHeader : undefined;
+    const query = request.query as { live?: unknown; executionId?: unknown } | undefined;
+    const liveOnly = query?.live === "1" || query?.live === "true" || query?.live === 1;
+    const executionFilter =
+      typeof query?.executionId === "string" && query.executionId.length > 0
+        ? query.executionId
+        : undefined;
 
     // Helper function for formatting SSE messages. The id line lets EventSource
     // send Last-Event-ID automatically when it reconnects.
@@ -1538,10 +1605,18 @@ export async function createApiServer(
     // Subscribe after the handshake so replay events follow system.connected.
     // The EventBus delivers replay and live events in order and buffers events
     // published while replay is in progress.
-    // Use eventBus to ensure SSE uses the same DB-backed bus as store.ts
-    subscription = eventBus.subscribe((event: SupportedEventType) => {
-      send(formatSSE(event));
-    }, lastEventId);
+    // Use eventBus to ensure SSE uses the same DB-backed bus as store.ts.
+    // `live=1` skips the initial historical replay (reconnects still replay
+    // from Last-Event-ID), and `executionId` isolates one workflow execution
+    // without changing the default unfiltered stream.
+    subscription = eventBus.subscribe(
+      (event: SupportedEventType) => {
+        if (executionFilter !== undefined && event.aggregateId !== executionFilter) return;
+        send(formatSSE(event));
+      },
+      lastEventId,
+      { liveOnly: liveOnly && lastEventId === undefined },
+    );
 
     reply.raw.on("close", cleanup);
     reply.raw.on("error", cleanup);

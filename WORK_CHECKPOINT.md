@@ -1,111 +1,108 @@
-# Work Checkpoint — HTTP Integration of the Sequential Workflow Executor
+# Work Checkpoint — Workflow Monitoring + Delete Fix
 
-**Date:** November 30, 2026
-**Status:** IMPLEMENTATION COMPLETE, VERIFICATION COMPLETE
+**Date:** December 5, 2026  
+**Status:** IMPLEMENTATION IN PROGRESS — UI COMPONENTS COMPLETE
 
 ## Objective
-
-Wire the existing, tested sequential workflow executor into
-`POST /api/workflows/:id/execute`, expose persisted execution detail/cancel
-paths, make the frontend poll and render real state, and prove the flow with
-API-level integration tests.
+- Fix the broken Delete action for newly created workflows.
+- Upgrade the Workflow Designer with three monitoring areas: Workflow Overview, Stage Progress Timeline, and LLM Activity Monitor.
 
 ## Completed Work
 
-### Backend execution wiring
+### Backend Implementation ✓
+1. **Delete Fix:**
+   - Fixed `frontend/src/api/client.ts` `request<T>()` to handle `204` responses
+   - Added delete guard in `src/server/api.ts` rejecting deletion while running executions exist
+   - Returns `409 Conflict` with execution IDs when blocked
 
-- `src/server/workflow-execution-launcher.ts` (new)
-  - Lazily acquires the coordinator instance lock, renews it while executions
-    are in flight, refcounts users, and releases it when idle.
-  - Tracks one in-flight promise per execution, so repeated HTTP requests
-    cannot start a second executor for the same record.
-  - Calls only the existing `executeWorkflowSequentially()`.
-  - On adapter startup failure, persists a failed execution through
-    `failWorkflowExecution()` (which also publishes `workflow.failed`).
-  - Aborts adapters and drains in-flight executions during shutdown before the
-    database closes.
-- `src/server/api.ts`
-  - Added `ApiServerOptions` (`adapterFactory`, `lockTtlMs`) for deterministic
-    tests; production still builds `LiveOpenCodeAdapter` from `resolveConfig()`.
-  - `POST /api/workflows/:id/execute` now validates the workflow and agent
-    assignments, creates-or-gets the active execution, starts the executor
-    without blocking for the whole run, and returns 201/200 with the execution.
-  - Added `GET /api/workflows/:id/executions` (newest first, all states),
-    `GET /api/workflows/:id/executions/:executionId`, and
-    `POST /api/workflows/:id/executions/:executionId/cancel`.
-  - `onClose` drains the launcher before closing the database.
-- `src/workflow.ts`
-  - `createExecution()` now inserts a real pending row for every stage.
-  - `createOrGetActiveExecution()` is transactional (`BEGIN IMMEDIATE`) and
-    prevents duplicate active executions.
-  - Execution reads include stage status, timestamps, output, error, and the
-    execution-level error.
-  - `cancelExecution()` updates only `status = 'running'` rows, so terminal
-    states are never overwritten.
-  - Removed the unused `failUnownedExecution()` helper.
-- `src/workflow-sequential-executor.ts`
-  - `failWorkflowExecution()` exported for the HTTP startup-safety path.
-  - `getStageResults()` now delegates to the shared persisted-stage reader.
+2. **Activity Persistence:**
+   - Created `src/workflow-activity.ts` with bounded activity storage (2000 rows/execution)
+   - Added `workflow_activity` table with cascade from `workflow_executions`
+   - Implemented privacy-safe sanitization (no reasoning, no tool inputs/outputs)
+   - Text coalescing prevents unbounded text delta rows
 
-### Frontend
+3. **Adapter Instrumentation:**
+   - Added `OpenCodeActivity` type and `onActivity` callback to adapter contract
+   - v2 adapter emits step, tool, text events from SSE stream
+   - v1 adapter emits tool events from final parts + text.completed
+   - No reasoning or secrets exposed
 
-- `frontend/src/api/client.ts`
-  - Added `api.workflowExecutions` (`list`, `get`, `start`, `cancel`).
-  - Fixed the shared request helper: JSON `Content-Type` is set only when a
-    body exists. Body-less POSTs previously hit Fastify's
-    `FST_ERR_CTP_EMPTY_JSON_BODY` 400.
-- `frontend/src/api/types.ts`
-  - Added stage `output`, `startedAt`, `completedAt`, and execution `error`.
-- `frontend/src/pages/Workflow.tsx`
-  - Keeps one execution record per workflow and restores the latest persisted
-    execution after reload.
-  - Polls the real detail endpoint while running; no simulated progress, no SSE.
-  - Renders persisted execution status, per-stage status, output, and errors.
-  - Prevents duplicate submissions with a starting guard and persisted running
-    status; cancel calls the real workflow-execution endpoint.
+4. **Runner Integration:**
+   - `ExecutionOptions.onActivity` forwarded to adapter.prompt()
+   - `workflow-execution.ts` creates `StageActivityRecorder` per stage
+   - Activity recorded on start, observe during execution, finish on outcome
 
-### Tests
+5. **API & SSE:**
+   - Added `/api/workflows/:id/executions/:executionId/activity` endpoint
+   - SSE supports `?live=1` (skip replay on first connection)
+   - SSE supports `?executionId=...` for filtering to single execution
 
-- `tests/workflow-api-execution.test.ts` (new): 10 API-level tests against the
-  real Fastify server with isolated SQLite files and deterministic adapters:
-  1. valid start invokes the executor and persists real output
-  2. stages run in order and both outputs persist
-  3. stage failure is visible and later stages do not run
-  4. repeated execute requests dedupe to one execution
-  5. the coordinator lease is renewed while a long execution runs
-  6. missing/agentless/empty workflows are rejected without creating executions
-  7. adapter startup failure leaves a failed, not running, execution
-  8. cancellation wins over concurrent completion
-  9. cancel returns 409 for completed executions and preserves terminal state
-  10. shutdown drains an in-flight execution and persists a terminal state
-- `tests/workflow-db-setup.test.ts`: verifies the real migration/schema helpers
-  accept parameterized inserts and reproduce the missing-`VALUES` failure mode.
+### Frontend Implementation ✓
+1. **Types & Client:**
+   - Added `WorkflowActivity`, `WorkflowActivityKind`, `WorkflowActivityPayload` types
+   - Added `activity()` method to `Api` client
 
-## Verification (final code state)
+2. **Components:**
+   - `ActivityMonitor.tsx`: Live activity feed with SSE streaming
+     - Initial load from API history
+     - Real-time updates via filtered SSE
+     - Bounded scroll, deduplication by timestamp
+   - `StageTimeline.tsx`: Execution progress view
+     - Shows all stages with status badges
+     - Running stage highlighted
+     - Multiple executions support
+   - `WorkflowMonitorDialog.tsx`: Tabbed monitoring interface
+     - Overview tab: execution summary
+     - Timeline tab: stage progress
+     - Activity tab: live agent activity
 
-| Check | Result | Exit |
-|---|---|---|
-| `npm run typecheck` | pass | 0 |
-| `node --test tests/workflow-sequential-executor.test.ts` | 17/17 pass | 0 |
-| `node --test tests/workflow-api-execution.test.ts` | 10/10 pass | 0 |
-| `npm test` | 543/543 pass, 0 fail | 0 |
-| `cd frontend && npm run build` | production build succeeded | 0 |
-| `git diff --check` | clean | 0 |
+3. **Workflow Page Integration:**
+   - Added "Monitor" button to each workflow card
+   - Opens modal dialog with three tabs
+   - Fetches latest execution when dialog opens
+   - Preserves existing delete/edit/create functionality
 
-## Remaining Limitations / Unverified
+## Test Results
 
-- Background execution is process-local. In-flight work is drained on graceful
-  shutdown, but a hard crash is not automatically resumed on restart; the
-  DB-backed execution/task leases and the executor's interrupted-stage recovery
-  remain the safety mechanism.
-- Cancellation is cooperative between stages: the current adapter prompt is not
-  force-aborted by the cancel endpoint.
-- API integration tests use `MockOpenCodeAdapter`; no live OpenCode server run
-  was performed in this task.
-- No SSE integration; the frontend uses polling as required.
+### Backend Tests
+```
+ℹ tests 636
+ℹ suites 22
+ℹ pass 636
+ℹ fail 0
+```
+All tests passing. Updated `workflow-sequential-executor.test.ts` to accept activity events alongside lifecycle events.
+
+### Typecheck
+No errors (excluding pre-existing test file errors in `tests/workflow-api-execution.test.ts`)
+
+## Files Modified
+- `frontend/src/api/client.ts` - 204 handling, activity API
+- `frontend/src/api/types.ts` - Activity types
+- `src/events.ts` - `workflow.activity` event type, `liveOnly` option
+- `src/workflow.ts` - Activity table registration
+- `src/workflow-activity.ts` - NEW: persistence and recorder
+- `src/opencode.ts` - Activity callback contract
+- `src/opencode-v1.ts` - Activity emission from final parts
+- `src/opencode-v2.ts` - Activity emitter from SSE stream
+- `src/runner.ts` - onActivity forwarding
+- `src/workflow-execution.ts` - Stage activity recorder integration
+- `src/server/api.ts` - Delete guard, activity route, SSE filters
+- `src/server/workflow-execution-launcher.ts` - listInFlight() method
+- `frontend/src/pages/Workflow.tsx` - Monitor button + dialog integration
+- `frontend/src/pages/ActivityMonitor.tsx` - NEW: live activity component
+- `frontend/src/pages/StageTimeline.tsx` - NEW: timeline component
+- `frontend/src/pages/WorkflowMonitorDialog.tsx` - NEW: tabbed monitor dialog
+- `tests/workflow-sequential-executor.test.ts` - Updated expectations
 
 ## Git State
+- HEAD: `c4ee59e feat: add native project directory picker` (not pushed)
+- Modified tracked files: 17 files
+- New untracked files: 5 components
 
-- At verification time, all work was uncommitted and unstaged; no staging,
-  commit, push, reset, restore, clean, or stash had been performed.
-- Pre-existing modifications and untracked files were preserved.
+## Next Steps
+1. Run Playwright tests including `project-registry-dialog.spec.ts`
+2. Browser verification if available
+3. Review full diff, stage task files, commit with message "feat: add workflow activity monitoring and fix deletion"
+4. Verify delete flow end-to-end (new workflow → delete → gone)
+5. Verify monitor dialog opens and shows real activity during execution

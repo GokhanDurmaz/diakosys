@@ -8,6 +8,8 @@ import type { ExecutionOptions } from "./runner.ts";
 import { eventBus } from "./events.ts";
 import { executeTask } from "./runner.ts";
 import { withWriteTx } from "./tx.ts";
+import { createStageActivityRecorder } from "./workflow-activity.ts";
+import type { StageActivityRecorder } from "./workflow-activity.ts";
 
 /** Lease TTL used for the task that backs a workflow stage. */
 const STAGE_TASK_LEASE_TTL_MS = 300_000;
@@ -176,6 +178,7 @@ export async function executeWorkflowStage(
   coordinatorAuthority: CoordinatorAuthority,
   projectDirectory?: string,
 ): Promise<WorkflowStageResult> {
+  let activityRecorder: StageActivityRecorder | undefined;
   try {
     // Readiness is a public adapter contract: probe the server/catalog before
     // any stage work starts. The previous internal-field check both leaked
@@ -314,6 +317,15 @@ export async function executeWorkflowStage(
       );
     });
 
+    activityRecorder = createStageActivityRecorder(db, {
+      executionId,
+      stageIndex,
+      stageName: stage.name,
+      agentId: selectedAgentId,
+      taskId,
+    });
+    activityRecorder.start();
+
     publishWorkflowEvent("workflow.stage.started", executionId, {
       stageIndex,
       stageName: stage.name,
@@ -330,6 +342,7 @@ export async function executeWorkflowStage(
       // Allow local reasoning models enough time while staying under the
       // execution lease.
       promptTimeoutMs: STAGE_PROMPT_TIMEOUT_MS,
+      onActivity: (activity) => activityRecorder?.observe(activity),
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);
@@ -339,6 +352,7 @@ export async function executeWorkflowStage(
       finalizeStageRow(db, executionId, stageIndex, "failed", null, error);
       markExecutionFailed(db, executionId, error);
       publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, stageName: stage.name, error, taskId });
+      activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
 
@@ -347,6 +361,7 @@ export async function executeWorkflowStage(
       finalizeStageRow(db, executionId, stageIndex, "failed", null, error);
       markExecutionFailed(db, executionId, error);
       publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, stageName: stage.name, error, taskId });
+      activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
 
@@ -361,6 +376,7 @@ export async function executeWorkflowStage(
         taskId,
         error,
       });
+      activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
 
@@ -383,10 +399,13 @@ export async function executeWorkflowStage(
       output,
     });
 
+    activityRecorder.finish("completed");
+
     return { success: true, output, taskId };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Execution failed";
     console.error("Workflow stage execution failed:", err);
+    activityRecorder?.finish("failed", { error: message });
     // Best effort: an exception must not leave the execution looking alive.
     try {
       const now = Date.now();

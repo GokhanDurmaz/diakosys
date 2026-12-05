@@ -92,6 +92,37 @@ export interface TurnStats {
   retries: number;
 }
 
+/**
+ * Normalized, privacy-safe activity observed from the OpenCode event stream.
+ *
+ * Reasoning events and tool input/output are deliberately excluded: the
+ * activity monitor must never expose hidden reasoning or tool payloads that
+ * may contain credentials, file contents, or environment values.
+ */
+export type OpenCodeActivity =
+  | { type: "step.started"; step?: number }
+  | {
+      type: "step.completed";
+      step?: number;
+      finish?: string;
+      tokens?: {
+        input?: number;
+        output?: number;
+        reasoning?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+      };
+    }
+  | { type: "text.delta"; text: string }
+  | { type: "text.completed" }
+  | {
+      type: "tool.started" | "tool.completed" | "tool.failed";
+      tool: string;
+      toolCallId?: string;
+      durationMs?: number;
+    }
+  | { type: "status"; status: string; attempt?: number };
+
 export interface OpenCodeAdapter {
   readonly kind: "live" | "mock";
   readonly options: OpenCodeAdapterOptions;
@@ -124,6 +155,8 @@ export interface OpenCodeAdapter {
     directory: string;
     agent?: string;
     tools?: Record<string, boolean>;
+    /** Observational side channel; never affects the prompt result. */
+    onActivity?: (activity: OpenCodeActivity) => void;
   }): Promise<OpenCodePromptResult>;
   abort(sessionId?: string): Promise<void>;
   activeSessionId(): string | undefined;
@@ -522,6 +555,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     directory: string;
     agent?: string;
     tools?: Record<string, boolean>;
+    onActivity?: (activity: OpenCodeActivity) => void;
   }): Promise<OpenCodePromptResult> {
     await this.start();
     const client = this.client;
@@ -542,6 +576,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
         agent: input.agent ?? this.options.agent,
         tools: input.tools,
         model: parseModelString(this.options.model),
+        onActivity: input.onActivity,
       });
     }
     const v2client = client as V2Client;
@@ -550,6 +585,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
       title: input.title,
       description: input.description,
       projectDirectory: input.directory,
+      onActivity: input.onActivity,
     });
   }
 
@@ -659,6 +695,11 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
   readonly sessionAgents: Array<string | undefined> = [];
   /** Tests can flip this to model an adapter whose readiness probe fails. */
   ready = true;
+  /**
+   * Scripted activity emitted by the next prompt, in order. The queue is
+   * consumed so a multi-stage test can script each turn independently.
+   */
+  readonly activityQueue: OpenCodeActivity[] = [];
   private readonly reply: (input: { title: string; description: string; directory: string }) =>
     | string
     | Promise<string>;
@@ -707,8 +748,13 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     directory: string;
     agent?: string;
     tools?: Record<string, boolean>;
+    onActivity?: (activity: OpenCodeActivity) => void;
   }): Promise<OpenCodePromptResult> {
     this.calls.push(input);
+    const scripted = this.activityQueue.splice(0);
+    for (const activity of scripted) {
+      input.onActivity?.(activity);
+    }
     const reply = await this.reply(input);
     const finish = String(reply).toLowerCase();
     const parts = [{ type: "text", text: reply }];

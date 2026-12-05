@@ -29,7 +29,8 @@ export type SupportedEventType =
   | { id: string; timestamp: number; eventType: "workflow.stage.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.stage.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
-  | { id: string; timestamp: number; eventType: "workflow.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION };
+  | { id: string; timestamp: number; eventType: "workflow.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
+  | { id: string; timestamp: number; eventType: "workflow.activity"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION };
 
 // Generic envelope type for storage (allows any aggregate type)
 export interface EventEnvelope {
@@ -66,7 +67,17 @@ export class EventBus {
     return `${this.prefix}_${this.eventCounter}`;
   }
 
-  subscribe(onEvent: (event: SupportedEventType) => void, sinceEventId?: string): () => void {
+  subscribe(
+    onEvent: (event: SupportedEventType) => void,
+    sinceEventId?: string,
+    options?: { liveOnly?: boolean },
+  ): () => void {
+    // `liveOnly` skips historical replay on a first connection while keeping
+    // Last-Event-ID replay intact for reconnects. The latest stored ID is read
+    // synchronously so no event can slip between the read and subscription.
+    if (options?.liveOnly === true && sinceEventId === undefined) {
+      sinceEventId = this.getLatestStoredEventId();
+    }
     // Always generate a unique subscription ID to prevent collisions
     const subId = `sub_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const subscriber = {
@@ -171,6 +182,14 @@ export class EventBus {
   }
 
   getLastEventId(): string | undefined { return this.lastEventId; }
+
+  private getLatestStoredEventId(): string | undefined {
+    if (!this.db) return undefined;
+    const row = this.db
+      .prepare(`SELECT id FROM sse_events ORDER BY sequence DESC LIMIT 1`)
+      .get() as { id?: string } | undefined;
+    return row?.id;
+  }
   isConnected(): boolean { return this.connected; }
   disconnect(): void { this.connected = false; }
   clearEvents(): void {

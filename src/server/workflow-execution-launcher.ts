@@ -166,6 +166,11 @@ export class WorkflowExecutionLauncher {
     return this.inFlight.has(executionId);
   }
 
+  /** Execution IDs this process is still executing. */
+  listInFlight(): string[] {
+    return [...this.inFlight.keys()];
+  }
+
   /**
    * Abort active adapter prompts and wait for every execution to settle. The
    * database is not closed until this resolves, so shutdown cannot pull the
