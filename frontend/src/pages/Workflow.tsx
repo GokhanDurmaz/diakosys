@@ -969,6 +969,12 @@ export function WorkflowPage() {
         onOpenChange={setShowProjectRegistry}
         selectedProjectId={selectedProjectId}
         onSelectProject={setSelectedProjectId}
+        onProjectCreated={(project) =>
+          setProjects((current) => [
+            ...current.filter((candidate) => candidate.id !== project.id),
+            project,
+          ])
+        }
       />
     </div>
   );

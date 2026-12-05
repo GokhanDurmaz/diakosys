@@ -122,6 +122,11 @@ export interface Project {
   updatedAt: number;
 }
 
+export interface DirectorySelection {
+  cancelled: boolean;
+  path?: string;
+}
+
 export interface Agent {
   id: string;
   name: string;

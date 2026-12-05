@@ -54,6 +54,14 @@ import {
   validateAssignments,
 } from "../agent-catalog.ts";
 import { WorkflowRecoveryService } from "../workflow-recovery-service.ts";
+import {
+  DirectoryPickerBusyError,
+  DirectoryPickerError,
+  DirectoryPickerService,
+  createDirectoryPicker,
+} from "./directory-picker.ts";
+import type { DirectoryPicker } from "./directory-picker.ts";
+import { validateProjectDirectory } from "./project-directory.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -63,6 +71,29 @@ function defaultDbPath(): string {
   const dataHome =
     process.env.XDG_DATA_HOME ?? path.join(process.env.HOME ?? ".", ".local", "share");
   return path.join(dataHome, "diakosys-orchestrator", "tasks.db");
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  return (
+    address === "127.0.0.1" ||
+    address === "::1" ||
+    address === "::ffff:127.0.0.1"
+  );
+}
+
+function isLocalOrigin(origin: string | undefined): boolean {
+  if (origin === undefined || origin === "") return true;
+  try {
+    const hostname = new URL(origin).hostname;
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
 }
 
 // Type definitions for API schemas
@@ -147,6 +178,11 @@ export interface ApiServerOptions {
   lockTtlMs?: number;
   /** Override the automatic workflow-recovery interval (tests). */
   recoveryCheckIntervalMs?: number;
+  /**
+   * Override the native folder picker. Tests must inject a fake so the suite
+   * never opens a real operating-system dialog.
+   */
+  directoryPicker?: DirectoryPicker;
 }
 
 /**
@@ -187,6 +223,10 @@ export async function createApiServer(
     console.error("[API] Failed to initialize database:", err instanceof Error ? err.message : String(err));
     throw err;
   }
+
+  const directoryPicker = new DirectoryPickerService(
+    options.directoryPicker ?? createDirectoryPicker(),
+  );
 
   // Start workflow execution recovery service at startup, after migrations.
   let recoveryService: WorkflowRecoveryService | null = null;
@@ -918,12 +958,102 @@ export async function createApiServer(
     }
   });
 
-server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: string; projectDirPath: string } }>, reply) => {
+  server.post("/api/projects/select-directory", async (request, reply) => {
+    const remoteAddress = request.socket.remoteAddress ?? request.ip;
+    if (
+      !isLoopbackAddress(remoteAddress) ||
+      !isLocalOrigin(request.headers.origin)
+    ) {
+      return reply.status(403).send({
+        statusCode: 403,
+        error: "Forbidden",
+        message: "Directory selection is only available from the local Diakosys application",
+      });
+    }
+
+    // This endpoint intentionally accepts no parameters. Ignoring unknown
+    // fields would be safe, but rejecting them makes the contract explicit and
+    // prevents the route from becoming a general-purpose filesystem API.
+    const body = request.body as unknown;
+    if (
+      body !== undefined &&
+      body !== null &&
+      (typeof body !== "object" ||
+        Array.isArray(body) ||
+        Object.keys(body as Record<string, unknown>).length > 0)
+    ) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: "Bad Request",
+        message: "This endpoint does not accept request parameters",
+      });
+    }
+
+    if (Object.keys(request.query as Record<string, unknown>).length > 0) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: "Bad Request",
+        message: "This endpoint does not accept request parameters",
+      });
+    }
+
     try {
-      const body = request.body;
-      const { name, projectDirPath } = body;
-      console.log("[DEBUG] POST /api/projects - body:", JSON.stringify(body));
-      console.log("[DEBUG] POST /api/projects - name:", name, "projectDirPath:", projectDirPath);
+      const result = await directoryPicker.selectDirectory();
+      if (result.status === "cancelled") {
+        return reply.send({ cancelled: true });
+      }
+
+      const validation = validateProjectDirectory(result.path, dbPath);
+      if (!validation.ok) {
+        return reply.status(validation.statusCode).send({
+          statusCode: validation.statusCode,
+          error: validation.statusCode === 403 ? "Forbidden" : "Bad Request",
+          message: validation.message,
+        });
+      }
+
+      return reply.send({ cancelled: false, path: validation.path });
+    } catch (err) {
+      if (err instanceof DirectoryPickerBusyError) {
+        return reply.status(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: err.message,
+        });
+      }
+
+      if (err instanceof DirectoryPickerError) {
+        const statusCode =
+          err.code === "timeout" ? 504 : err.code === "unavailable" ? 503 : 500;
+        const error =
+          statusCode === 504
+            ? "Gateway Timeout"
+            : statusCode === 503
+              ? "Service Unavailable"
+              : "Internal Server Error";
+        console.error(`[API] Directory picker error (${err.code}):`, err.message);
+        return reply.status(statusCode).send({
+          statusCode,
+          error,
+          message: err.message,
+        });
+      }
+
+      console.error(
+        "[API] Unexpected directory picker error:",
+        err instanceof Error ? err.message : String(err),
+      );
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: "The folder picker could not be opened.",
+      });
+    }
+  });
+
+  server.post("/api/projects", async (request: FastifyRequest<{ Body: { name?: string; projectDirPath?: string } }>, reply) => {
+    try {
+      const { name, projectDirPath } = request.body ?? {};
 
       if (!name || !projectDirPath) {
         return reply.status(400).send({
@@ -933,65 +1063,45 @@ server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: stri
         });
       }
 
-      // Validate path exists and is a directory
-      try {
-        const stat = fs.statSync(projectDirPath);
-        if (!stat.isDirectory()) {
-          return reply.status(400).send({
-            statusCode: 400,
-            error: "Bad Request",
-            message: `Path "${projectDirPath}" is not a valid directory`,
-          });
-        }
-
-        // Normalize the path to prevent traversal issues
-        const normalizedPath = path.resolve(path.dirname(dbPath), projectDirPath);
-        const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
-
-        // Security check: ensure the path doesn't escape intended directory
-        if (!resolvedPath.startsWith(path.dirname(dbPath))) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: "Forbidden",
-            message: "Invalid path - potential path traversal detected",
-          });
-        }
-
-        // Check for duplicate
-        const existing = db.prepare("SELECT id FROM projects WHERE path = ?").get(normalizedPath);
-        if (existing) {
-          return reply.status(409).send({
-            statusCode: 409,
-            error: "Conflict",
-            message: `Project with path "${normalizedPath}" already exists`,
-          });
-        }
-
-        const now = Date.now();
-        db.prepare(`INSERT INTO projects (id, name, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(
-          `proj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          name,
-          normalizedPath,
-          now,
-          now,
-        );
-
-        return reply.status(201).send({
-          id: `proj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          name,
-          path: normalizedPath,
-          isDefault: false,
-          createdAt: now,
-          updatedAt: now,
-        });
-      } catch (err) {
-        console.error("[API] Error registering project:", err instanceof Error ? err.message : String(err));
-        return reply.status(500).send({
-          statusCode: 500,
-          error: "Internal Server Error",
-          message: err instanceof Error ? err.message : String(err),
+      const validation = validateProjectDirectory(projectDirPath, dbPath);
+      if (!validation.ok) {
+        return reply.status(validation.statusCode).send({
+          statusCode: validation.statusCode,
+          error: validation.statusCode === 403 ? "Forbidden" : "Bad Request",
+          message: validation.message,
         });
       }
+
+      const normalizedPath = validation.path;
+
+      // Check for duplicate
+      const existing = db.prepare("SELECT id FROM projects WHERE path = ?").get(normalizedPath);
+      if (existing) {
+        return reply.status(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: `Project with path "${normalizedPath}" already exists`,
+        });
+      }
+
+      const now = Date.now();
+      const id = `proj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      db.prepare(`INSERT INTO projects (id, name, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(
+        id,
+        name,
+        normalizedPath,
+        now,
+        now,
+      );
+
+      return reply.status(201).send({
+        id,
+        name,
+        path: normalizedPath,
+        isDefault: false,
+        createdAt: now,
+        updatedAt: now,
+      });
     } catch (err) {
       console.error("[API] Error handling project registration:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
@@ -1036,8 +1146,7 @@ server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: stri
 
   server.put("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string }; Body: { name?: string; projectDirPath?: string } }>, reply) => {
     try {
-      const body = request.body;
-      const { name, projectDirPath } = body;
+      const { name, projectDirPath } = request.body ?? {};
 
       // Get existing project
       const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as any;
@@ -1049,60 +1158,45 @@ server.post("/api/projects", async (request: FastifyRequest<{ Body: { name: stri
         });
       }
 
+      let nextPath = String(existing.path);
+
       // Validate new path if provided
-      if (projectDirPath) {
-        try {
-          const stat = fs.statSync(projectDirPath);
-          if (!stat.isDirectory()) {
-            return reply.status(400).send({
-              statusCode: 400,
-              error: "Bad Request",
-              message: `Path "${projectDirPath}" is not a valid directory`,
-            });
-          }
+      if (projectDirPath !== undefined) {
+        const validation = validateProjectDirectory(projectDirPath, dbPath);
+        if (!validation.ok) {
+          return reply.status(validation.statusCode).send({
+            statusCode: validation.statusCode,
+            error: validation.statusCode === 403 ? "Forbidden" : "Bad Request",
+            message: validation.message,
+          });
+        }
 
-          const normalizedPath = path.resolve(path.dirname(dbPath), projectDirPath);
-          const resolvedPath = path.resolve(path.dirname(dbPath), normalizedPath);
+        nextPath = validation.path;
 
-          if (!resolvedPath.startsWith(path.dirname(dbPath))) {
-            return reply.status(403).send({
-              statusCode: 403,
-              error: "Forbidden",
-              message: "Invalid path - potential path traversal detected",
-            });
-          }
-
-          // Check for duplicate (excluding current path)
-          const existingPath = db.prepare("SELECT id FROM projects WHERE path = ? AND id != ?").get(normalizedPath, request.params.id);
-          if (existingPath) {
-            return reply.status(409).send({
-              statusCode: 409,
-              error: "Conflict",
-              message: `Project with path "${normalizedPath}" already exists`,
-            });
-          }
-        } catch (err) {
-          console.error("[API] Error validating project path:", err instanceof Error ? err.message : String(err));
-          return reply.status(500).send({
-            statusCode: 500,
-            error: "Internal Server Error",
-            message: err instanceof Error ? err.message : String(err),
+        // Check for duplicate (excluding current path)
+        const existingPath = db.prepare("SELECT id FROM projects WHERE path = ? AND id != ?").get(nextPath, request.params.id);
+        if (existingPath) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: `Project with path "${nextPath}" already exists`,
           });
         }
       }
 
+      const nextName = name ?? String(existing.name);
       const now = Date.now();
       db.prepare(`UPDATE projects SET name = ?, path = ?, updated_at = ? WHERE id = ?`).run(
-        name ?? existing.name,
-        path ?? existing.path,
+        nextName,
+        nextPath,
         now,
         request.params.id,
       );
 
       return reply.send({
         id: request.params.id,
-        name: name ?? existing.name,
-        path: path ?? existing.path,
+        name: nextName,
+        path: nextPath,
         isDefault: Boolean(existing.is_default),
         createdAt: existing.created_at,
         updatedAt: now,

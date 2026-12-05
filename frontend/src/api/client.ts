@@ -7,6 +7,7 @@ import type {
   Agent,
   WorkflowExecution,
   Project,
+  DirectorySelection,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -194,14 +195,26 @@ export const api = {
     create: async (data: { name: string; path: string }): Promise<Project> => {
       return request<Project>('/projects', {
         method: 'POST',
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          name: data.name,
+          projectDirPath: data.path,
+        }),
       });
     },
 
     update: async (id: string, data: { name?: string; path?: string }): Promise<Project> => {
       return request<Project>(`/projects/${encodeURIComponent(id)}`, {
         method: 'PUT',
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          name: data.name,
+          projectDirPath: data.path,
+        }),
+      });
+    },
+
+    selectDirectory: async (): Promise<DirectorySelection> => {
+      return request<DirectorySelection>('/projects/select-directory', {
+        method: 'POST',
       });
     },
 

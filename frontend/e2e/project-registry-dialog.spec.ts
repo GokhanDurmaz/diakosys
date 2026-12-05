@@ -51,15 +51,14 @@ test.describe('Project Registry dialog', () => {
       .getByRole('button', { name: 'Register New Project' })
       .first()
       .click();
-    await expect(
-      page.getByText('Enter the project name and directory path.')
-    ).toBeVisible();
+    const registrationDialog = page
+      .getByRole('dialog')
+      .filter({ has: page.getByRole('heading', { name: 'Register New Project' }) });
+    await expect(registrationDialog).toBeVisible();
 
     // Close the registration dialog
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await expect(
-      page.getByText('Enter the project name and directory path.')
-    ).not.toBeVisible();
+    await registrationDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(registrationDialog).not.toBeVisible();
 
     // Close the Project Registry dialog
     await page.getByRole('button', { name: 'Close' }).click();

@@ -4,7 +4,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Card, CardContent } from '../components/ui/card';
-import { AlertCircle, Loader2, Plus, Edit, Trash2 } from 'lucide-react';
+import { AlertCircle, Loader2, Plus, Edit, Trash2, FolderOpen } from 'lucide-react';
 import type { Project } from '../api/types';
 import { api } from '../api/client';
 
@@ -13,6 +13,7 @@ interface ProjectRegistryDialogProps {
   onOpenChange: (open: boolean) => void;
   selectedProjectId?: string | null;
   onSelectProject: (projectId: string | null) => void;
+  onProjectCreated?: (project: Project) => void;
 }
 
 export function ProjectRegistryDialog({
@@ -20,6 +21,7 @@ export function ProjectRegistryDialog({
   onOpenChange,
   selectedProjectId,
   onSelectProject,
+  onProjectCreated,
 }: ProjectRegistryDialogProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +32,7 @@ export function ProjectRegistryDialog({
   const [projectName, setProjectName] = useState('');
   const [projectPath, setProjectPath] = useState('');
   const [registering, setRegistering] = useState(false);
+  const [selectingDirectory, setSelectingDirectory] = useState(false);
   const [registrationError, setRegistrationError] = useState<string | null>(null);
   
   // Edit form state
@@ -62,6 +65,26 @@ export function ProjectRegistryDialog({
     }
   };
 
+  const handleBrowseDirectory = async () => {
+    if (selectingDirectory) return;
+
+    try {
+      setSelectingDirectory(true);
+      setRegistrationError(null);
+
+      const selection = await api.projects.selectDirectory();
+      if (!selection.cancelled && selection.path) {
+        setProjectPath(selection.path);
+      }
+    } catch (err: any) {
+      setRegistrationError(
+        err?.message || 'Could not open the folder picker. Please try again.'
+      );
+    } finally {
+      setSelectingDirectory(false);
+    }
+  };
+
   const handleRegisterProject = async () => {
     if (!projectName.trim() || !projectPath.trim()) {
       setRegistrationError('Project name and path are required');
@@ -72,13 +95,17 @@ export function ProjectRegistryDialog({
       setRegistering(true);
       setRegistrationError(null);
       
-      await api.projects.create({ name: projectName.trim(), path: projectPath.trim() });
+      const created = await api.projects.create({
+        name: projectName.trim(),
+        path: projectPath.trim(),
+      });
       
       // Refresh project list
       await loadProjects();
+      onProjectCreated?.(created);
       
       // Select the newly registered project
-      onSelectProject(projects.find(p => p.path === projectPath.trim())?.id ?? null);
+      onSelectProject(created.id);
       
       // Reset form
       setProjectName('');
@@ -297,7 +324,7 @@ export function ProjectRegistryDialog({
           <DialogHeader>
             <DialogTitle>Register New Project</DialogTitle>
             <DialogDescription>
-              Enter the project name and directory path. The path will be validated on the server.
+              Choose the project directory with the native folder picker. The path will be validated on the server.
             </DialogDescription>
           </DialogHeader>
           
@@ -314,21 +341,50 @@ export function ProjectRegistryDialog({
             </div>
             
             <div className="space-y-2">
-              <Label htmlFor="project-path">Project Directory Path</Label>
-              <Input
-                id="project-path"
-                value={projectPath}
-                onChange={(e) => setProjectPath(e.target.value)}
-                placeholder="/path/to/project"
-                disabled={registering}
-              />
-              <p className="text-xs text-muted-foreground">
-                The path must exist and be a valid directory on the server.
+              <Label htmlFor="project-path">Project Directory</Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="project-path"
+                  data-testid="project-path-input"
+                  value={projectPath}
+                  readOnly
+                  placeholder="No directory selected"
+                  disabled={registering || selectingDirectory}
+                  className="flex-1 font-mono text-sm"
+                  aria-describedby="project-path-help"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleBrowseDirectory}
+                  disabled={registering || selectingDirectory}
+                  data-testid="browse-directory-button"
+                >
+                  {selectingDirectory ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Opening...
+                    </>
+                  ) : (
+                    <>
+                      <FolderOpen className="h-4 w-4 mr-2" />
+                      Browse...
+                    </>
+                  )}
+                </Button>
+              </div>
+              <p id="project-path-help" className="text-xs text-muted-foreground">
+                {projectPath
+                  ? 'The selected directory will be validated on the server.'
+                  : 'Choose a folder using the native folder picker.'}
               </p>
             </div>
 
             {registrationError && (
-              <div className="p-3 bg-destructive/10 border border-destructive rounded-md">
+              <div
+                data-testid="registration-error"
+                className="p-3 bg-destructive/10 border border-destructive rounded-md"
+              >
                 <div className="text-sm text-destructive font-medium">{registrationError}</div>
               </div>
             )}
@@ -338,13 +394,18 @@ export function ProjectRegistryDialog({
             <Button 
               variant="outline" 
               onClick={() => setShowRegistration(false)}
-              disabled={registering}
+              disabled={registering || selectingDirectory}
             >
               Cancel
             </Button>
             <Button 
               onClick={handleRegisterProject}
-              disabled={registering || !projectName.trim() || !projectPath.trim()}
+              disabled={
+                registering ||
+                selectingDirectory ||
+                !projectName.trim() ||
+                !projectPath.trim()
+              }
             >
               {registering ? (
                 <>
