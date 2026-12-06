@@ -7,7 +7,7 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
 import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, Eye } from 'lucide-react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
 import { WorkflowMonitorDialog } from './WorkflowMonitorDialog';
@@ -25,6 +25,24 @@ function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
   }
 }
 
+/**
+ * Backend validation errors carry stage-specific details. Prefer those over
+ * the generic "Invalid workflow agent assignments" message so the editor can
+ * show exactly which stage failed.
+ */
+function formatSaveError(err: unknown): string {
+  if (err instanceof ApiError) {
+    const details = Array.isArray(err.details)
+      ? err.details.filter(
+          (detail): detail is string => typeof detail === 'string' && detail.trim().length > 0,
+        )
+      : [];
+    if (details.length > 0) return details.join('; ');
+    return err.message;
+  }
+  return err instanceof Error ? err.message : 'Failed to update workflow';
+}
+
 export function WorkflowPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -40,6 +58,7 @@ export function WorkflowPage() {
   const [newWorkflowDescription, setNewWorkflowDescription] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [duplicateConfirmId, setDuplicateConfirmId] = useState<string | null>(null);
 
@@ -59,6 +78,12 @@ export function WorkflowPage() {
   // Monitor dialog state per workflow
   const [monitorWorkflowId, setMonitorWorkflowId] = useState<string | null>(null);
   const [latestExecutions, setLatestExecutions] = useState<Record<string, WorkflowExecution>>({});
+
+  // Workflow stages dispatch primary agents, so subagent-mode entries from the
+  // catalog must not appear as assignable options.
+  const assignableAgents = agents.filter(
+    (agent) => agent.hidden !== true && agent.mode !== 'subagent',
+  );
 
   useEffect(() => {
     loadWorkflows();
@@ -306,6 +331,7 @@ export function WorkflowPage() {
 
   const handleEditWorkflow = (workflow: Workflow) => {
     setEditingWorkflow(workflow);
+    setSaveError(null);
     // Set default values for creating a new stage
     if (workflow.stages.length > 0) {
       setNewStageName(workflow.stages[0].name || 'Initial Stage');
@@ -343,6 +369,7 @@ export function WorkflowPage() {
 
     try {
       setSaving(true);
+      setSaveError(null);
       
       const stages = editingWorkflow.stages.map((stage, index) => ({
         ...stage,
@@ -353,19 +380,25 @@ export function WorkflowPage() {
       const selectedProject = projects.find(p => p.id === selectedProjectId);
       const projectDirectory = selectedProject?.path || undefined;
 
-      await api.workflows.update(editingWorkflow.id, {
+      // Close the dialog only after the backend confirms the update. The
+      // response is the persisted workflow, so use it as the new local state
+      // instead of the optimistic draft.
+      const saved = await api.workflows.update(editingWorkflow.id, {
         name: editingWorkflow.name,
         description: editingWorkflow.description,
         projectDirectory,
         stages,
       });
 
-      loadWorkflows();
+      setWorkflows(prev => prev.map(w => (w.id === saved.id ? saved : w)));
       setEditingWorkflow(null);
+      setSaveError(null);
       setNewStageName('');
       setNewStageInstructions('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update workflow');
+      // Keep the editor open so the user can correct the assignment and show
+      // the stage-specific validation message inside the dialog.
+      setSaveError(formatSaveError(err));
     } finally {
       setSaving(false);
     }
@@ -809,6 +842,7 @@ export function WorkflowPage() {
               </div>
               <Button variant="ghost" size="sm" onClick={() => {
                 setEditingWorkflow(null);
+                setSaveError(null);
                 setNewStageName('');
                 setNewStageInstructions('');
 
@@ -915,10 +949,20 @@ export function WorkflowPage() {
                               }}
                             >
                               <option value="">No agent assigned</option>
-                              {agents.map((agent) => (
+                              {assignableAgents.map((agent) => (
                                 <option key={agent.id} value={agent.id}>{agent.name}</option>
                               ))}
+                              {/* Keep legacy subagent assignments visible so the user can fix them. */}
+                              {stageAgents[stage.id] &&
+                                !assignableAgents.some(agent => agent.id === stageAgents[stage.id]) && (
+                                  <option value={stageAgents[stage.id]}>
+                                    {agents.find(agent => agent.id === stageAgents[stage.id])?.name || stageAgents[stage.id]} (not assignable)
+                                  </option>
+                                )}
                             </select>
+                            <p className="text-xs text-muted-foreground">
+                              Only primary agents can run workflow stages.
+                            </p>
                           </div>
 
                           {editingWorkflow.stages.length > 1 && (
@@ -939,9 +983,20 @@ export function WorkflowPage() {
                 </div>
               </div>
 
+              {saveError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 flex-none" />
+                  <span>{saveError}</span>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-4 border-t">
                 <Button variant="outline" onClick={() => {
                   setEditingWorkflow(null);
+                  setSaveError(null);
                   setNewStageName('');
                   setNewStageInstructions('');
   

@@ -79,11 +79,13 @@ async function request<T>(
 
 export class ApiError extends Error {
   statusCode?: number;
+  details?: unknown;
 
-  constructor(data: { message: string; statusCode?: number }) {
+  constructor(data: { message: string; statusCode?: number; details?: unknown }) {
     super(data.message);
     this.name = 'ApiError';
     this.statusCode = data.statusCode;
+    this.details = data.details;
   }
 }
 

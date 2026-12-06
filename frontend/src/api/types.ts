@@ -89,6 +89,9 @@ export interface Agent {
   id: string;
   name: string;
   description?: string;
+  /** Catalog mode; workflow stages dispatch primary agents only. */
+  mode?: 'primary' | 'subagent' | 'all';
+  hidden?: boolean;
 }
 
 export interface WorkflowExecutionStage {
@@ -177,4 +180,7 @@ export interface Agent {
   id: string;
   name: string;
   description?: string;
+  /** Catalog mode; workflow stages dispatch primary agents only. */
+  mode?: 'primary' | 'subagent' | 'all';
+  hidden?: boolean;
 }

@@ -486,7 +486,7 @@ async function retryTask(args: string[]): Promise<void> {
     process.stderr.write(`retry error: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
   } finally {
-    if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner);
+    if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner, authority.generation);
     settings.close();
   }
 }
@@ -664,7 +664,7 @@ async function run(args: string[]): Promise<void> {
       if (failed) process.exitCode = 1;
     } finally {
       clearInterval(heartbeat);
-      if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner);
+      if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner, authority.generation);
     }
   } finally {
     lifecycle?.close();
@@ -1004,7 +1004,7 @@ export async function discover(args: string[], adapter?: OpenCodeAdapter): Promi
     // `return`, engine error).
     if (heartbeat !== undefined) clearInterval(heartbeat);
     if (db !== undefined && authority !== undefined) {
-      releaseInstanceLock(db, authority.owner);
+      releaseInstanceLock(db, authority.owner, authority.generation);
     }
     if (db !== undefined) closeDatabase(db);
     lifecycle?.close();
@@ -1150,7 +1150,7 @@ async function plan(args: string[]): Promise<void> {
     process.exitCode = 1;
     lifecycle?.error("plan", "plan", `planning failed: ${message}`);
   } finally {
-    if (planAuthority !== undefined) releaseInstanceLock(db, planAuthority.owner);
+    if (planAuthority !== undefined) releaseInstanceLock(db, planAuthority.owner, planAuthority.generation);
     closeDatabase(db);
     lifecycle?.close();
   }
@@ -1402,7 +1402,7 @@ async function recoverTaskQueue(args: string[]): Promise<void> {
     process.stderr.write(`recover error: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
   } finally {
-    if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner);
+    if (authority !== undefined) releaseInstanceLock(settings.db, authority.owner, authority.generation);
     settings.close();
   }
 }

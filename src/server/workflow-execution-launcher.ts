@@ -67,7 +67,8 @@ export class WorkflowExecutionLauncher {
   private closed = false;
 
   private readonly inFlight = new Map<string, Promise<void>>();
-  private readonly adapters = new Set<OpenCodeAdapter>();
+  /** One adapter per execution, so cancellation can abort the right prompt. */
+  private readonly executionAdapters = new Map<string, OpenCodeAdapter>();
 
   constructor(options: WorkflowExecutionLauncherOptions) {
     this.db = options.db;
@@ -123,7 +124,7 @@ export class WorkflowExecutionLauncher {
     this.stopHeartbeat();
     if (authority !== null) {
       try {
-        releaseInstanceLock(this.db, authority.owner);
+        releaseInstanceLock(this.db, authority.owner, authority.generation);
       } catch (err) {
         this.onError(`failed to release coordinator lock for ${authority.owner}`, err);
       }
@@ -155,7 +156,7 @@ export class WorkflowExecutionLauncher {
       return { status: "startup-failed", error: message };
     }
 
-    this.adapters.add(adapter);
+    this.executionAdapters.set(executionId, adapter);
     const promise = this.run(executionId, workflow, adapter, authority);
     this.inFlight.set(executionId, promise);
     return { status: "started" };
@@ -172,6 +173,44 @@ export class WorkflowExecutionLauncher {
   }
 
   /**
+   * Abort the adapter prompt for an in-flight execution and wait (bounded) for
+   * the executor to settle. The caller updates the execution status first; the
+   * executor's terminal-state guards keep the cancellation authoritative.
+   * Returns false when this process is not executing the given execution.
+   */
+  async cancelExecution(executionId: string, timeoutMs = 5_000): Promise<boolean> {
+    const promise = this.inFlight.get(executionId);
+    if (promise === undefined) return false;
+
+    const adapter = this.executionAdapters.get(executionId);
+    const settle = (async () => {
+      if (adapter !== undefined) {
+        try {
+          await adapter.abort(adapter.activeSessionId());
+        } catch (err) {
+          this.onError(`failed to abort adapter for execution ${executionId}`, err);
+        }
+      }
+      await promise.catch(() => undefined);
+    })();
+
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+    });
+    await Promise.race([settle, timeout]);
+    if (timer !== undefined) clearTimeout(timer);
+
+    if (this.inFlight.has(executionId)) {
+      // The abort did not settle in time. The executor keeps the lock until it
+      // does; never block the HTTP request indefinitely.
+      this.onError(`execution ${executionId} did not settle within ${timeoutMs}ms after cancellation`);
+    }
+    return true;
+  }
+
+  /**
    * Abort active adapter prompts and wait for every execution to settle. The
    * database is not closed until this resolves, so shutdown cannot pull the
    * storage out from under a running stage.
@@ -179,12 +218,12 @@ export class WorkflowExecutionLauncher {
   async shutdown(): Promise<void> {
     this.closed = true;
 
-    const adapters = [...this.adapters];
+    const adapters = [...this.executionAdapters.values()];
     await Promise.allSettled(
       adapters.map((adapter) => adapter.abort(adapter.activeSessionId())),
     );
     await Promise.allSettled([...this.inFlight.values()]);
-    this.adapters.clear();
+    this.executionAdapters.clear();
 
     this.stopHeartbeat();
     const authority = this.coordinator;
@@ -193,7 +232,7 @@ export class WorkflowExecutionLauncher {
     this.leaseUsers = 0;
     if (authority !== null) {
       try {
-        releaseInstanceLock(this.db, authority.owner);
+        releaseInstanceLock(this.db, authority.owner, authority.generation);
       } catch (err) {
         this.onError(`failed to release coordinator lock during shutdown`, err);
       }
@@ -266,7 +305,7 @@ export class WorkflowExecutionLauncher {
       } catch (err) {
         this.onError(`failed to close adapter for execution ${executionId}`, err);
       }
-      this.adapters.delete(adapter);
+      this.executionAdapters.delete(executionId);
       this.inFlight.delete(executionId);
       this.releaseCoordinator();
     }

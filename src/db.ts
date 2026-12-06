@@ -192,6 +192,27 @@ const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  // Migration v8: Record which host/process owns the coordinator lock so a
+  // lock left by a terminated process can be distinguished from one held by
+  // a live coordinator.
+  {
+    version: 8,
+    name: "add-instance-lock-owner-metadata",
+    apply: (db) => {
+      const columns = new Set(
+        (db.prepare("PRAGMA table_info(instance_locks)").all() as unknown as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      );
+      if (columns.size === 0) return;
+      if (!columns.has("owner_host")) {
+        db.exec("ALTER TABLE instance_locks ADD COLUMN owner_host TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.has("owner_pid")) {
+        db.exec("ALTER TABLE instance_locks ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0");
+      }
+    },
+  },
 ];
 
 const SQLITE_MAGIC = "SQLite format 3";

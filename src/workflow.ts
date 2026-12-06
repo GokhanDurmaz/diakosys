@@ -121,6 +121,7 @@ export function getWorkflow(db: DatabaseSync, id: WorkflowId): Workflow | undefi
   return {
     ...row,
     projectDirectory: row.project_directory ? String(row.project_directory) : undefined,
+    createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     stages: stages.map((s: any) => ({
       ...s,

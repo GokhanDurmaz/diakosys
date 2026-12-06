@@ -26,7 +26,7 @@ test("schema is versioned and migrations run once", () => {
     return rows.map((r) => (r as { version: number }).version);
   };
   const v1 = (db1.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v1, 7, "every versioned migration records its version on first open");
+  assert.equal(v1, 8, "every versioned migration records its version on first open");
   applyMigrations(db1);
   const reapplied = versions();
   const seenOnce = reapplied.length === new Set(reapplied).size;
@@ -35,11 +35,11 @@ test("schema is versioned and migrations run once", () => {
 
   const db2 = openDatabase(dbPath);
   const v2 = (db2.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v2, 7, "no duplicate migration on reopen");
+  assert.equal(v2, 8, "no duplicate migration on reopen");
   const reopened = (db2.prepare("SELECT version FROM schema_info ORDER BY version").all() as unknown[]).map(
     (r) => (r as { version: number }).version,
   );
-  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6, 7], "all migration records present exactly once");
+  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6, 7, 8], "all migration records present exactly once");
   closeDatabase(db2);
 });
 
@@ -223,7 +223,7 @@ test("schema_info missing upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 7, "all migrations applied when schema_info is absent");
+  assert.equal(version, 8, "all migrations applied when schema_info is absent");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'discovery_runs'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_info'").get() !== undefined, true);
   closeDatabase(db);
@@ -244,7 +244,7 @@ test("empty schema_info table upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 7, "empty schema_info is not a version");
+  assert.equal(version, 8, "empty schema_info is not a version");
   closeDatabase(db);
 });
 
@@ -266,7 +266,7 @@ test("duplicate schema_info version rows report the highest version", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 7, "duplicate rows resolve to the maximum version");
+  assert.equal(version, 8, "duplicate rows resolve to the maximum version");
   closeDatabase(db);
 });
 
@@ -609,10 +609,15 @@ test("migration v7 creates projects table", () => {
       .all() as unknown as { version: number; name: string }[];
     assert.deepEqual(
       applied.map((row) => row.version),
-      [1, 2, 3, 4, 5, 6, 7],
-      "migration v7 is recorded on top of the existing v1-v6 rows",
+      [1, 2, 3, 4, 5, 6, 7, 8],
+      "migrations v7 and v8 are recorded on top of the existing v1-v6 rows",
     );
     assert.equal(applied[6]?.name, "create-projects-table", "v7 migration name is recorded");
+    assert.equal(
+      applied[7]?.name,
+      "add-instance-lock-owner-metadata",
+      "v8 migration name is recorded",
+    );
 
     const columns = db.prepare("PRAGMA table_info(sse_events)").all() as unknown as {
       name: string;
@@ -636,6 +641,62 @@ test("migration v7 creates projects table", () => {
     );
   } finally {
     closeDatabase(db);
+  }
+});
+
+test("migration v8 adds lock owner metadata and preserves an existing v7 lock row", () => {
+  const dir = tempDir();
+  const dbPath = path.join(dir, "lock_v8.db");
+
+  const first = openDatabase(dbPath);
+  const freshColumns = (
+    first.prepare("PRAGMA table_info(instance_locks)").all() as unknown as { name: string }[]
+  ).map((column) => column.name);
+  assert.ok(freshColumns.includes("owner_host"), "fresh databases have owner_host");
+  assert.ok(freshColumns.includes("owner_pid"), "fresh databases have owner_pid");
+
+  // Simulate a database created before v8: keep the v7 data, remove the new
+  // columns and the v8 migration record.
+  first
+    .prepare(
+      "UPDATE instance_locks SET owner = 'legacy_owner', generation = 42, expires_at = 123456 WHERE id = 1",
+    )
+    .run();
+  first.exec("ALTER TABLE instance_locks DROP COLUMN owner_host");
+  first.exec("ALTER TABLE instance_locks DROP COLUMN owner_pid");
+  first.prepare("DELETE FROM schema_info WHERE version = 8").run();
+  closeDatabase(first);
+
+  const upgraded = openDatabase(dbPath);
+  try {
+    const upgradedColumns = (
+      upgraded.prepare("PRAGMA table_info(instance_locks)").all() as unknown as { name: string }[]
+    ).map((column) => column.name);
+    assert.ok(upgradedColumns.includes("owner_host"));
+    assert.ok(upgradedColumns.includes("owner_pid"));
+
+    const row = upgraded
+      .prepare(
+        "SELECT owner, generation, expires_at, owner_host, owner_pid FROM instance_locks WHERE id = 1",
+      )
+      .get() as {
+      owner: string;
+      generation: number;
+      expires_at: number;
+      owner_host: string;
+      owner_pid: number;
+    };
+    assert.equal(row.owner, "legacy_owner");
+    assert.equal(row.generation, 42);
+    assert.equal(row.expires_at, 123456);
+    assert.equal(row.owner_host, "", "legacy rows default to an unknown host");
+    assert.equal(row.owner_pid, 0, "legacy rows default to an unknown pid");
+    assert.equal(
+      (upgraded.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
+      8,
+    );
+  } finally {
+    closeDatabase(upgraded);
   }
 });
 
@@ -874,8 +935,8 @@ test("reopening a migrated database does not execute migration v7 again", () => 
 
     assert.equal(
       (reopened.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      7,
-      "the reopened database is still at version 7",
+      8,
+      "the reopened database includes migration v8",
     );
     assert.equal(
       (reopened.prepare("SELECT COUNT(*) AS c FROM sse_events").get() as { c: number }).c,

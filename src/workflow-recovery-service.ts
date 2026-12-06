@@ -133,7 +133,7 @@ export class WorkflowRecoveryService {
         }
       } finally {
         try {
-          releaseInstanceLock(this.db, authority.owner);
+          releaseInstanceLock(this.db, authority.owner, authority.generation);
         } catch (err) {
           console.warn("[WorkflowRecovery] Failed to release coordinator lock:", err);
         }

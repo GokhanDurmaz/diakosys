@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,6 +21,10 @@ import type { Workflow, WorkflowExecution } from "../src/workflow.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import type { AgentDescriptor, OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
 import { UnknownAgentError } from "../src/errors.ts";
+import { acquireInstanceLock, releaseInstanceLock } from "../src/coordinator.ts";
+import { readLockRow } from "../src/locks.ts";
+import { WorkflowExecutionLauncher } from "../src/server/workflow-execution-launcher.ts";
+import { TaskStore } from "../src/store.ts";
 import { STUB_AGENTS, getStubAgent, listStubAgents } from "./helpers.ts";
 
 type ApiServer = Awaited<ReturnType<typeof createApiServer>>;
@@ -303,16 +308,21 @@ async function waitUntil(
   assert.fail(`timed out waiting for ${label}`);
 }
 
-/** Adapter whose prompt only rejects when the server aborts it during shutdown. */
+/** Adapter whose prompt only rejects when the server aborts it. */
 class AbortRejectingAdapter implements OpenCodeAdapter {
   readonly kind = "mock" as const;
   readonly options = { projectDirectory: "", model: "" };
   private readonly sessionId = "ses_shutdown";
+  private readonly abortMessage: string;
   private rejectPrompt: ((error: Error) => void) | null = null;
   private startedResolve!: () => void;
   readonly started = new Promise<void>((resolve) => {
     this.startedResolve = resolve;
   });
+
+  constructor(abortMessage = "aborted during server shutdown") {
+    this.abortMessage = abortMessage;
+  }
 
   async probe(): Promise<string> {
     return "mock:localhost:4096";
@@ -347,8 +357,79 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
     });
   }
 
+  readonly aborted: Array<string | undefined> = [];
+
+  async abort(sessionId?: string): Promise<void> {
+    this.aborted.push(sessionId);
+    this.rejectPrompt?.(new Error(this.abortMessage));
+  }
+
+  activeSessionId(): string | undefined {
+    return this.sessionId;
+  }
+
+  async close(): Promise<void> {
+    return;
+  }
+}
+
+/**
+ * First prompt blocks until `abort()` rejects it; later prompts complete
+ * immediately. Lets a test prove that cancelling releases the coordinator
+ * lock and that a fresh execution can start afterwards.
+ */
+class CancelThenCompleteAdapter implements OpenCodeAdapter {
+  readonly kind = "mock" as const;
+  readonly options = { projectDirectory: "", model: "" };
+  private readonly sessionId = "ses_cancel";
+  private rejectFirst: ((error: Error) => void) | null = null;
+  private startedResolve!: () => void;
+  readonly started = new Promise<void>((resolve) => {
+    this.startedResolve = resolve;
+  });
+  calls = 0;
+  aborted = 0;
+
+  async probe(): Promise<string> {
+    return "mock:localhost:4096";
+  }
+
+  async isReady(): Promise<boolean> {
+    return true;
+  }
+
+  async beginSession(): Promise<string> {
+    return this.sessionId;
+  }
+
+  async listAgents(): Promise<AgentDescriptor[]> {
+    return listStubAgents();
+  }
+
+  async getAgent(agentId: string): Promise<AgentDescriptor> {
+    return getStubAgent(agentId);
+  }
+
+  async prompt(): Promise<OpenCodePromptResult> {
+    this.calls += 1;
+    if (this.calls > 1) {
+      return {
+        sessionId: this.sessionId,
+        finish: "stop",
+        role: "assistant",
+        text: `output ${this.calls}`,
+        raw: { info: { finish: "stop", role: "assistant" }, parts: [] },
+      };
+    }
+    this.startedResolve();
+    return new Promise<OpenCodePromptResult>((_resolve, reject) => {
+      this.rejectFirst = reject;
+    });
+  }
+
   async abort(): Promise<void> {
-    this.rejectPrompt?.(new Error("aborted during server shutdown"));
+    this.aborted += 1;
+    this.rejectFirst?.(new Error("cancelled by test"));
   }
 
   activeSessionId(): string | undefined {
@@ -1602,6 +1683,533 @@ test(
       assert.deepStrictEqual(updatedWorkflow.stages[1].agentAssignments, ["plan"]);
     } finally {
       await harness.close();
+    }
+  },
+);
+
+test(
+  "API: update response returns the persisted workflow with every stage assignment",
+  { timeout: 15_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "output");
+    const harness = await startHarness(() => adapter);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [
+          { name: "Stage 1", instructions: "step 1", agentAssignments: ["build"] },
+          { name: "Stage 2", instructions: "step 2", agentAssignments: ["plan"] },
+        ],
+        "Update Response Test",
+      );
+
+      const result = await putWorkflow(harness, workflow.id, {
+        name: "Update Response Test",
+        description: "",
+        stages: [
+          {
+            id: workflow.stages[0]!.id,
+            name: "Stage 1",
+            instructions: "step 1",
+            agentAssignments: ["build"],
+            order: 0,
+          },
+          {
+            id: workflow.stages[1]!.id,
+            name: "Stage 2",
+            instructions: "step 2",
+            agentAssignments: ["plan"],
+            order: 1,
+          },
+        ],
+      });
+
+      assert.equal(result.status, 200);
+      const saved = result.body as Workflow;
+      assert.equal(typeof saved.createdAt, "number", "canonical response includes createdAt");
+      assert.deepStrictEqual(saved.stages[0]!.agentAssignments, ["build"]);
+      assert.deepStrictEqual(saved.stages[1]!.agentAssignments, ["plan"]);
+
+      const reloaded = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(reloaded.stages[0]!.agentAssignments, ["build"]);
+      assert.deepStrictEqual(reloaded.stages[1]!.agentAssignments, ["plan"]);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: updating one stage assignment does not overwrite the other stage",
+  { timeout: 15_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "output");
+    const harness = await startHarness(() => adapter);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [
+          { name: "Stage 1", instructions: "step 1", agentAssignments: ["build"] },
+          { name: "Stage 2", instructions: "step 2", agentAssignments: ["plan"] },
+        ],
+        "Independent Stage Update Test",
+      );
+
+      // Swap the assignments so each stage changes independently.
+      const swapped = await putWorkflow(harness, workflow.id, {
+        name: "Independent Stage Update Test",
+        description: "",
+        stages: [
+          {
+            id: workflow.stages[0]!.id,
+            name: "Stage 1",
+            instructions: "step 1",
+            agentAssignments: ["plan"],
+            order: 0,
+          },
+          {
+            id: workflow.stages[1]!.id,
+            name: "Stage 2",
+            instructions: "step 2",
+            agentAssignments: ["build"],
+            order: 1,
+          },
+        ],
+      });
+
+      assert.equal(swapped.status, 200);
+      const swappedWorkflow = swapped.body as Workflow;
+      assert.deepStrictEqual(swappedWorkflow.stages[0]!.agentAssignments, ["plan"]);
+      assert.deepStrictEqual(swappedWorkflow.stages[1]!.agentAssignments, ["build"]);
+
+      // Change only stage 2 back to plan; stage 1 must stay on plan.
+      const second = await putWorkflow(harness, workflow.id, {
+        name: "Independent Stage Update Test",
+        description: "",
+        stages: [
+          {
+            id: workflow.stages[0]!.id,
+            name: "Stage 1",
+            instructions: "step 1",
+            agentAssignments: ["plan"],
+            order: 0,
+          },
+          {
+            id: workflow.stages[1]!.id,
+            name: "Stage 2",
+            instructions: "step 2",
+            agentAssignments: ["plan"],
+            order: 1,
+          },
+        ],
+      });
+
+      assert.equal(second.status, 200);
+      const stored = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(stored.stages[0]!.agentAssignments, ["plan"]);
+      assert.deepStrictEqual(stored.stages[1]!.agentAssignments, ["plan"]);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: subagent-mode assignment is rejected with a stage-specific error and preserves stored data",
+  { timeout: 15_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "output");
+    const harness = await startHarness(() => adapter);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [
+          { name: "Stage 1", instructions: "step 1", agentAssignments: ["build"] },
+          { name: "Stage 2", instructions: "step 2", agentAssignments: ["plan"] },
+        ],
+        "Rejected Assignment Test",
+      );
+
+      const result = await putWorkflow(harness, workflow.id, {
+        name: "Rejected Assignment Test",
+        description: "",
+        stages: [
+          {
+            id: workflow.stages[0]!.id,
+            name: "Stage 1",
+            instructions: "step 1",
+            agentAssignments: ["build"],
+            order: 0,
+          },
+          {
+            id: workflow.stages[1]!.id,
+            name: "Stage 2",
+            instructions: "step 2",
+            agentAssignments: ["diakosys-reviewer"],
+            order: 1,
+          },
+        ],
+      });
+
+      assert.equal(result.status, 400);
+      const body = result.body as { message: string; details: string[] };
+      assert.equal(body.message, "Invalid workflow agent assignments");
+      assert.ok(
+        body.details.some((detail) => detail.includes("Stage 2") && detail.includes("diakosys-reviewer")),
+        `expected stage-specific detail, got ${JSON.stringify(body.details)}`,
+      );
+
+      // A rejected update must not mutate the persisted workflow.
+      const stored = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(stored.stages[0]!.agentAssignments, ["build"]);
+      assert.deepStrictEqual(stored.stages[1]!.agentAssignments, ["plan"]);
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Coordinator lock lifecycle
+//
+// These tests exercise the lock through the real HTTP server. They prove that
+// a terminal execution (completed or cancelled) releases the lock, that a dead
+// same-host owner is recovered without waiting for the lease, that a live
+// coordinator is never dispossessed, and that cleanup is idempotent.
+// ---------------------------------------------------------------------------
+
+test(
+  "API: completing an execution releases the coordinator lock",
+  { timeout: 15_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "completed output");
+    const harness = await startHarness(() => adapter, { lockTtlMs: 3_000 });
+    const db = openDatabase(harness.dbPath);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Only", instructions: "finish quickly" }],
+        "Lock Release",
+      );
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+
+      await waitUntil(() => {
+        const row = readLockRow(db);
+        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+      }, "coordinator lock release after completion");
+
+      const row = readLockRow(db);
+      assert.equal(row?.owner, "");
+      assert.equal(row?.expiresAt, 0);
+    } finally {
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: cancellation aborts the prompt, releases the lock, and allows a new execution",
+  { timeout: 20_000 },
+  async () => {
+    const adapter = new CancelThenCompleteAdapter();
+    const harness = await startHarness(() => adapter, { lockTtlMs: 3_000 });
+    const db = openDatabase(harness.dbPath);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Blocked", instructions: "block until cancelled" }],
+        "Cancel Release",
+      );
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+      await adapter.started;
+
+      const cancelResponse = await fetch(
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        { method: "POST" },
+      );
+      assert.equal(cancelResponse.status, 200);
+      const cancelled = (await cancelResponse.json()) as WorkflowExecution;
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(adapter.aborted, 1, "cancel must abort the in-flight prompt");
+
+      await waitUntil(() => {
+        const row = readLockRow(db);
+        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+      }, "coordinator lock release after cancellation");
+
+      // The cancelled execution must not leave the instance lock behind: a
+      // fresh execution on the same workflow has to start immediately.
+      const restarted = await startExecution(harness, workflow.id);
+      assert.equal(restarted.status, 201);
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        restarted.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+      assert.equal(finished.stages[0]?.output, "output 2");
+
+      await waitUntil(() => {
+        const row = readLockRow(db);
+        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+      }, "coordinator lock release after the second execution");
+    } finally {
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: a live coordinator lock is rejected and never stolen, even when its lease looks expired",
+  { timeout: 20_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "after release");
+    const harness = await startHarness(() => adapter);
+    const db = openDatabase(harness.dbPath);
+    try {
+      const authority = acquireInstanceLock(db, "external-live-coordinator", 60_000);
+      // Simulate a stalled heartbeat: the lease is expired but the owning
+      // process is still alive and must keep the lock.
+      db.prepare("UPDATE instance_locks SET expires_at = ? WHERE id = 1").run(Date.now() - 1_000);
+
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Only", instructions: "run after the lock is free" }],
+        "Active Lock",
+      );
+      const denied = await startExecution(harness, workflow.id);
+      assert.equal(denied.status, 409);
+      assert.ok(String(denied.body.message).includes("another coordinator holds"));
+
+      const executionsWhileDenied = await listExecutions(harness, workflow.id);
+      assert.equal(executionsWhileDenied.length, 0, "a rejected start must not create an execution");
+
+      assert.equal(
+        releaseInstanceLock(db, authority.owner, authority.generation),
+        true,
+        "the live coordinator releases its own lock",
+      );
+
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+    } finally {
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: a lock left by a dead same-host process is recovered without waiting for expiry",
+  { timeout: 20_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "recovered output");
+    const harness = await startHarness(() => adapter);
+    const db = openDatabase(harness.dbPath);
+    try {
+      // Reproduce the field failure: the lease is still valid, but the owner
+      // process is gone. A new coordinator must be able to take over now.
+      const deadChild = spawnSync(process.execPath, ["-e", ""], { stdio: "ignore" });
+      const deadPid = deadChild.pid;
+      assert.equal(typeof deadPid, "number");
+      db.prepare(
+        `UPDATE instance_locks
+         SET owner = ?, generation = ?, expires_at = ?, owner_host = ?, owner_pid = ?
+         WHERE id = 1`,
+      ).run(
+        `api-workflow_${deadPid!.toString(36)}_dead01`,
+        4_565,
+        Date.now() + 40 * 60_000,
+        os.hostname(),
+        deadPid,
+      );
+
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Only", instructions: "run after dead-owner recovery" }],
+        "Dead Owner Recovery",
+      );
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+      assert.equal(finished.stages[0]?.output, "recovered output");
+    } finally {
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: an expired lock from an unverifiable owner is recovered through the lease",
+  { timeout: 20_000 },
+  async () => {
+    const adapter = new MockOpenCodeAdapter(() => "lease recovery output");
+    const harness = await startHarness(() => adapter);
+    const db = openDatabase(harness.dbPath);
+    try {
+      // Legacy/foreign owner: no host or pid, and the owner string does not
+      // encode a pid, so the lease is the only safe recovery signal.
+      db.prepare(
+        `UPDATE instance_locks
+         SET owner = ?, generation = ?, expires_at = ?, owner_host = '', owner_pid = 0
+         WHERE id = 1`,
+      ).run("legacy-holder", 77, Date.now() - 1_000);
+
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Only", instructions: "run after lease expiry" }],
+        "Lease Recovery",
+      );
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+      const finished = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.equal(finished.status, "completed");
+    } finally {
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "API: a cancel racing a prompt completion settles and releases the lock exactly once",
+  { timeout: 15_000 },
+  async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const adapter = new MockOpenCodeAdapter(async () => {
+      await gate;
+      return "raced output";
+    });
+    const harness = await startHarness(() => adapter);
+    const db = openDatabase(harness.dbPath);
+    try {
+      const workflow = await createWorkflowViaApi(
+        harness,
+        [{ name: "Race", instructions: "complete while cancelling" }],
+        "Cancel Race",
+      );
+      const started = await startExecution(harness, workflow.id);
+      assert.equal(started.status, 201);
+      await waitUntil(() => adapter.calls.length === 1, "adapter prompt to start");
+
+      const cancelRequest = fetch(
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        { method: "POST" },
+      );
+      // Let the prompt finish at the same time as the cancel request. Either
+      // terminal state may win; the invariant is that the lock is released.
+      release();
+      const cancelResponse = await cancelRequest;
+      assert.ok(
+        cancelResponse.status === 200 || cancelResponse.status === 409,
+        `unexpected cancel status ${cancelResponse.status}`,
+      );
+
+      const settled = await waitForExecution(
+        harness,
+        workflow.id,
+        started.body.id,
+        (execution) => execution.status !== "running",
+      );
+      assert.ok(
+        settled.status === "cancelled" || settled.status === "completed",
+        `unexpected terminal status ${settled.status}`,
+      );
+
+      await waitUntil(() => {
+        const row = readLockRow(db);
+        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+      }, "coordinator lock release after the cancel/completion race");
+    } finally {
+      release();
+      closeDatabase(db);
+      await harness.close();
+    }
+  },
+);
+
+test(
+  "launcher: heartbeat renews while held and shutdown is idempotent and stops it",
+  { timeout: 15_000 },
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-lock-launcher-"));
+    const db = openDatabase(path.join(dir, "lock.db"));
+    const launcher = new WorkflowExecutionLauncher({
+      db,
+      store: new TaskStore(db),
+      adapterFactory: () => new MockOpenCodeAdapter(() => "unused"),
+      // 1.2s TTL → the heartbeat runs every 1s.
+      lockTtlMs: 1_200,
+    });
+    try {
+      const authority = await launcher.acquireCoordinator();
+      const initial = readLockRow(db);
+      assert.equal(initial?.owner, authority.owner);
+
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      const renewed = readLockRow(db);
+      assert.equal(renewed?.owner, authority.owner);
+      assert.ok(
+        renewed !== undefined && initial !== undefined && renewed.expiresAt > initial.expiresAt,
+        "the heartbeat must renew the lease while the coordinator is held",
+      );
+
+      await launcher.shutdown();
+      await launcher.shutdown();
+      const released = readLockRow(db);
+      assert.equal(released?.owner, "");
+      assert.equal(released?.expiresAt, 0);
+
+      // No heartbeat may run after shutdown: the released row must not be
+      // renewed again, and repeated cleanup must stay a no-op.
+      const generationAfterRelease = released?.generation;
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      const after = readLockRow(db);
+      assert.equal(after?.owner, "");
+      assert.equal(after?.expiresAt, 0);
+      assert.equal(after?.generation, generationAfterRelease);
+
+      assert.equal(await launcher.cancelExecution("missing-execution"), false);
+      assert.deepEqual(launcher.listInFlight(), []);
+    } finally {
+      await launcher.shutdown().catch(() => undefined);
+      closeDatabase(db);
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   },
 );

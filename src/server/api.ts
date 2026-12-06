@@ -886,8 +886,21 @@ export async function createApiServer(
         });
       }
 
-      const result = updateWorkflow(db, updatedWorkflow as any);
-      return reply.send(result);
+      updateWorkflow(db, updatedWorkflow as any);
+
+      // Return the persisted workflow so the client can trust the response
+      // shape (camelCase timestamps, parsed stage assignments) instead of the
+      // merged request object.
+      const saved = getWorkflow(db, request.params.id);
+      if (!saved) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Workflow ${request.params.id} not found after update`,
+        });
+      }
+
+      return reply.send(saved);
     } catch (err) {
       console.error("[API] Error updating workflow:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
@@ -1453,6 +1466,23 @@ export async function createApiServer(
           });
         }
 
+        // Propagate the cancellation to the in-flight executor and wait
+        // (bounded) for it to settle. The lock must not outlive a cancelled
+        // coordinator merely because its stage prompt was still running.
+        if (launcherPromise !== null) {
+          try {
+            const launcher = await launcherPromise.catch(() => null);
+            if (launcher !== null) {
+              await launcher.cancelExecution(execution.id);
+            }
+          } catch (err) {
+            console.error(
+              "[API] Failed to propagate execution cancellation:",
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+
         return reply.send(getExecution(db, execution.id) ?? execution);
       } catch (err) {
         console.error("[API] Error cancelling execution:", err instanceof Error ? err.message : String(err));
@@ -1676,16 +1706,50 @@ export default createApiServer;
 // Direct execution entrypoint - called when running `node src/server/api.ts`
 if (import.meta.url === `file://${process.argv[1]}`) {
   const main = async () => {
-    try {
-      await createApiServer();
-    } catch (err) {
-      console.error("[API] Fatal error:", err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    }
+    const server = await createApiServer();
+
+    // Fastify does not install OS signal handlers. Without these, Ctrl+C /
+    // SIGTERM terminates the process before the `onClose` hook can drain the
+    // launcher and release the coordinator lock, leaving a dead-owner lease
+    // that blocks new workflows until it expires.
+    let shuttingDown = false;
+    const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+      if (shuttingDown) {
+        console.error(`[API] ${signal} received again; forcing exit`);
+        process.exit(1);
+      }
+      shuttingDown = true;
+      console.log(`[API] ${signal} received; shutting down gracefully...`);
+
+      const forceExit = setTimeout(() => {
+        console.error("[API] Graceful shutdown timed out; forcing exit");
+        process.exit(1);
+      }, 15_000);
+      forceExit.unref();
+
+      try {
+        await server.close();
+      } catch (err) {
+        console.error(
+          "[API] Error during graceful shutdown:",
+          err instanceof Error ? err.message : String(err),
+        );
+      } finally {
+        clearTimeout(forceExit);
+      }
+      process.exit(0);
+    };
+
+    process.on("SIGINT", () => {
+      void shutdown("SIGINT");
+    });
+    process.on("SIGTERM", () => {
+      void shutdown("SIGTERM");
+    });
   };
 
   main().catch((err) => {
-    console.error("[API] Unhandled error in main():", err instanceof Error ? err.message : String(err));
+    console.error("[API] Fatal error:", err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
 }

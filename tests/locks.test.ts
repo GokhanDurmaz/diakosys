@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,12 +38,40 @@ function grant(db: DatabaseSync, owner: string, ttlMs = TTL): void {
     const outcome = acquireLockTxn(db, tx, owner, ttlMs);
     if (outcome.status !== "granted") throw new Error(`acquire failed: ${outcome.holder}`);
   });
+  // The short test owners ("A"/"B") are not real coordinator processes. Clear
+  // the owner metadata so these tests exercise the lease-only (legacy) path;
+  // dedicated tests below cover live and dead same-host owners explicitly.
+  db.prepare("UPDATE instance_locks SET owner_host = '', owner_pid = 0 WHERE id = 1").run();
 }
 
 function authority(db: DatabaseSync, owner: string, ttlMs = TTL): CoordinatorAuthority {
   const row = readLockRow(db);
   if (row === undefined || row.owner !== owner) throw new Error(`lock not held by ${owner}`);
   return { owner, generation: row.generation, lockTtlMs: ttlMs };
+}
+
+/** Spawn a process, wait for it to exit, and return its now-dead pid. */
+function deadProcessPid(): number {
+  const child = spawnSync(process.execPath, ["-e", ""], { stdio: "ignore" });
+  if (typeof child.pid !== "number" || child.pid <= 0) {
+    throw new Error("failed to spawn the liveness probe process");
+  }
+  return child.pid;
+}
+
+function seedLock(
+  db: DatabaseSync,
+  owner: string,
+  generation: number,
+  expiresAt: number,
+  ownerHost: string,
+  ownerPid: number,
+): void {
+  db.prepare(
+    `UPDATE instance_locks
+     SET owner = ?, generation = ?, expires_at = ?, owner_host = ?, owner_pid = ?
+     WHERE id = 1`,
+  ).run(owner, generation, expiresAt, ownerHost, ownerPid);
 }
 
 test("free acquire, denial while fresh, expired takeover, and release", () => {
@@ -60,6 +89,9 @@ test("free acquire, denial while fresh, expired takeover, and release", () => {
           assert.equal(first.grant.expiresAt, 1100);
         }
       });
+      // Treat this synthetic owner as a legacy row so lease expiry (not a
+      // same-host liveness probe) governs the takeover.
+      s.db.prepare("UPDATE instance_locks SET owner_host = '', owner_pid = 0 WHERE id = 1").run();
       t = 200;
       withWriteTx(s.db, (tx) => {
         const denied = acquireLockTxn(s.db, tx, "B", TTL);
@@ -357,5 +389,151 @@ test("an expired IN_PROGRESS lease goes through recovery, then becomes claimable
   } finally {
     closeDatabase(dbA);
     closeDatabase(dbB);
+  }
+});
+
+test("a dead same-host owner is reclaimed before expiry; a live owner is never stolen", () => {
+  const s = tempDb();
+  try {
+    setNowSource(clock());
+    try {
+      t = 10_000;
+      const deadPid = deadProcessPid();
+      seedLock(s.db, "stale_owner", 4, t + 60_000, os.hostname(), deadPid);
+      withWriteTx(s.db, (tx) => {
+        const outcome = acquireLockTxn(s.db, tx, "reclaimer", TTL);
+        assert.equal(outcome.status, "granted");
+        if (outcome.status === "granted") {
+          assert.equal(outcome.grant.generation, 5);
+          assert.equal(outcome.grant.acquiredVia, "dead-owner-takeover");
+        }
+      });
+
+      // A live same-host owner keeps the lock while fresh...
+      t = 20_000;
+      seedLock(s.db, "live_owner", 9, t + TTL, os.hostname(), process.pid);
+      withWriteTx(s.db, (tx) => {
+        const denied = acquireLockTxn(s.db, tx, "intruder", TTL);
+        assert.equal(denied.status, "denied");
+        if (denied.status === "denied") assert.equal(denied.holder, "live_owner");
+      });
+
+      // ...and even after its lease expires: a stalled heartbeat must not
+      // create a second coordinator.
+      seedLock(s.db, "live_owner", 9, t - 1, os.hostname(), process.pid);
+      withWriteTx(s.db, (tx) => {
+        const denied = acquireLockTxn(s.db, tx, "intruder", TTL);
+        assert.equal(denied.status, "denied");
+      });
+      assert.equal(readLockRow(s.db)?.owner, "live_owner");
+      assert.equal(readLockRow(s.db)?.generation, 9);
+    } finally {
+      setNowSource(null);
+    }
+  } finally {
+    s.close();
+  }
+});
+
+test("legacy owner strings are probed by their embedded pid", () => {
+  const s = tempDb();
+  try {
+    setNowSource(clock());
+    try {
+      t = 30_000;
+      const deadPid = deadProcessPid();
+      const deadOwner = `api-workflow_${deadPid.toString(36)}_abc123`;
+      seedLock(s.db, deadOwner, 2, t + 60_000, "", 0);
+      withWriteTx(s.db, (tx) => {
+        const outcome = acquireLockTxn(s.db, tx, "reclaimer", TTL);
+        assert.equal(outcome.status, "granted");
+        if (outcome.status === "granted") {
+          assert.equal(outcome.grant.acquiredVia, "dead-owner-takeover");
+        }
+      });
+
+      const liveOwner = `api-workflow_${process.pid.toString(36)}_def456`;
+      seedLock(s.db, liveOwner, 7, t + 60_000, "", 0);
+      withWriteTx(s.db, (tx) => {
+        const denied = acquireLockTxn(s.db, tx, "intruder", TTL);
+        assert.equal(denied.status, "denied");
+        if (denied.status === "denied") assert.equal(denied.holder, liveOwner);
+      });
+      assert.equal(readLockRow(s.db)?.owner, liveOwner);
+    } finally {
+      setNowSource(null);
+    }
+  } finally {
+    s.close();
+  }
+});
+
+test("an owner on another host is governed by the lease", () => {
+  const s = tempDb();
+  try {
+    setNowSource(clock());
+    try {
+      t = 40_000;
+      seedLock(s.db, "remote_owner", 3, t + TTL, "another-host.example", process.pid);
+      withWriteTx(s.db, (tx) => {
+        const denied = acquireLockTxn(s.db, tx, "intruder", TTL);
+        assert.equal(denied.status, "denied");
+      });
+      seedLock(s.db, "remote_owner", 3, t - 1, "another-host.example", process.pid);
+      withWriteTx(s.db, (tx) => {
+        const outcome = acquireLockTxn(s.db, tx, "reclaimer", TTL);
+        assert.equal(outcome.status, "granted");
+        if (outcome.status === "granted") {
+          assert.equal(outcome.grant.acquiredVia, "expired-takeover");
+        }
+      });
+    } finally {
+      setNowSource(null);
+    }
+  } finally {
+    s.close();
+  }
+});
+
+test("release only clears the matching owner and generation", () => {
+  const s = tempDb();
+  try {
+    setNowSource(clock());
+    try {
+      t = 50_000;
+      grant(s.db, "A");
+      const first = authority(s.db, "A");
+      assert.equal(
+        withWriteTx(s.db, (tx) => releaseLockTxn(s.db, tx, "A", first.generation + 1)),
+        false,
+        "a wrong generation must not release the lock",
+      );
+      assert.equal(readLockRow(s.db)?.owner, "A");
+      assert.equal(
+        withWriteTx(s.db, (tx) => releaseLockTxn(s.db, tx, "A", first.generation)),
+        true,
+      );
+
+      // Re-acquire the same owner string with a newer generation; the old
+      // coordinator's late cleanup must not release the new lock.
+      grant(s.db, "A");
+      const newer = authority(s.db, "A");
+      assert.ok(newer.generation > first.generation);
+      assert.equal(
+        withWriteTx(s.db, (tx) => releaseLockTxn(s.db, tx, "A", first.generation)),
+        false,
+        "a late release from the previous generation must be a no-op",
+      );
+      assert.equal(readLockRow(s.db)?.owner, "A");
+      assert.equal(readLockRow(s.db)?.generation, newer.generation);
+      assert.equal(
+        withWriteTx(s.db, (tx) => releaseLockTxn(s.db, tx, "A", newer.generation)),
+        true,
+      );
+    } finally {
+      setNowSource(null);
+    }
+  } finally {
+    s.close();
   }
 });

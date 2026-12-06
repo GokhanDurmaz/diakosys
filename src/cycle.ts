@@ -348,6 +348,6 @@ export async function runCycle(options: CycleOptions): Promise<CycleSummary> {
   } finally {
     clearInterval(lockHeartbeat);
     options.lifecycle?.info("cycle", "lock", "released");
-    releaseInstanceLock(options.db, coordinator.owner);
+    releaseInstanceLock(options.db, coordinator.owner, coordinator.generation);
   }
 }

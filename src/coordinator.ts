@@ -66,9 +66,16 @@ export function holdsInstanceLock(db: DatabaseSync, authority: CoordinatorAuthor
   );
 }
 
-/** Release the lock if still held; wrapped in its own transaction. */
-export function releaseInstanceLock(db: DatabaseSync, owner: string): boolean {
-  return withWriteTx(db, (tx) => releaseLockTxn(db, tx, owner));
+/**
+ * Release the lock if still held by `owner` (and, when supplied, the expected
+ * generation); wrapped in its own transaction.
+ */
+export function releaseInstanceLock(
+  db: DatabaseSync,
+  owner: string,
+  generation?: number,
+): boolean {
+  return withWriteTx(db, (tx) => releaseLockTxn(db, tx, owner, generation));
 }
 
 /** Read the current lock state (for diagnostics). */
