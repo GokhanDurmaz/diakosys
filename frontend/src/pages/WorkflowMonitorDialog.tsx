@@ -41,7 +41,7 @@ export function WorkflowMonitorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
-        <DialogHeader className="flex-shrink-0">
+        <DialogHeader>
           <div className="flex items-center justify-between">
             <div>
               <DialogTitle className="flex items-center gap-2">
@@ -119,6 +119,10 @@ export function WorkflowMonitorDialog({
               )}
             </TabsContent>
           </Tabs>
+        </DialogHeader>
+
+        <div className="flex-1 overflow-y-auto pt-4 pb-2">
+          {/* Empty - content is now inside DialogHeader after the tabs */}
         </div>
 
         <DialogFooter className="flex-shrink-0 pt-2">

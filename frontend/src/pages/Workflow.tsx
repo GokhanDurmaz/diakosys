@@ -379,7 +379,15 @@ export function WorkflowPage() {
         setDeleteConfirmId(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete workflow');
+      // Handle specific error types gracefully
+      const errorMessage = err instanceof Error ? err.message : 'Failed to delete workflow';
+      
+      // Check for running execution guard (409 Conflict)
+      if (errorMessage.includes('has a running execution') || errorMessage.includes('Conflict')) {
+        alert(errorMessage);
+      } else {
+        alert(errorMessage);
+      }
     }
   };
 
