@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { Button } from '../components/ui/button';
-import { X, Play, Terminal, GitGraph } from 'lucide-react';
+import { Play, Terminal, GitGraph } from 'lucide-react';
 import { ActivityMonitor } from './ActivityMonitor';
 import { StageTimeline } from './StageTimeline';
 import type { WorkflowExecution } from '../api/types';
@@ -52,9 +52,6 @@ export function WorkflowMonitorDialog({
                 Execution: {executionId ? executionId.slice(0, 8) + '...' : 'No active execution'}
               </DialogDescription>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              <X className="h-4 w-4" />
-            </Button>
           </div>
           <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="mt-4">
             <TabsList className="grid w-full grid-cols-3">
