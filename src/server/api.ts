@@ -37,6 +37,7 @@ import {
   createExecutionTables,
   createOrGetActiveExecution,
   getExecution,
+  getExecutionStages,
   listExecutionsForWorkflow,
   cancelExecution,
 } from "../workflow.ts";
@@ -1486,6 +1487,140 @@ export async function createApiServer(
         return reply.send(getExecution(db, execution.id) ?? execution);
       } catch (err) {
         console.error("[API] Error cancelling execution:", err instanceof Error ? err.message : String(err));
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
+  server.post(
+    "/api/workflows/:id/executions/:executionId/stages/:stageIndex/retry",
+    async (request: FastifyRequest<{ Params: { id: string; executionId: string; stageIndex: number } }>, reply) => {
+      try {
+        const execution = getExecution(db, request.params.executionId);
+        if (!execution || execution.workflowId !== request.params.id) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Execution ${request.params.executionId} not found for workflow ${request.params.id}`,
+          });
+        }
+
+        // Validate that no other execution is currently active
+        const activeExecutions = db.prepare("SELECT id FROM workflow_executions WHERE workflow_id = ? AND status = 'running'").all(request.params.id) as Array<{ id: string }>;
+        if (activeExecutions.length > 0 && activeExecutions.some(e => e.id !== execution.id)) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: "Another workflow execution is already running",
+          });
+        }
+
+        // Check that the execution can be retried (must be failed or cancelled with retryable state)
+        if (execution.status !== "failed" && execution.status !== "cancelled") {
+          return reply.status(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: `Execution is in status '${execution.status}' and cannot be retried`,
+          });
+        }
+
+        // Get the stage to retry. Fastify route params arrive as strings, so the
+        // index is normalised to a number before it is compared with stage rows.
+        const stages = getExecutionStages(db, execution.id);
+        const targetStageIndex = Number(request.params.stageIndex);
+        if (!Number.isInteger(targetStageIndex) || targetStageIndex < 0) {
+          return reply.status(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: `Stage index '${request.params.stageIndex}' is not a valid stage index`,
+          });
+        }
+
+        const targetStage = stages.find((stage) => stage.stageIndex === targetStageIndex);
+        if (!targetStage || targetStage.status !== "failed") {
+          return reply.status(400).send({
+            statusCode: 400,
+            error: "Bad Request",
+            message: `Stage ${targetStageIndex} is not in a failed state and cannot be retried`,
+          });
+        }
+
+        // Check retry limit (default max 3 attempts total)
+        const retryAttempts = Number(execution.retryAttempts ?? 0);
+        if (retryAttempts >= 3) {
+          return reply.status(429).send({
+            statusCode: 429,
+            error: "Too Many Requests",
+            message: `Maximum retry attempts (${3}) exceeded for this execution`,
+          });
+        }
+
+        // Validate that all preceding stages have completed successfully
+        for (let i = 0; i < targetStageIndex; i++) {
+          const prevStage = stages.find(s => s.stageIndex === i);
+          if (!prevStage || prevStage.status !== "success") {
+            return reply.status(400).send({
+              statusCode: 400,
+              error: "Bad Request",
+              message: `Cannot retry stage ${targetStageIndex}: preceding stage ${i} has not completed successfully`,
+            });
+          }
+        }
+
+        // Get workflow to check downstream stages
+        const workflow = getWorkflow(db, execution.workflowId);
+        if (!workflow) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Workflow ${execution.workflowId} not found`,
+          });
+        }
+
+        // The retry runs through the same launcher as a normal execution: it owns
+        // the coordinator lease, the adapter lifecycle, and in-flight bookkeeping.
+        const launcher = await getLauncher();
+        let coordinatorAuthority: CoordinatorAuthority;
+        try {
+          coordinatorAuthority = await launcher.acquireCoordinator();
+        } catch (err) {
+          if (err instanceof CoordinatorUnavailableError) {
+            return reply.status(409).send({
+              statusCode: 409,
+              error: "Conflict",
+              message: "Another coordinator owns the orchestrator lock, so the retry could not start",
+            });
+          }
+          throw err;
+        }
+
+        // The retry itself records the attempt counter and the per-stage history
+        // once its lease claim is won, so a rejected retry never consumes an
+        // attempt.
+        const result = await launcher.retry(execution.id, workflow, targetStageIndex, coordinatorAuthority);
+
+        if (result.started) {
+          const retried = getExecution(db, execution.id);
+          return reply.send({
+            statusCode: 200,
+            message: `Retry started for stage ${targetStageIndex} (attempt ${result.attempt ?? retryAttempts + 1})`,
+            executionId: execution.id,
+            stageIndex: targetStageIndex,
+            retryAttempt: result.attempt ?? retryAttempts + 1,
+            executionStatus: retried?.status ?? "running",
+          });
+        }
+
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: result.error || `Failed to start retry for stage ${targetStageIndex}`,
+        });
+      } catch (err) {
+        console.error("[API] Error retrying stage:", err instanceof Error ? err.message : String(err));
         return reply.status(500).send({
           statusCode: 500,
           error: "Internal Server Error",

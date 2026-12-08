@@ -210,6 +210,19 @@ export const api = {
         { method: 'POST' },
       );
     },
+
+    retryStage: async (params: { workflowId: string; executionId: string; stageIndex: number }): Promise<{
+      statusCode: number;
+      message?: string;
+      executionId?: string;
+      stageIndex?: number;
+      retryAttempt?: number;
+      error?: string;
+    }> => {
+      return request(`/workflows/${encodeURIComponent(params.workflowId)}/executions/${encodeURIComponent(params.executionId)}/stages/${params.stageIndex}/retry`, {
+        method: 'POST',
+      });
+    },
   },
 
   agents: {

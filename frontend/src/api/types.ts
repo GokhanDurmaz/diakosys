@@ -102,6 +102,7 @@ export interface WorkflowExecutionStage {
   completedAt?: number;
   output?: string;
   error?: string;
+  retryHistory?: Array<{ attempt: number; error: string; started_at: number }>;
 }
 
 export interface WorkflowExecution {
@@ -114,6 +115,8 @@ export interface WorkflowExecution {
   completedAt: number | null;
   error?: string | null;
   stages: WorkflowExecutionStage[];
+  /** Execution-wide retry attempts (backend caps retries at 3 per execution). */
+  retryAttempts?: number;
 }
 
 export type WorkflowActivityKind =

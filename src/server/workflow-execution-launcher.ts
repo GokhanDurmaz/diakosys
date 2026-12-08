@@ -12,7 +12,9 @@ import {
 import {
   executeWorkflowSequentially,
   failWorkflowExecution,
+  retryStage,
 } from "../workflow-sequential-executor.ts";
+import type { RetryResult } from "../workflow-sequential-executor.ts";
 
 /** The instance lock is held by another coordinator (or the server is closing). */
 export class CoordinatorUnavailableError extends Error {
@@ -66,7 +68,7 @@ export class WorkflowExecutionLauncher {
   private heartbeat: NodeJS.Timeout | null = null;
   private closed = false;
 
-  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   /** One adapter per execution, so cancellation can abort the right prompt. */
   private readonly executionAdapters = new Map<string, OpenCodeAdapter>();
 
@@ -160,6 +162,49 @@ export class WorkflowExecutionLauncher {
     const promise = this.run(executionId, workflow, adapter, authority);
     this.inFlight.set(executionId, promise);
     return { status: "started" };
+  }
+
+  /**
+   * Retry one failed stage of an execution that already reached a terminal
+   * state, then continue from that stage. The caller must pass a lease
+   * obtained from `acquireCoordinator()`; `retry()` takes ownership of that
+   * reference, exactly like `start()`.
+   *
+   * Stage validation, lease claims, and downstream resets stay in
+   * `retryStage`; this method only owns the adapter lifecycle.
+   */
+  async retry(
+    executionId: string,
+    workflow: Workflow,
+    stageIndex: number,
+    authority: CoordinatorAuthority,
+  ): Promise<RetryResult> {
+    if (this.inFlight.has(executionId)) {
+      this.releaseCoordinator();
+      return {
+        success: false,
+        started: false,
+        error: `Execution ${executionId} is already running in this process`,
+      };
+    }
+
+    let adapter: OpenCodeAdapter;
+    try {
+      adapter = this.adapterFactory();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.onError(`adapter startup failed for retry of execution ${executionId}: ${message}`, err);
+      failWorkflowExecution(this.db, executionId, message, "adapter-startup-error");
+      this.releaseCoordinator();
+      return { success: false, started: false, error: message };
+    }
+
+    this.executionAdapters.set(executionId, adapter);
+    // Track the retry like a normal execution so shutdown and cancellation can
+    // abort the adapter prompt while the retried stages run.
+    const promise = this.runRetry(executionId, workflow, stageIndex, adapter, authority);
+    this.inFlight.set(executionId, promise);
+    return await promise;
   }
 
   /** True while this process is executing the given execution. */
@@ -272,6 +317,46 @@ export class WorkflowExecutionLauncher {
     if (this.heartbeat !== null) {
       clearInterval(this.heartbeat);
       this.heartbeat = null;
+    }
+  }
+
+  private async runRetry(
+    executionId: string,
+    workflow: Workflow,
+    stageIndex: number,
+    adapter: OpenCodeAdapter,
+    authority: CoordinatorAuthority,
+  ): Promise<RetryResult> {
+    try {
+      const result = await retryStage(
+        this.db,
+        this.store,
+        adapter,
+        executionId,
+        stageIndex,
+        workflow,
+        authority,
+      );
+      if (!result.success) {
+        this.onError(
+          `retry of stage ${stageIndex} in execution ${executionId} did not complete: ${result.error ?? "unknown error"}`,
+        );
+      }
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.onError(`retry of execution ${executionId} threw before persisting a failure: ${message}`, err);
+      failWorkflowExecution(this.db, executionId, message, "unhandled-error");
+      return { success: false, started: true, error: message };
+    } finally {
+      try {
+        await adapter.close();
+      } catch (err) {
+        this.onError(`failed to close adapter for retry of execution ${executionId}`, err);
+      }
+      this.executionAdapters.delete(executionId);
+      this.inFlight.delete(executionId);
+      this.releaseCoordinator();
     }
   }
 
