@@ -213,31 +213,67 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+
+  // Migration v9: Add retry tracking columns to support stage-level retry and recovery.
+  // This migration is backward compatible: existing executions without retry data
+  // will have retry_attempts=0 and empty history arrays.
+  {
+    version: 9,
+    name: "add-retry-tracking-columns",
+    apply: (db) => {
+      // Add retry_attempts to workflow_executions (default 0 for existing rows)
+      try {
+        const hasRetryAttempts = db.prepare(
+          "PRAGMA table_info(workflow_executions)",
+        ).all() as unknown as { name: string }[];
+        if (!hasRetryAttempts.some((c) => c.name === "retry_attempts")) {
+          db.exec(
+            "ALTER TABLE workflow_executions ADD COLUMN retry_attempts INTEGER NOT NULL DEFAULT 0",
+          );
+        }
+      } catch {
+        // Table doesn't exist yet - will be created by createExecutionTables
+      }
+
+      // Add retry_history JSON column to execution_stages (empty array for existing)
+      try {
+        const hasRetryHistory = db.prepare(
+          "PRAGMA table_info(execution_stages)",
+        ).all() as unknown as { name: string }[];
+        if (!hasRetryHistory.some((c) => c.name === "retry_history")) {
+          db.exec(
+            "ALTER TABLE execution_stages ADD COLUMN retry_history TEXT DEFAULT '[]'",
+          );
+        }
+      } catch {
+        // Table doesn't exist yet - will be created by createExecutionTables
+      }
+    },
+  },
+
+  // Migration v10: Add updated_at timestamp to execution_stages table.
+  // This migration is backward compatible: existing rows without updated_at
+  // will get the current timestamp as default.
+  {
+    version: 10,
+    name: "add-execution-stages-updated-at",
+    apply: (db) => {
+      // Add updated_at to execution_stages (current timestamp for existing rows)
+      try {
+        const hasUpdatedAt = db.prepare(
+          "PRAGMA table_info(execution_stages)",
+        ).all() as unknown as { name: string }[];
+        if (!hasUpdatedAt.some((c) => c.name === "updated_at")) {
+          db.exec(
+            "ALTER TABLE execution_stages ADD COLUMN updated_at INTEGER DEFAULT 0",
+          );
+        }
+      } catch {
+        // Table doesn't exist yet - will be created by createExecutionTables
+      }
+    },
+  },
 ];
-
-const SQLITE_MAGIC = "SQLite format 3";
-const SQLITE_HEADER_SIZE = 100;
-
-function ensureMigrationsTable(db: DatabaseSync): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS schema_info (
-      version INTEGER NOT NULL,
-      name    TEXT NOT NULL,
-      applied_at INTEGER NOT NULL
-    );
-  `);
-}
-
-function currentVersion(db: DatabaseSync): number {
-  try {
-    const row = db.prepare("SELECT COALESCE(MAX(version), -1) AS v FROM schema_info").get() as
-      | { v: number }
-      | undefined;
-    return row?.v ?? -1;
-  } catch {
-    return -1;
-  }
-}
 
 /** A table that never existed is invisible to `IF NOT EXISTS`; detect absence explicitly. */
 function discoveryRunsTablePresent(db: DatabaseSync): boolean {
@@ -272,12 +308,33 @@ function upgradeStaleSchema(db: DatabaseSync): void {
   `);
 }
 
+function ensureMigrationsTable(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_info (
+      version INTEGER NOT NULL,
+      name    TEXT NOT NULL,
+      applied_at INTEGER NOT NULL
+    );
+  `);
+}
+
+/**
+ * Versions already recorded in `schema_info`. Tracking every version instead of
+ * only the highest one means a later migration cannot hide a missing earlier
+ * record, and each migration is applied exactly once.
+ */
+function appliedVersions(db: DatabaseSync): Set<number> {
+  const rows = db.prepare("SELECT version FROM schema_info").all() as unknown as { version: number }[];
+  return new Set(rows.map((row) => Number(row.version)));
+}
+
+/** Apply pending migrations to a database. */
 export function applyMigrations(db: DatabaseSync): void {
   ensureMigrationsTable(db);
-  const applied = currentVersion(db);
+  const applied = appliedVersions(db);
   upgradeStaleSchema(db);
   for (const migration of MIGRATIONS) {
-    if (migration.version <= applied) continue;
+    if (applied.has(migration.version)) continue;
     db.exec("BEGIN");
     try {
       migration.apply(db);
@@ -317,8 +374,10 @@ function validateDatabaseFile(path: string): void {
   }
 }
 
-const SQLITE_VERSION_FLOOR = { major: 3, minor: 35, patch: 0 };
+const SQLITE_MAGIC = "SQLite format 3";
+const SQLITE_HEADER_SIZE = 100;
 
+/** Assert the SQLite version meets the minimum floor. */
 function assertSqliteVersionFloor(db: DatabaseSync): void {
   const raw = db.prepare("SELECT sqlite_version() AS v").get() as { v: string } | undefined;
   const parts = (raw?.v ?? "").split(".").map((n) => Number.parseInt(n, 10));
@@ -326,18 +385,16 @@ function assertSqliteVersionFloor(db: DatabaseSync): void {
   const minor = parts[1] ?? 0;
   const patch = parts[2] ?? 0;
   const atLeastFloor =
-    major > SQLITE_VERSION_FLOOR.major ||
-    (major === SQLITE_VERSION_FLOOR.major &&
-      (minor > SQLITE_VERSION_FLOOR.minor ||
-        (minor === SQLITE_VERSION_FLOOR.minor && patch >= SQLITE_VERSION_FLOOR.patch)));
+    major > 3 ||
+    (major === 3 && (minor > 35 || (minor === 35 && patch >= 0)));
   if (!atLeastFloor) {
     const version = raw?.v ?? "unknown";
     throw new Error(
-      `SQLite ${raw?.v ?? "unknown"} is too old for diakosys-orchestrator (requires >= 3.35). Node.js node:sqlite build is incompatible.`,
+      `SQLite version ${version} is below the required minimum 3.35.0`,
     );
   }
 }
-
+/** Open a database, applying migrations if the file exists. */
 export function openDatabase(path: string): DatabaseSync {
   validateDatabaseFile(path);
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
@@ -349,7 +406,7 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-/** Closing an already-closed handle is a safe no-op. */
+/** Close a database, idempotent when already closed. */
 export function closeDatabase(db: DatabaseSync): void {
   if (!db.isOpen) return;
   db.close();

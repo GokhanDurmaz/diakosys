@@ -65,6 +65,49 @@ function claimExecution(
   });
 }
 
+/**
+ * Claim a terminal execution for a retry.
+ *
+ * `claimExecution` can only be won against a `running` execution, so a failed
+ * or cancelled execution has no lease to take over. This is the retry-specific
+ * counterpart. One conditional UPDATE:
+ * - rejects executions that are not `failed` or `cancelled`,
+ * - rejects executions whose lease is still live for a different owner,
+ * - moves the execution to `running`, records ownership, extends the lease and
+ *   bumps `exec_gen` in the same statement.
+ *
+ * Exactly one concurrent retry can win: the second one no longer matches
+ * `status IN ('failed', 'cancelled')` and reports zero changes.
+ */
+function claimExecutionForRetry(
+  db: DatabaseSync,
+  executionId: string,
+  owner: string,
+  ttlMs: number,
+): ExecutionClaim {
+  return withWriteTx(db, (tx) => {
+    const now = tx.now();
+    const result = db
+      .prepare(
+        `UPDATE workflow_executions
+         SET status = 'running', error = NULL, completed_at = NULL,
+             executor_owner = ?, executor_lease_expires_at = ?,
+             exec_gen = exec_gen + 1, updated_at = ?
+         WHERE id = ?
+           AND status IN ('failed', 'cancelled')
+           AND (executor_owner IS NULL OR executor_owner = ? OR executor_lease_expires_at <= ?)`,
+      )
+      .run(owner, now + ttlMs, now, executionId, owner, now);
+    if (Number(result.changes) !== 1) {
+      return { claimed: false, generation: 0 };
+    }
+    const row = db.prepare(`SELECT exec_gen FROM workflow_executions WHERE id = ?`).get(executionId) as {
+      exec_gen: number;
+    };
+    return { claimed: true, generation: Number(row.exec_gen) };
+  });
+}
+
 function renewExecutionLease(
   db: DatabaseSync,
   executionId: string,
@@ -367,6 +410,188 @@ export async function executeWorkflowSequentially(
     }
     return { success: false, error: message };
   } finally {
+    releaseExecutionLease(db, executionId, owner, claim.generation);
+  }
+}
+
+/**
+ * Retry one failed stage of a terminal execution and continue from there.
+ *
+ * Sequence:
+ * 1. `claimExecutionForRetry` atomically moves `failed`/`cancelled` to
+ *    `running` and takes the execution lease, so only one retry can win.
+ * 2. The target stage must be `failed` and every preceding stage `success`.
+ * 3. The target stage and every later stage are reset to `pending`; earlier
+ *    successful stages and their outputs are left untouched.
+ * 4. `current_stage` is rewound to the retried stage.
+ * 5. The retry lease is handed back and {@link executeWorkflowSequentially}
+ *    re-claims it, so the normal claim/renew/release path remains the single
+ *    owner of the execution while stages run. Successful predecessors are not
+ *    re-run, and later stages run only after the retried stage succeeds.
+ */
+export interface RetryResult {
+  /** True only when the retried execution finished successfully. */
+  success: boolean;
+  /**
+   * True when the retry claim was won and the executor actually ran the
+   * rewound stages. A rejected retry never starts, so callers can tell
+   * "retry could not start" apart from "retry ran and failed again".
+   */
+  started: boolean;
+  /** 1-based retry attempt recorded for this stage, 0 when nothing ran. */
+  attempt?: number;
+  error?: string;
+}
+
+export async function retryStage(
+  db: DatabaseSync,
+  store: TaskStore,
+  adapter: OpenCodeAdapter,
+  executionId: string,
+  targetStageIndex: number,
+  workflow: Workflow,
+  coordinatorAuthority: CoordinatorAuthority,
+): Promise<RetryResult> {
+  if (!workflow.stages || workflow.stages.length === 0) {
+    return { success: false, started: false, error: "Workflow has no stages" };
+  }
+
+  const owner = coordinatorAuthority.owner;
+  const claim = claimExecutionForRetry(db, executionId, owner, EXECUTION_LEASE_TTL_MS);
+  if (!claim.claimed) {
+    const status = currentExecutionStatus(db, executionId);
+    return {
+      success: false,
+      started: false,
+      error: `Execution ${executionId} cannot be retried: it is ${status} or its lease is still held by another executor`,
+    };
+  }
+
+  // A retry that is rejected after the claim must leave the execution failed
+  // again, so a rejected retry never strands a `running` execution with a
+  // lease nobody owns.
+  const rejectRetry = (error: string): RetryResult => {
+    markExecutionFailed(db, executionId, error);
+    return { success: false, started: false, error };
+  };
+
+  // Number of the retry attempt recorded once the retry actually starts.
+  let attemptNumber = 0;
+
+  try {
+    // Re-read after winning the claim: a concurrent transition may have moved
+    // the execution out of `running` between the claim and this read.
+    const claimedRow = db.prepare("SELECT * FROM workflow_executions WHERE id = ?").get(executionId) as Record<
+      string,
+      unknown
+    >;
+    if (String(claimedRow.status) !== "running") {
+      return rejectRetry(`Execution ${executionId} became ${String(claimedRow.status)} before retry`);
+    }
+
+    if (targetStageIndex < 0 || targetStageIndex >= workflow.stages.length) {
+      return rejectRetry(`Stage ${targetStageIndex} does not exist in execution ${executionId}`);
+    }
+
+    const targetStage = db
+      .prepare(
+        `SELECT stage_index, status, error, retry_history
+         FROM execution_stages WHERE execution_id = ? AND stage_index = ?`,
+      )
+      .get(executionId, targetStageIndex) as
+      | { stage_index: number; status: string; error: string | null; retry_history: string | null }
+      | undefined;
+    if (targetStage === undefined || targetStage.status !== "failed") {
+      const status = targetStage?.status ?? "missing";
+      return rejectRetry(`Stage ${targetStageIndex} is ${status} and cannot be retried`);
+    }
+
+    const priorBad = db
+      .prepare(
+        `SELECT stage_index, status FROM execution_stages
+         WHERE execution_id = ? AND stage_index < ? AND status != 'success'`,
+      )
+      .all(executionId, targetStageIndex) as { stage_index: number; status: string }[];
+    if (priorBad.length > 0) {
+      const firstBad = priorBad[0];
+      return rejectRetry(
+        `Cannot retry stage ${targetStageIndex}: stage ${firstBad?.stage_index ?? "unknown"} is ${firstBad?.status ?? "unknown"}, not success`,
+      );
+    }
+
+    const now = Date.now();
+    // Attempt bookkeeping happens only after the claim was won and the retry
+    // validated, so a rejected retry never consumes one of the limited attempts.
+    let previousHistory: unknown[] = [];
+    if (targetStage.retry_history) {
+      try {
+        const parsed = JSON.parse(String(targetStage.retry_history));
+        if (Array.isArray(parsed)) previousHistory = parsed;
+      } catch {
+        previousHistory = [];
+      }
+    }
+    attemptNumber = Number(claimedRow.retry_attempts ?? 0) + 1;
+    db.prepare(
+      `UPDATE execution_stages
+       SET retry_history = ?, updated_at = ?
+       WHERE execution_id = ? AND stage_index = ?`,
+    ).run(
+      JSON.stringify([
+        ...previousHistory,
+        {
+          attempt: attemptNumber,
+          error: targetStage.error || "Unknown error",
+          started_at: now,
+        },
+      ]),
+      now,
+      executionId,
+      targetStageIndex,
+    );
+    db.prepare(
+      `UPDATE workflow_executions SET retry_attempts = ?, updated_at = ?
+       WHERE id = ? AND status = 'running'`,
+    ).run(attemptNumber, now, executionId);
+
+    // Rewind the retried stage and everything after it. `retry_history` is not
+    // touched, so previous attempts stay observable.
+    db.prepare(
+      `UPDATE execution_stages
+       SET status = 'pending', started_at = NULL, completed_at = NULL,
+           output = NULL, error = NULL, updated_at = ?
+       WHERE execution_id = ? AND stage_index >= ?`,
+    ).run(now, executionId, targetStageIndex);
+
+    db.prepare(
+      `UPDATE workflow_executions SET current_stage = ?, updated_at = ?
+       WHERE id = ? AND status = 'running'`,
+    ).run(targetStageIndex, now, executionId);
+
+    // Hand the lease back so the executor's own claim/renew/release cycle owns
+    // the execution while the stages run. The coordinator instance lock kept by
+    // the caller serializes retry requests meanwhile.
+    releaseExecutionLease(db, executionId, owner, claim.generation);
+
+    const executed = await executeWorkflowSequentially(
+      db,
+      store,
+      adapter,
+      executionId,
+      workflow,
+      coordinatorAuthority,
+    );
+    return { success: executed.success, started: true, attempt: attemptNumber, error: executed.error };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    markExecutionFailed(db, executionId, message);
+    if (currentExecutionStatus(db, executionId) === "failed") {
+      publishWorkflowEvent("workflow.failed", executionId, { reason: "retry-error", error: message });
+    }
+    return { success: false, started: true, attempt: attemptNumber, error: message };
+  } finally {
+    // Only clears the lease when this retry claim is still the current one; a
+    // re-claim by the executor bumps `exec_gen` and makes this a no-op.
     releaseExecutionLease(db, executionId, owner, claim.generation);
   }
 }

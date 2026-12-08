@@ -1342,3 +1342,33 @@ test("v2: without an agent the session.create body is unchanged (no agent key at
   });
   await stub.close();
 });
+
+test("v2: an explicit create directory overrides the adapter location", async () => {
+  const stub = await startV2SessionStub();
+  const client = createV2Client({ url: stub.url, close() {} }, {
+    directory: PROJECT_DIR,
+    model: { providerID: "mimo-q8-m5", modelID: "mimo-q8" },
+    agent: "plan",
+    location: { directory: PROJECT_DIR },
+    password: "stub-password",
+    hostname: "localhost",
+    port: 0,
+    timeout: 2_000,
+  });
+  // A workflow stage passes the project the task belongs to; the session must
+  // be scoped to that directory, not to the orchestrator's own project.
+  await client.create("build", "/tmp/stage-project");
+  assert.deepEqual(stub.bodies[0], {
+    model: { providerID: "mimo-q8-m5", id: "mimo-q8" },
+    agent: "build",
+    location: { directory: "/tmp/stage-project" },
+  });
+  // Without the override the configured location still applies.
+  await client.create();
+  assert.deepEqual(stub.bodies[1], {
+    model: { providerID: "mimo-q8-m5", id: "mimo-q8" },
+    agent: "plan",
+    location: { directory: PROJECT_DIR },
+  });
+  await stub.close();
+});

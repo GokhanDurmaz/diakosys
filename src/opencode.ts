@@ -143,8 +143,12 @@ export interface OpenCodeAdapter {
    * once per area so each area gets its own conversation history (an area's
    * prompts, responses and tool rounds must never leak into another area);
    * a failure here is reported against the area that requested the session.
+   *
+   * `directory` scopes the new session's working directory — the project the
+   * agent reads and edits. When it is omitted the adapter's own
+   * projectDirectory is used.
    */
-  beginSession?(agent?: string): Promise<string>;
+  beginSession?(agent?: string, directory?: string): Promise<string>;
   /** List agents from the OpenCode server catalog. */
   listAgents(): Promise<AgentDescriptor[]>;
   /** Get a specific agent by ID for validation. */
@@ -369,6 +373,13 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
   private currentSessionId: string | null = null;
   /** Track the agent bound to the current session for v2. */
   private currentSessionAgent: string | undefined = undefined;
+  /**
+   * Track the working directory the current v2 session was created with. A v2
+   * session binds both its agent and its location at creation, so reusing a
+   * session across two different project directories would run the second
+   * prompt inside the first project's tree.
+   */
+  private currentSessionDirectory: string | undefined = undefined;
   private readonly modelProvider: string;
   private readonly modelId: string;
   private readonly locationDirectory: string;
@@ -466,18 +477,26 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     }
   }
 
-  /** Create a session and make it the current one; the only create call site. */
-  private async createSession(agent?: string): Promise<string> {
+  /** Create a session and make it the current one; the only create call site.
+   *  `directory` scopes the session's working directory; without it the
+   *  adapter's projectDirectory applies. */
+  private async createSession(agent?: string, directory?: string): Promise<string> {
     const client = this.client;
     if (client === null || this.server === null) {
       throw new Error("opencode adapter not started");
     }
     // create() is the only session-creating call; callers must go through
     // ensureSession()/beginSession() so session ids stay tracked accurately.
-    this.currentSessionId = await client.create(agent);
+    this.currentSessionId = await client.create(agent, directory);
     // For v2, the agent is bound at session creation; track it.
     // For v1, the agent is per-prompt; we still track what was requested.
     this.currentSessionAgent = agent ?? this.options.agent;
+    // Record the directory the session was actually created with so a later
+    // prompt for a different project cannot silently reuse it. With no explicit
+    // directory the v2 client falls back to the adapter's own location, which
+    // is constant for this adapter — store that resolved value so the reuse
+    // check in ensureSession compares like with like.
+    this.currentSessionDirectory = directory ?? this.locationDirectory;
     return this.currentSessionId;
   }
 
@@ -521,30 +540,39 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
    * A create failure rejects with the underlying client error — the caller
    * (the engine) attributes it to the area that asked for the session.
    */
-  async beginSession(agent?: string): Promise<string> {
+  async beginSession(agent?: string, directory?: string): Promise<string> {
     await this.start();
-    return this.createSession(agent);
+    return this.createSession(agent, directory);
   }
 
   /**
    * Ensure the adapter has an active session. For v2 backends, creates a new
-   * session when the requested agent differs from the current session's agent,
-   * ensuring per-prompt agent selection. For v1 backends, always reuses the
-   * same session (agent is passed per prompt).
+   * session when the requested agent or project directory differs from the
+   * current session's, ensuring per-prompt agent selection and that a prompt
+   * never runs inside another project's working directory. For v1 backends,
+   * always reuses the same session (agent and project directory are passed per
+   * prompt; a v1 session has no per-session location).
    */
-  private async ensureSession(inputAgent?: string): Promise<string> {
+  private async ensureSession(inputAgent?: string, directory?: string): Promise<string> {
     await this.start();
-    // For v2: create new session if agent differs
+    // For v2: create new session if agent or directory differs
     if (this.client instanceof V2ClientImpl) {
       const effectiveAgent = inputAgent ?? this.options.agent;
-      if (this.currentSessionId !== null && this.currentSessionAgent === effectiveAgent) {
+      // An explicit directory always wins; without one the session keeps the
+      // adapter's projectDirectory, which is constant for this adapter.
+      const effectiveDirectory = directory ?? this.locationDirectory;
+      if (
+        this.currentSessionId !== null &&
+        this.currentSessionAgent === effectiveAgent &&
+        this.currentSessionDirectory === effectiveDirectory
+      ) {
         return this.currentSessionId;
       }
-      return this.createSession(effectiveAgent);
+      return this.createSession(effectiveAgent, directory);
     }
     // For v1: reuse existing session; agent is handled per-prompt
     if (this.currentSessionId === null) {
-      return this.createSession();
+      return this.createSession(undefined, directory);
     }
     return this.currentSessionId;
   }
@@ -563,7 +591,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
       throw new Error("opencode adapter not started");
     }
     // Use ensureSession which handles v2 per-prompt agent selection
-    await this.ensureSession(input.agent);
+    await this.ensureSession(input.agent, input.directory);
     if (client instanceof V1ClientImpl) {
       const v1client = client as V1Client;
       return v1client.prompt({
@@ -619,6 +647,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     }
     this.currentSessionId = null;
     this.currentSessionAgent = undefined;
+    this.currentSessionDirectory = undefined;
     if (this.server !== null) {
       this.server.close();
       this.server = null;
@@ -693,6 +722,8 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
   readonly createdSessions: string[] = [];
   /** Track agents used for each session creation (for testing). */
   readonly sessionAgents: Array<string | undefined> = [];
+  /** Track the working directory each mock session was created with. */
+  readonly sessionDirectories: Array<string | undefined> = [];
   /** Tests can flip this to model an adapter whose readiness probe fails. */
   ready = true;
   /**
@@ -733,12 +764,13 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     return this.ready;
   }
 
-  async beginSession(agent?: string): Promise<string> {
+  async beginSession(agent?: string, directory?: string): Promise<string> {
     this.sessionSeq += 1;
     this.currentSessionId = `ses_mock_${this.sessionSeq}`;
     this.createdSessions.push(this.currentSessionId);
     this.currentSessionAgent = agent ?? this.options.agent;
     this.sessionAgents.push(this.currentSessionAgent);
+    this.sessionDirectories.push(directory);
     return this.currentSessionId;
   }
 

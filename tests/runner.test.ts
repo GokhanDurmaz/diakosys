@@ -129,7 +129,7 @@ test("prompt timeout returns FAILED in-band instead of throwing from the timer",
 
     assert.ok(outcome);
     assert.equal(outcome.state, "FAILED");
-    assert.match(outcome.output, /prompt timed out after 25ms with no VERDICT line/);
+    assert.match(outcome.output, /prompt timed out after 25ms \(no completion within the stage prompt deadline\)/);
 
     // The abort is attempted after the timeout rejection; let its microtasks run.
     await new Promise((resolve) => setImmediate(resolve));
@@ -376,6 +376,11 @@ test("freshSession: creates a new session before prompting when enabled", async 
     // beginSession should have been called once to create a fresh session
     assert.equal(adapter.createdSessions.length, 1, "one session should be created for fresh execution");
     assert.equal(adapter.sessionAgents[0], undefined, "session agent is undefined when not specified");
+    assert.equal(
+      adapter.sessionDirectories[0],
+      "/tmp/project",
+      "the fresh session is scoped to the task's project directory",
+    );
   } finally {
     s.close();
   }

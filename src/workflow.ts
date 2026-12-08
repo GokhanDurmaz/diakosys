@@ -92,14 +92,17 @@ export function createWorkflow(
     VALUES (?, ?, ?, ?, ?, ?)
   `);
 
-  stmt.run(workflowId, workflow.name, workflow.description, String(workflow.projectDirectory ?? ''), now, now);
+  // An absent project directory is stored as '' and reported as undefined, so
+  // callers never see the literal string "undefined" as a working directory.
+  const projectDirectory = workflow.projectDirectory === undefined ? "" : String(workflow.projectDirectory);
+  stmt.run(workflowId, workflow.name, workflow.description, projectDirectory, now, now);
 
   // Save stages
   saveWorkflowStages(db, workflow.id, workflow.stages);
 
   return {
     ...workflow,
-    projectDirectory: String(workflow.projectDirectory) || undefined,
+    projectDirectory: projectDirectory || undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -435,6 +438,7 @@ export async function discoverAvailableAgents(): Promise<{
  * Workflow execution tracking for orchestration.
  */
 export interface WorkflowExecutionStage {
+  id: string;
   stageIndex: number;
   status: 'pending' | 'running' | 'success' | 'failed';
   agentAssignments?: string[];
@@ -442,6 +446,7 @@ export interface WorkflowExecutionStage {
   completedAt?: number;
   output?: string;
   error?: string;
+  retryHistory?: Array<{ attempt: number; error: string; started_at: number }>;
 }
 
 export interface WorkflowExecution {
@@ -454,6 +459,7 @@ export interface WorkflowExecution {
   completedAt: number | null;
   error?: string | null;
   stages: WorkflowExecutionStage[];
+  retryAttempts?: number;
 }
 
 /**
@@ -477,7 +483,8 @@ export function createExecutionTables(db: DatabaseSync): void {
       error TEXT,
       executor_owner TEXT,
       executor_lease_expires_at INTEGER,
-      exec_gen INTEGER NOT NULL DEFAULT 0
+      exec_gen INTEGER NOT NULL DEFAULT 0,
+      retry_attempts INTEGER NOT NULL DEFAULT 0
     )
   `);
 
@@ -490,8 +497,10 @@ export function createExecutionTables(db: DatabaseSync): void {
       agent_assignments TEXT DEFAULT '[]',
       started_at INTEGER,
       completed_at INTEGER,
+      updated_at INTEGER DEFAULT 0,
       output TEXT,
-      error TEXT
+      error TEXT,
+      retry_history TEXT DEFAULT '[]'
     )
   `);
 
@@ -514,6 +523,8 @@ export function createExecutionTables(db: DatabaseSync): void {
   ensureExecutionColumn(db, "workflow_executions", "exec_gen", "exec_gen INTEGER NOT NULL DEFAULT 0");
   ensureExecutionColumn(db, "execution_stages", "output", "output TEXT");
   ensureExecutionColumn(db, "execution_stages", "error", "error TEXT");
+  ensureExecutionColumn(db, "workflow_executions", "retry_attempts", "retry_attempts INTEGER NOT NULL DEFAULT 0");
+  ensureExecutionColumn(db, "execution_stages", "retry_history", "retry_history TEXT DEFAULT \'[]\'");
 
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
@@ -542,7 +553,8 @@ function ensureExecutionColumn(db: DatabaseSync, table: string, column: string, 
 export function getExecutionStages(db: DatabaseSync, executionId: string): WorkflowExecutionStage[] {
   const rows = db
     .prepare(
-      `SELECT stage_index, status, agent_assignments, started_at, completed_at, output, error
+      `SELECT stage_index, status, agent_assignments, started_at, completed_at,
+              output, error, id, retry_history
        FROM execution_stages WHERE execution_id = ? ORDER BY stage_index, rowid`,
     )
     .all(executionId) as Array<Record<string, unknown>>;
@@ -553,6 +565,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
   return [...byIndex.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([stageIndex, row]) => ({
+      id: String(row.id),
       stageIndex,
       status: row.status as WorkflowExecutionStage['status'],
       agentAssignments: row.agent_assignments
@@ -566,6 +579,9 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
           : Number(row.completed_at),
       output: row.output === null || row.output === undefined ? undefined : String(row.output),
       error: row.error === null || row.error === undefined ? undefined : String(row.error),
+      retryHistory: row.retry_history
+        ? JSON.parse(String(row.retry_history))
+        : undefined,
     }));
 }
 
@@ -580,6 +596,10 @@ function executionFromRow(db: DatabaseSync, row: Record<string, unknown>): Workf
     completedAt:
       row.completed_at === null || row.completed_at === undefined ? null : Number(row.completed_at),
     error: row.error === null || row.error === undefined ? null : String(row.error),
+    retryAttempts:
+      row.retry_attempts === null || row.retry_attempts === undefined
+        ? 0
+        : Number(row.retry_attempts),
     stages: getExecutionStages(db, String(row.id)),
   };
 }

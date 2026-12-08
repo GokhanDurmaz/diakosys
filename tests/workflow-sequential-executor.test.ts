@@ -51,12 +51,18 @@ function setup(): Harness {
 
 function makeWorkflow(
   db: DatabaseSync,
-  opts: { id: string; name: string; stages: Array<{ id: string; name: string; instructions?: string; agent?: string }> },
+  opts: {
+    id: string;
+    name: string;
+    stages: Array<{ id: string; name: string; instructions?: string; agent?: string }>;
+    projectDirectory?: string;
+  },
 ) {
   return createWorkflow(db, {
     id: opts.id,
     name: opts.name,
     description: "",
+    projectDirectory: opts.projectDirectory,
     stages: opts.stages.map((s, index) => ({
       id: s.id,
       name: s.name,
@@ -1005,6 +1011,105 @@ test("fresh session: prompt uses the session created for that stage", async () =
       assert.equal(firstCall.sessionId, adapter.createdSessions[0], "first prompt uses first session");
       assert.equal(secondCall.sessionId, adapter.createdSessions[1], "second prompt uses second session");
     }
+  } finally {
+    h.close();
+  }
+});
+
+test("fresh session: a stage session is scoped to the workflow project directory", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_project_dir",
+      name: "Project Directory Workflow",
+      projectDirectory: "/tmp/stage-project",
+      stages: [
+        { id: "st_1", name: "First", instructions: "work", agent: "agent-a" },
+      ],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+
+    // The session the stage runs in must belong to the project the workflow
+    // targets, not to the orchestrator process's own working directory.
+    assert.equal(adapter.sessionDirectories[0], "/tmp/stage-project", "the stage session is created in the workflow project directory");
+    assert.equal(adapter.calls[0]?.directory, "/tmp/stage-project", "the stage prompt targets the workflow project directory");
+  } finally {
+    h.close();
+  }
+});
+
+test("fresh session: a workflow without a project directory falls back to the orchestrator directory", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_no_project_dir",
+      name: "No Project Directory Workflow",
+      stages: [{ id: "st_1", name: "First", instructions: "work", agent: "agent-a" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+
+    assert.equal(adapter.sessionDirectories[0], process.cwd(), "the session falls back to the orchestrator working directory");
+    assert.equal(adapter.calls[0]?.directory, process.cwd(), "the prompt falls back to the orchestrator working directory");
+  } finally {
+    h.close();
+  }
+});
+
+test("project directory isolation: two workflows never share a session directory", async () => {
+  const h = setup();
+  try {
+    const workflowA = makeWorkflow(h.db, {
+      id: "wf_iso_a",
+      name: "Workflow A",
+      projectDirectory: "/tmp/project-a",
+      stages: [
+        { id: "st_a1", name: "A1", instructions: "work", agent: "agent-a" },
+        { id: "st_a2", name: "A2", instructions: "work", agent: "agent-a" },
+      ],
+    });
+    const workflowB = makeWorkflow(h.db, {
+      id: "wf_iso_b",
+      name: "Workflow B",
+      projectDirectory: "/tmp/project-b",
+      stages: [{ id: "st_b1", name: "B1", instructions: "work", agent: "agent-a" }],
+    });
+    const executionA = createExecution(h.db, workflowA);
+    const executionB = createExecution(h.db, workflowB);
+    const adapterA = new MockOpenCodeAdapter(() => "ok");
+    const adapterB = new MockOpenCodeAdapter(() => "ok");
+
+    await executeWorkflowSequentially(h.db, h.store, adapterA, executionA.id, workflowA, h.coordinator);
+    await executeWorkflowSequentially(h.db, h.store, adapterB, executionB.id, workflowB, h.coordinator);
+
+    // Every session of workflow A belongs to A's project, and likewise for B.
+    assert.deepEqual(
+      adapterA.sessionDirectories,
+      ["/tmp/project-a", "/tmp/project-a"],
+      "both of workflow A's stage sessions target A's project directory",
+    );
+    assert.deepEqual(adapterB.sessionDirectories, ["/tmp/project-b"], "workflow B's stage session targets B's project directory");
+
+    // No cross-contamination in either direction.
+    assert.ok(
+      !adapterA.sessionDirectories.includes("/tmp/project-b"),
+      "workflow A never runs in workflow B's directory",
+    );
+    assert.ok(
+      !adapterB.sessionDirectories.includes("/tmp/project-a"),
+      "workflow B never runs in workflow A's directory",
+    );
+    assert.deepEqual(
+      adapterA.calls.map((c) => c.directory),
+      ["/tmp/project-a", "/tmp/project-a"],
+      "workflow A's prompts target A's project directory",
+    );
+    assert.deepEqual(adapterB.calls.map((c) => c.directory), ["/tmp/project-b"], "workflow B's prompt targets B's project directory");
   } finally {
     h.close();
   }

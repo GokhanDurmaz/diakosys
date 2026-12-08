@@ -244,9 +244,26 @@ export async function executeWorkflowStage(
       return { success: false, error: `Stage ${stageIndex} is already running or was interrupted; deliberate recovery required` };
     }
 
+    // A stage rewound to `pending` by a retry already owns a task. Re-running
+    // it reuses that task instead of creating a duplicate: the task is put back
+    // into a claimable state and the claim itself bumps its attempt counter.
     const existingTaskId = getWorkflowStageTaskId(db, executionId, stageIndex);
     if (existingTaskId !== null) {
-      return { success: false, error: `Stage ${stageIndex} already has a task (${existingTaskId})` };
+      const previous = db.prepare("SELECT status FROM tasks WHERE id = ?").get(existingTaskId) as
+        | { status: string }
+        | undefined;
+      if (previous !== undefined && previous.status !== "BACKLOG") {
+        const rewoundAt = Date.now();
+        db.prepare(
+          `UPDATE tasks
+           SET status = 'BACKLOG', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+           WHERE id = ?`,
+        ).run(rewoundAt, existingTaskId);
+        db.prepare(
+          `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
+           VALUES (?, 'transition', ?, 'BACKLOG', 'workflow stage retry', ?)`
+        ).run(existingTaskId, previous.status, rewoundAt);
+      }
     }
 
     // Validate the selected agent ID is a non-empty string
@@ -293,29 +310,32 @@ export async function executeWorkflowStage(
       }
     }
 
-    // Create the stage task and its identity mapping atomically.
+    // Create the stage task and its identity mapping atomically. A retried
+    // stage keeps the task it already owns, so only a first run creates one.
     const taskTitle = `${workflow.name}: ${stage.name}`;
-    const taskDescription = buildStageTaskDescription(db, executionId, stageIndex, stage, workflow);
-    const taskId = `task_${startedAt}_${Math.random().toString(36).slice(2, 12)}`;
-    withWriteTx(db, (tx) => {
-      const now = tx.now();
-      db.prepare(
-        `INSERT INTO tasks
-           (id, title, description, status, priority, created_at, updated_at, attempts, last_run_at, execution_metadata, exec_gen, lease_owner, lease_expires_at)
-         VALUES (?, ?, ?, 'BACKLOG', ?, ?, ?, 0, NULL, ?, 0, NULL, NULL)`,
-      ).run(taskId, taskTitle, taskDescription, 100 - stageIndex, now, now, JSON.stringify({}));
-      db.prepare(
-        `INSERT INTO workflow_stage_tasks (id, execution_id, stage_index, task_id, title, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(
-        `wst_${now}_${Math.random().toString(36).slice(2, 10)}`,
-        executionId,
-        stageIndex,
-        taskId,
-        taskTitle,
-        now,
-      );
-    });
+    const taskId = existingTaskId ?? `task_${startedAt}_${Math.random().toString(36).slice(2, 12)}`;
+    if (existingTaskId === null) {
+      const taskDescription = buildStageTaskDescription(db, executionId, stageIndex, stage, workflow);
+      withWriteTx(db, (tx) => {
+        const now = tx.now();
+        db.prepare(
+          `INSERT INTO tasks
+             (id, title, description, status, priority, created_at, updated_at, attempts, last_run_at, execution_metadata, exec_gen, lease_owner, lease_expires_at)
+           VALUES (?, ?, ?, 'BACKLOG', ?, ?, ?, 0, NULL, ?, 0, NULL, NULL)`,
+        ).run(taskId, taskTitle, taskDescription, 100 - stageIndex, now, now, JSON.stringify({}));
+        db.prepare(
+          `INSERT INTO workflow_stage_tasks (id, execution_id, stage_index, task_id, title, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(
+          `wst_${now}_${Math.random().toString(36).slice(2, 10)}`,
+          executionId,
+          stageIndex,
+          taskId,
+          taskTitle,
+          now,
+        );
+      });
+    }
 
     activityRecorder = createStageActivityRecorder(db, {
       executionId,

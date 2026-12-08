@@ -167,7 +167,8 @@ export interface V2Client {
   /** `GET /api/agent/{id}?location[directory]=…` -> { location, data: AgentInfo } */
   getAgent(agentId: string, directory: string): Promise<import("./agent-catalog.ts").AgentDescriptor>;
   probe(): Promise<string>;
-  create(agent?: string): Promise<string>;
+  /** `directory` overrides the client's default session location. */
+  create(agent?: string, directory?: string): Promise<string>;
   prompt(input: V2PromptInput): Promise<OpenCodePromptResult>;
   abort(sessionId: string): Promise<void>;
 }
@@ -298,12 +299,12 @@ export class V2ClientImpl implements V2Client {
   probe(): Promise<string> {
     return v2Probe(this.client, this.url, this.location);
   }
-  create(agent?: string): Promise<string> {
+  create(agent?: string, directory?: string): Promise<string> {
     return v2Create(this.client, {
       directory: this.directory,
       model: { providerID: this.modelProvider, modelID: this.modelId },
       agent: agent ?? this.agent,
-      location: this.location ?? { directory: this.directory },
+      location: { directory: directory ?? this.location?.directory ?? this.directory },
       password: this.password,
       hostname: this.hostname,
       port: this.port,

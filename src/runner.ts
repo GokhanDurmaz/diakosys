@@ -169,8 +169,10 @@ async function executeClaimedTask(
     // For fresh sessions, create a new session before prompting.
     // This ensures workflow stages run in isolation from each other.
     if (options.freshSession === true) {
-      // Create a new session with the bound agent if specified, otherwise use default
-      await (adapter as any).beginSession(options.agent);
+      // Create a new session with the bound agent if specified, otherwise use
+      // default. The stage's project directory is passed so the session works
+      // in the project the task belongs to, not the orchestrator's own cwd.
+      await (adapter as any).beginSession(options.agent, options.directory);
     }
 
     // Execute prompt with timeout
@@ -191,7 +193,7 @@ async function executeClaimedTask(
             timeoutTimer = setTimeout(() => {
               timeoutFired = true;
               options.lifecycle?.error("execute", "prompt", `prompt timed out after ${promptTimeoutMs}ms`);
-              reject(new Error(`prompt timed out after ${promptTimeoutMs}ms with no VERDICT line`));
+              reject(new Error(`prompt timed out after ${promptTimeoutMs}ms (no completion within the stage prompt deadline)`));
 
               void (async () => {
                 try {

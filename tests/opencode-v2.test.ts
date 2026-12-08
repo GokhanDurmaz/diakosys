@@ -418,6 +418,38 @@ test("v2 session reuse: the second prompt reuses the first session", async () =>
   }
 });
 
+test("v2 session reuse never retains a different project directory", async () => {
+  const stub = await startStub();
+  setHolder(stub.url);
+  const adapter = makeV2Adapter();
+  try {
+    // Two prompts that target different project directories. The agent is the
+    // same for both, so an agent-only reuse check would keep the first
+    // session — and with it the first project's working directory.
+    await adapter.prompt({ ...PROMPT_INPUT, title: "first", description: "", directory: "/tmp/workflow-a" });
+    await adapter.prompt({ ...PROMPT_INPUT, title: "second", description: "", directory: "/tmp/workflow-b" });
+
+    const creates = stub.requests.filter((r) => r.method === "POST" && r.pathname === "/api/session");
+    assert.equal(creates.length, 2, "a prompt for a different project directory gets its own session");
+    const dirs = creates.map(
+      (r) => (JSON.parse(r.body) as { location?: { directory?: string } }).location?.directory,
+    );
+    assert.deepEqual(dirs, ["/tmp/workflow-a", "/tmp/workflow-b"], "each session is created in its own project directory");
+
+    const prompts = stub.requests.filter((r) => r.method === "POST" && /\/prompt$/.test(r.pathname));
+    assert.equal(prompts.length, 2, "both prompts are sent");
+    assert.notEqual(
+      prompts[0]?.pathname,
+      prompts[1]?.pathname,
+      "the second prompt does not run inside the first project's session",
+    );
+  } finally {
+    await adapter.close().catch(() => undefined);
+    await stub.close();
+    clearHolder();
+  }
+});
+
 test("v2 create failure: rejects loudly, sends no prompt, and retries the create on the next prompt", async () => {
   const stub = await startStub({ createFailures: [500] });
   setHolder(stub.url);
