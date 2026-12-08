@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { createApiServer } from "../src/server/api.ts";
 import { closeDatabase, openDatabase } from "../src/db.ts";
 import { createWorkflow } from "../src/workflow.ts";
-import type { Workflow, WorkflowExecution } from "../src/workflow.ts";
+import type { Workflow, WorkflowExecution, WorkflowStage } from "../src/workflow.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import type { AgentDescriptor, OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
 import { UnknownAgentError } from "../src/errors.ts";
@@ -140,18 +140,27 @@ async function startHarness(
   };
 }
 
-type CreatedWorkflow = {
-  id: string;
-  name: string;
-  description?: string;
-  projectDirectory?: string;
-  stages: Array<{ id: string; name: string }>;
-};
+// The workflow endpoints return the full Workflow contract (src/workflow.ts),
+// so the fixture mirrors the real response instead of a stale {id, name} shorthand.
+type CreatedWorkflow = Workflow;
+
+/**
+ * Fetch a stage from a workflow response, failing loudly when it is missing.
+ * This also narrows the index access required by noUncheckedIndexedAccess.
+ */
+function requireStage(workflow: Workflow, index: number): WorkflowStage {
+  const stage = workflow.stages[index];
+  if (!stage) {
+    assert.fail(`workflow ${workflow.id} response is missing stage ${index}`);
+  }
+  return stage;
+}
 
 async function postWorkflow(
   harness: Harness,
   stages: StageInput[],
   name: string = "API Workflow",
+  options?: { projectDirectory?: string },
 ): Promise<{ id: string; status: number; body: unknown }> {
   const id = `wf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const response = await fetch(`${harness.baseUrl}/api/workflows`, {
@@ -161,6 +170,7 @@ async function postWorkflow(
       id,
       name,
       description: "",
+      ...(options?.projectDirectory ? { projectDirectory: options.projectDirectory } : {}),
       stages: stages.map((stage, index) => ({
         id: `${id}_stage_${index}`,
         name: stage.name,
@@ -1263,9 +1273,9 @@ test(
       // Verify stages are persisted with correct names
       const stages = workflow.stages;
       assert.equal(stages.length, 2);
-      assert.equal(stages[0].name, "Initial Stage");
-      assert.equal(stages[1].name, "Stage 2");
-      assert.ok(stages[0].id && stages[1].id, "stages have unique IDs");
+      assert.equal(requireStage(workflow, 0).name, "Initial Stage");
+      assert.equal(requireStage(workflow, 1).name, "Stage 2");
+      assert.ok(requireStage(workflow, 0).id && requireStage(workflow, 1).id, "stages have unique IDs");
 
       // Execute to verify execution uses the correct stage titles
       const started = await startExecution(harness, workflow.id);
@@ -1481,7 +1491,7 @@ test(
         "Agent Persistence Test",
       );
 
-      assert.equal(workflow.stages[0].agentAssignments?.length, 0, "initially no agent");
+      assert.equal(requireStage(workflow, 0).agentAssignments.length, 0, "initially no agent");
 
       // Update to assign Build agent using PUT with full stage object
       const responseText = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`, {
@@ -1492,7 +1502,7 @@ test(
           description: "",
           stages: [
             { 
-              id: workflow.stages[0].id,
+              id: requireStage(workflow, 0).id,
               name: "Research Stage", 
               instructions: "research it", 
               agentAssignments: ["build"], 
@@ -1505,8 +1515,8 @@ test(
       assert.ok(responseText.status >= 200 && responseText.status < 400, "API accepts update");
 
       // Verify assignment persisted
-      const updatedWorkflow = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`).then(r => r.json());
-      assert.deepStrictEqual(updatedWorkflow.stages[0].agentAssignments, ["build"], "Build agent persisted");
+      const updatedWorkflow = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(requireStage(updatedWorkflow, 0).agentAssignments, ["build"], "Build agent persisted");
     } finally {
       await harness.close();
     }
@@ -1527,11 +1537,11 @@ test(
         "Reload Test",
       );
 
-      assert.deepStrictEqual(workflow.stages[0].agentAssignments, ["build"]);
+      assert.deepStrictEqual(requireStage(workflow, 0).agentAssignments, ["build"]);
 
       // Reload via GET
-      const reloaded = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`).then(r => r.json());
-      assert.deepStrictEqual(reloaded.stages[0].agentAssignments, ["build"], "agent assignment preserved on reload");
+      const reloaded = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(requireStage(reloaded, 0).agentAssignments, ["build"], "agent assignment preserved on reload");
     } finally {
       await harness.close();
     }
@@ -1551,7 +1561,7 @@ test(
         "Instructions Update Test",
       );
 
-      assert.deepStrictEqual(workflow.stages[0].agentAssignments, ["build"]);
+      assert.deepStrictEqual(requireStage(workflow, 0).agentAssignments, ["build"]);
 
       // Update only instructions using PUT with full stage object
       const responseText = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`, {
@@ -1562,7 +1572,7 @@ test(
           description: "",
           stages: [
             { 
-              id: workflow.stages[0].id,
+              id: requireStage(workflow, 0).id,
               name: "Research Stage", 
               instructions: "research it thoroughly", 
               agentAssignments: ["build"], 
@@ -1575,9 +1585,9 @@ test(
       assert.ok(responseText.status >= 200 && responseText.status < 400);
 
       // Verify agent assignment preserved
-      const updatedWorkflow = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`).then(r => r.json());
-      assert.deepStrictEqual(updatedWorkflow.stages[0].agentAssignments, ["build"], "agent assignment preserved");
-      assert.equal(updatedWorkflow.stages[0].instructions, "research it thoroughly", "instructions updated");
+      const updatedWorkflow = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(requireStage(updatedWorkflow, 0).agentAssignments, ["build"], "agent assignment preserved");
+      assert.equal(requireStage(updatedWorkflow, 0).instructions, "research it thoroughly", "instructions updated");
     } finally {
       await harness.close();
     }
@@ -1597,7 +1607,7 @@ test(
         "Name Update Test",
       );
 
-      assert.deepStrictEqual(workflow.stages[0].agentAssignments, ["build"]);
+      assert.deepStrictEqual(requireStage(workflow, 0).agentAssignments, ["build"]);
 
       // Update only name using PUT with full stage object
       const responseText = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`, {
@@ -1608,7 +1618,7 @@ test(
           description: "",
           stages: [
             { 
-              id: workflow.stages[0].id,
+              id: requireStage(workflow, 0).id,
               name: "Renamed Stage", 
               instructions: "instructions", 
               agentAssignments: ["build"], 
@@ -1621,9 +1631,9 @@ test(
       assert.ok(responseText.status >= 200 && responseText.status < 400);
 
       // Verify agent assignment preserved
-      const updatedWorkflow = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`).then(r => r.json());
-      assert.deepStrictEqual(updatedWorkflow.stages[0].agentAssignments, ["build"], "agent assignment preserved");
-      assert.equal(updatedWorkflow.stages[0].name, "Renamed Stage", "name updated");
+      const updatedWorkflow = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(requireStage(updatedWorkflow, 0).agentAssignments, ["build"], "agent assignment preserved");
+      assert.equal(requireStage(updatedWorkflow, 0).name, "Renamed Stage", "name updated");
     } finally {
       await harness.close();
     }
@@ -1646,8 +1656,8 @@ test(
         "Multi-Stage Test",
       );
 
-      assert.deepStrictEqual(workflow.stages[0].agentAssignments, ["build"]);
-      assert.deepStrictEqual(workflow.stages[1].agentAssignments, ["plan"]);
+      assert.deepStrictEqual(requireStage(workflow, 0).agentAssignments, ["build"]);
+      assert.deepStrictEqual(requireStage(workflow, 1).agentAssignments, ["plan"]);
 
       // Update stage 1 only using PUT with full stage objects
       const responseText = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`, {
@@ -1658,14 +1668,14 @@ test(
           description: "",
           stages: [
             { 
-              id: workflow.stages[0].id,
+              id: requireStage(workflow, 0).id,
               name: "Updated Stage 1", 
               instructions: "step 1", 
               agentAssignments: ["build"], 
               order: 0,
             },
             { 
-              id: workflow.stages[1].id,
+              id: requireStage(workflow, 1).id,
               name: "Stage 2", 
               instructions: "step 2", 
               agentAssignments: ["plan"], 
@@ -1678,9 +1688,9 @@ test(
       assert.ok(responseText.status >= 200 && responseText.status < 400);
 
       // Verify both assignments preserved correctly
-      const updatedWorkflow = await fetch(`${harness.baseUrl}/api/workflows/${workflow.id}`).then(r => r.json());
-      assert.deepStrictEqual(updatedWorkflow.stages[0].agentAssignments, ["build"]);
-      assert.deepStrictEqual(updatedWorkflow.stages[1].agentAssignments, ["plan"]);
+      const updatedWorkflow = await getWorkflowViaApi(harness, workflow.id);
+      assert.deepStrictEqual(requireStage(updatedWorkflow, 0).agentAssignments, ["build"]);
+      assert.deepStrictEqual(requireStage(updatedWorkflow, 1).agentAssignments, ["plan"]);
     } finally {
       await harness.close();
     }
