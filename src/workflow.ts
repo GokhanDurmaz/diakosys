@@ -529,6 +529,7 @@ export function createExecutionTables(db: DatabaseSync): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_exec ON execution_stages(execution_id, stage_index)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_started ON execution_stages(started_at)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_stage_tasks_exec ON workflow_stage_tasks(execution_id, stage_index)`);
 
   // Activity is persisted per execution and cascades with it. The helper is

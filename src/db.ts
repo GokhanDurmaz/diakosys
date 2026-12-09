@@ -273,6 +273,32 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+
+  // Migration v11: Indexes supporting Phase 2D analytics queries.
+  // Justified by EXPLAIN QUERY PLAN: without them, the task-completion trend,
+  // the agent stage range scan, and the event explorer's type filter fall back
+  // to full table scans; with them they become index searches.
+  {
+    version: 11,
+    name: "add-analytics-indexes",
+    apply: (db) => {
+      const tablePresent = (table: string): boolean =>
+        (db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).length > 0;
+
+      // Legacy databases can be missing tables that later bootstrap code
+      // creates (createExecutionTables already defines its own indexes), so
+      // each index is only added when its table exists.
+      if (tablePresent("task_events")) {
+        db.exec("CREATE INDEX IF NOT EXISTS idx_task_events_to_state_created ON task_events(to_state, created_at);");
+      }
+      if (tablePresent("sse_events")) {
+        db.exec("CREATE INDEX IF NOT EXISTS idx_sse_events_event_type ON sse_events(event_type, sequence DESC);");
+      }
+      if (tablePresent("execution_stages")) {
+        db.exec("CREATE INDEX IF NOT EXISTS idx_execution_stages_started ON execution_stages(started_at);");
+      }
+    },
+  },
 ];
 
 /** A table that never existed is invisible to `IF NOT EXISTS`; detect absence explicitly. */

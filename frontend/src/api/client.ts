@@ -9,6 +9,11 @@ import type {
   WorkflowActivity,
   Project,
   DirectorySelection,
+  ExecutionAnalytics,
+  TaskThroughputAnalytics,
+  AgentPerformanceAnalytics,
+  EventSearchResult,
+  EventLogEntry,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -295,6 +300,42 @@ export const api = {
       return request<void>(`/executions/${encodeURIComponent(id)}/cancel`, {
         method: 'DELETE',
       });
+    },
+  },
+
+  analytics: {
+    executions: async (params: { from?: string; to?: string; interval?: string }): Promise<ExecutionAnalytics> => {
+      return request<ExecutionAnalytics>('/analytics/executions', { params });
+    },
+
+    tasks: async (params: { from?: string; to?: string; interval?: string }): Promise<TaskThroughputAnalytics> => {
+      return request<TaskThroughputAnalytics>('/analytics/tasks', { params });
+    },
+
+    agents: async (params: { from?: string; to?: string; interval?: string }): Promise<AgentPerformanceAnalytics> => {
+      return request<AgentPerformanceAnalytics>('/analytics/agents', { params });
+    },
+
+    events: async (params: {
+      from?: string;
+      to?: string;
+      eventType?: string;
+      aggregateType?: string;
+      aggregateId?: string;
+      agentId?: string;
+      q?: string;
+      cursor?: number;
+      limit?: number;
+    }): Promise<EventSearchResult> => {
+      return request<EventSearchResult>('/analytics/events', { params });
+    },
+
+    eventTypes: async (): Promise<{ eventTypes: string[]; aggregateTypes: string[] }> => {
+      return request<{ eventTypes: string[]; aggregateTypes: string[] }>('/analytics/events/types');
+    },
+
+    eventDetail: async (id: string): Promise<EventLogEntry> => {
+      return request<EventLogEntry>(`/analytics/events/${encodeURIComponent(id)}`);
     },
   },
 };

@@ -179,6 +179,115 @@ export interface DirectorySelection {
   path?: string;
 }
 
+// ——— Phase 2D: Analytics & Observability ———
+
+export interface ExecutionTrendPoint {
+  bucketStart: string;
+  bucketStartMs: number;
+  executions: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  averageDurationMs: number | null;
+}
+
+export interface ExecutionAnalytics {
+  range: { from: string; to: string; fromMs: number; toMs: number };
+  interval: string;
+  totals: {
+    total: number;
+    running: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+    successRate: number | null;
+    failureRate: number | null;
+    averageDurationMs: number | null;
+    finishedExecutions: number;
+    retriedExecutions: number;
+    totalRetryAttempts: number;
+  };
+  trend: ExecutionTrendPoint[];
+}
+
+export interface TaskTrendPoint {
+  bucketStart: string;
+  bucketStartMs: number;
+  created: number;
+  completed: number;
+  backlogAtBucketEnd: number;
+}
+
+export interface TaskThroughputAnalytics {
+  range: { from: string; to: string; fromMs: number; toMs: number };
+  interval: string;
+  totals: {
+    allTasks: number;
+    createdInRange: number;
+    completedInRange: number;
+    averageCompletionDurationMs: number | null;
+    currentStatusSnapshot: Record<string, number>;
+    backlogNow: number;
+  };
+  trend: TaskTrendPoint[];
+  limitations: string[];
+}
+
+export interface AgentActivityPoint {
+  bucketStart: string;
+  bucketStartMs: number;
+  stages: number;
+  successes: number;
+  failures: number;
+  pending: number;
+  averageDurationMs: number | null;
+}
+
+export interface AgentPerformanceEntry {
+  agentId: string;
+  stageCount: number;
+  successCount: number;
+  failedCount: number;
+  pendingCount: number;
+  successRate: number | null;
+  averageDurationMs: number | null;
+  errorDistribution: Array<{ error: string; count: number }>;
+  activity: AgentActivityPoint[];
+}
+
+export interface AgentPerformanceAnalytics {
+  range: { from: string; to: string; fromMs: number; toMs: number };
+  interval: string;
+  source: string;
+  totals: {
+    stagesInRange: number;
+    stagesWithoutAgentAssignment: number;
+  };
+  agents: AgentPerformanceEntry[];
+  note: string;
+}
+
+export interface EventLogEntry {
+  sequence: number;
+  id: string;
+  timestamp: number;
+  timestampIso: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: unknown;
+  snippet: string;
+}
+
+export interface EventSearchResult {
+  range: { from: string; to: string; fromMs: number; toMs: number };
+  filters: Record<string, unknown>;
+  total: number;
+  limit: number;
+  nextCursor: number | null;
+  events: EventLogEntry[];
+}
+
 export interface Agent {
   id: string;
   name: string;

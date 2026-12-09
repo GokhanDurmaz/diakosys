@@ -26,7 +26,7 @@ test("schema is versioned and migrations run once", () => {
     return rows.map((r) => (r as { version: number }).version);
   };
   const v1 = (db1.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v1, 10, "every versioned migration records its version on first open");
+  assert.equal(v1, 11, "every versioned migration records its version on first open");
   applyMigrations(db1);
   const reapplied = versions();
   const seenOnce = reapplied.length === new Set(reapplied).size;
@@ -35,11 +35,11 @@ test("schema is versioned and migrations run once", () => {
 
   const db2 = openDatabase(dbPath);
   const v2 = (db2.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v2, 10, "no duplicate migration on reopen");
+  assert.equal(v2, 11, "no duplicate migration on reopen");
   const reopened = (db2.prepare("SELECT version FROM schema_info ORDER BY version").all() as unknown[]).map(
     (r) => (r as { version: number }).version,
   );
-  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "all migration records present exactly once");
+  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "all migration records present exactly once");
   closeDatabase(db2);
 });
 
@@ -223,7 +223,7 @@ test("schema_info missing upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 10, "all migrations applied when schema_info is absent");
+  assert.equal(version, 11, "all migrations applied when schema_info is absent");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'discovery_runs'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_info'").get() !== undefined, true);
   closeDatabase(db);
@@ -244,7 +244,7 @@ test("empty schema_info table upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 10, "empty schema_info is not a version");
+  assert.equal(version, 11, "empty schema_info is not a version");
   closeDatabase(db);
 });
 
@@ -266,7 +266,7 @@ test("duplicate schema_info version rows report the highest version", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 10, "duplicate rows resolve to the maximum version");
+  assert.equal(version, 11, "duplicate rows resolve to the maximum version");
   closeDatabase(db);
 });
 
@@ -609,8 +609,8 @@ test("migration v7 creates projects table", () => {
       .all() as unknown as { version: number; name: string }[];
     assert.deepEqual(
       applied.map((row) => row.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-      "migrations v7-v10 are recorded on top of the existing v1-v6 rows",
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      "migrations v7-v11 are recorded on top of the existing v1-v6 rows",
     );
     assert.equal(applied[6]?.name, "create-projects-table", "v7 migration name is recorded");
     assert.equal(
@@ -693,7 +693,7 @@ test("migration v8 adds lock owner metadata and preserves an existing v7 lock ro
     assert.equal(row.owner_pid, 0, "legacy rows default to an unknown pid");
     assert.equal(
       (upgraded.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      10,
+      11,
     );
   } finally {
     closeDatabase(upgraded);
@@ -806,7 +806,7 @@ test("migration v5 creates proper indexes on sse_events", () => {
       .all() as unknown as { name: string }[];
     assert.deepEqual(
       indexes.map((index) => index.name).sort(),
-      ["idx_sse_events_aggregate", "idx_sse_events_id", "idx_sse_events_timestamp"],
+      ["idx_sse_events_aggregate", "idx_sse_events_event_type", "idx_sse_events_id", "idx_sse_events_timestamp"],
       "all expected sse_events indexes are recreated",
     );
 
@@ -817,6 +817,8 @@ test("migration v5 creates proper indexes on sse_events", () => {
     assert.deepEqual(indexColumns("idx_sse_events_timestamp"), ["timestamp"]);
     assert.deepEqual(indexColumns("idx_sse_events_aggregate"), ["aggregate_type", "aggregate_id"]);
     assert.deepEqual(indexColumns("idx_sse_events_id"), ["id"]);
+    // Migration v11 adds the analytics event-explorer index.
+    assert.deepEqual(indexColumns("idx_sse_events_event_type"), ["event_type", "sequence"]);
   } finally {
     closeDatabase(db);
   }
@@ -935,7 +937,7 @@ test("reopening a migrated database does not execute migration v7 again", () => 
 
     assert.equal(
       (reopened.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      10,
+      11,
       "the reopened database includes migration v8",
     );
     assert.equal(

@@ -43,6 +43,18 @@ import {
 } from "../workflow.ts";
 import { listWorkflowActivity } from "../workflow-activity.ts";
 import {
+  AnalyticsValidationError,
+  distinctAggregateTypes,
+  distinctEventTypes,
+  getAgentPerformance,
+  getEventDetail,
+  getExecutionMetrics,
+  getTaskThroughput,
+  resolveBucket,
+  resolveRange,
+  searchEventLog,
+} from "../analytics.ts";
+import {
   CoordinatorUnavailableError,
   WorkflowExecutionLauncher,
 } from "./workflow-execution-launcher.ts";
@@ -1687,6 +1699,164 @@ export async function createApiServer(
       });
     }
   });
+
+  // ——— Phase 2D: Analytics & Observability (read-only aggregations) ———
+
+  const analyticsError = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof AnalyticsValidationError) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: "Bad Request",
+        message: err.message,
+      });
+    }
+    console.error("[API] Analytics query failed:", err instanceof Error ? err.message : String(err));
+    return reply.status(500).send({
+      statusCode: 500,
+      error: "Internal Server Error",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  };
+
+  server.get(
+    "/api/analytics/executions",
+    async (
+      request: FastifyRequest<{ Querystring: { from?: string; to?: string; interval?: string } }>,
+      reply,
+    ) => {
+      try {
+        const range = resolveRange(request.query?.from, request.query?.to);
+        const bucketMs = resolveBucket(request.query?.interval, range);
+        return reply.send(getExecutionMetrics(db, range, bucketMs));
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
+
+  server.get(
+    "/api/analytics/tasks",
+    async (
+      request: FastifyRequest<{ Querystring: { from?: string; to?: string; interval?: string } }>,
+      reply,
+    ) => {
+      try {
+        const range = resolveRange(request.query?.from, request.query?.to);
+        const bucketMs = resolveBucket(request.query?.interval, range);
+        return reply.send(getTaskThroughput(db, range, bucketMs));
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
+
+  server.get(
+    "/api/analytics/agents",
+    async (
+      request: FastifyRequest<{ Querystring: { from?: string; to?: string; interval?: string } }>,
+      reply,
+    ) => {
+      try {
+        const range = resolveRange(request.query?.from, request.query?.to);
+        const bucketMs = resolveBucket(request.query?.interval, range);
+        return reply.send(getAgentPerformance(db, range, bucketMs));
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
+
+  server.get(
+    "/api/analytics/events",
+    async (
+      request: FastifyRequest<{
+        Querystring: {
+          from?: string;
+          to?: string;
+          eventType?: string;
+          aggregateType?: string;
+          aggregateId?: string;
+          agentId?: string;
+          q?: string;
+          cursor?: string;
+          limit?: string;
+        };
+      }>,
+      reply,
+    ) => {
+      try {
+        const range = resolveRange(request.query?.from, request.query?.to);
+
+        const rawLimit = request.query?.limit;
+        let limit = 50;
+        if (rawLimit !== undefined && rawLimit !== "") {
+          const parsed = Number(rawLimit);
+          if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+            throw new AnalyticsValidationError("limit must be an integer between 1 and 200");
+          }
+          limit = parsed;
+        }
+
+        const rawCursor = request.query?.cursor;
+        let cursor: number | undefined;
+        if (rawCursor !== undefined && rawCursor !== "") {
+          const parsed = Number(rawCursor);
+          if (!Number.isFinite(parsed) || parsed < 0) {
+            throw new AnalyticsValidationError("cursor must be a non-negative integer");
+          }
+          cursor = parsed;
+        }
+
+        return reply.send(
+          searchEventLog(db, {
+            range,
+            eventType: request.query?.eventType || undefined,
+            aggregateType: request.query?.aggregateType || undefined,
+            aggregateId: request.query?.aggregateId || undefined,
+            agentId: request.query?.agentId || undefined,
+            query: request.query?.q || undefined,
+            cursor,
+            limit,
+          }),
+        );
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
+
+  server.get(
+    "/api/analytics/events/types",
+    async (_request, reply) => {
+      try {
+        return reply.send({
+          eventTypes: distinctEventTypes(db),
+          aggregateTypes: distinctAggregateTypes(db),
+        });
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
+
+  server.get(
+    "/api/analytics/events/:id",
+    async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+      try {
+        const event = getEventDetail(db, request.params.id);
+        if (!event) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Event ${request.params.id} not found`,
+          });
+        }
+        return reply.send(event);
+      } catch (err) {
+        return analyticsError(reply, err);
+      }
+    },
+  );
 
   // Lifecycle events SSE endpoint
   const apiEventsHandler = (request: FastifyRequest, reply: FastifyReply) => {
