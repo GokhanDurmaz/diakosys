@@ -1,7 +1,7 @@
 # Work Checkpoint — Phase 2D Analytics & Observability
 
 **Date:** December 9, 2026
-**Status:** IMPLEMENTATION COMPLETE, VERIFICATION COMPLETE, READY FOR STAGING.
+**Status:** VERIFICATION COMPLETE — committed as `f5008df` and pushed to `origin/main`.
 
 ## Objective
 Deliver Phase 2D (Analytics & Observability): execution metrics, task throughput,
@@ -65,12 +65,12 @@ tasks present) while running `fullyParallel` against one database. Fixing them i
 outside Phase 2D scope.
 
 ## Git
-- HEAD before this work: `41767f9 fix(types): resolve workflow API test type errors`.
+- Commit `f5008df675a2c2c364c603a3ce4c3e8e2a0cee85` — `feat(analytics): implement analytics and observability` (16 files, +3711/-124), pushed `41767f9..f5008df` to origin/main; `git ls-remote origin refs/heads/main` matches local HEAD.
 - Untracked reports/backups/debug artifacts (DEBUG_ANALYSIS.md, src/*.backup,
   worktree_phase10_debug, Users/, etc.) are deliberately left uncommitted.
 
-## Next action
-Stage only the Phase 2D files listed above, commit as
-`feat(analytics): implement analytics and observability`, push to `origin/main`,
-verify with `git ls-remote origin`, and re-check `git status` to confirm unrelated
-untracked files survived.
+## Remaining work (evidence-based, not started)
+1. Pre-existing E2E state coupling: `kanban-multi-client.spec.ts` scenarios A/B/C
+   and the "empty backlog" assertions in `comprehensive-qa.spec.ts` /
+   `main.spec.ts` fail in a parallel suite because they assert mutually exclusive
+   shared database state. Needs per-spec fixtures or a serialised project.
