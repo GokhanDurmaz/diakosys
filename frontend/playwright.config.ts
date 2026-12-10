@@ -3,9 +3,10 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  // Seeds the analytics fixtures and starts a dedicated analytics API instance
-  // (port 3100) that e2e/analytics.spec.ts routes its /api/analytics requests to.
-  globalSetup: './e2e/analytics-fixture-server.ts',
+  // Seeds the deterministic fixture databases and starts the fixture API
+  // instances the suites route their /api requests to (analytics: 3100,
+  // executions/agents: 3101).
+  globalSetup: './e2e/global-setup.ts',
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
