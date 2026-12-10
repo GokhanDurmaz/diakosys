@@ -41,6 +41,7 @@ export function BacklogPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskPriority, setNewTaskPriority] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [overflowingColumns, setOverflowingColumns] = useState<Set<TaskState>>(new Set());
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const isProcessingUpdateRef = useRef<Set<string>>(new Set());
@@ -194,6 +195,25 @@ export function BacklogPage() {
     }
   };
 
+  // Detect columns whose card list is taller than the bounded column so the
+  // layout can tell the user the column scrolls instead of hiding cards.
+  const measureOverflow = () => {
+    const overflowing = new Set<TaskState>();
+    for (const column of document.querySelectorAll('[data-testid="kanban-column"]')) {
+      const list = column.querySelector('.kanban-column__list');
+      if (list && list.scrollHeight > list.clientHeight + 1) {
+        const state = column.getAttribute('data-state');
+        if (state) overflowing.add(state as TaskState);
+      }
+    }
+    setOverflowingColumns(overflowing);
+  };
+
+  useEffect(() => {
+    if (loadingTasks) return;
+    measureOverflow();
+  }, [loadingTasks, localTasks]);
+
   const getTasksByStatus = () => {
     const grouped: Record<TaskState, Task[]> = {} as Record<TaskState, Task[]>;
     TASK_COLUMN_ORDER.forEach((status) => {
@@ -266,82 +286,95 @@ export function BacklogPage() {
           return (
             <div
               key={status}
+              data-testid="kanban-column"
+              data-state={status}
+              aria-label={`${COLUMN_LABELS[status]} column, ${columnTasks.length} tasks`}
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, status)}
               className={cn(
-                'rounded-lg border p-3 min-h-[200px] bg-card/50',
+                'kanban-column rounded-lg border p-3 min-h-[200px] bg-card/50',
                 isDragging && 'border-primary/50 bg-primary/5',
                 'transition-colors duration-200'
               )}
             >
-              <div className="flex items-center justify-between mb-3">
+              <div className="kanban-column__header flex items-center justify-between gap-2 mb-3">
                 <h3 className="font-semibold text-sm uppercase tracking-wide text-muted-foreground">
                   {COLUMN_LABELS[status]}
                 </h3>
-                <Badge variant="outline" className="text-xs">
-                  {columnTasks.length}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {overflowingColumns.has(status) && (
+                    <span className="text-xs text-muted-foreground" data-testid="kanban-column-more">
+                      scroll for more
+                    </span>
+                  )}
+                  <Badge variant="outline" className="text-xs" data-testid="kanban-column-count">
+                    {columnTasks.length}
+                  </Badge>
+                </div>
               </div>
 
-              {/* Empty State */}
-              {columnTasks.length === 0 && !loadingTasks && (
-                <div className="py-8 text-center text-sm text-muted-foreground border-2 border-dashed rounded-md">
-                  No tasks
-                </div>
-              )}
+              <div className="kanban-column__list">
+                {/* Empty State */}
+                {columnTasks.length === 0 && !loadingTasks && (
+                  <div className="py-8 text-center text-sm text-muted-foreground border-2 border-dashed rounded-md">
+                    No tasks
+                  </div>
+                )}
 
-              {/* Loading State */}
-              {loadingTasks && (
-                <div className="py-8 text-center">
-                  <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-2 text-muted-foreground" />
-                  <p className="text-sm text-muted-foreground">Loading...</p>
-                </div>
-              )}
+                {/* Loading State */}
+                {loadingTasks && (
+                  <div className="py-8 text-center">
+                    <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-2 text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">Loading...</p>
+                  </div>
+                )}
 
-              {/* Task Items */}
-              {!loadingTasks && columnTasks.map((task) => (
-                <div
-                  key={task.id}
-                  draggable
-                  data-testid="task-card"
-                  data-id={task.id}
-                  onDragStart={(e) => handleDragStart(e, task.id)}
-                  onDragEnd={handleDragEnd}
-                  className={cn(
-                    'rounded-md border p-3 mb-2 bg-card cursor-move shadow-sm',
-                    'hover:shadow-md transition-shadow duration-200',
-                    draggedTaskId === task.id && 'ring-2 ring-primary/50 opacity-70'
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-sm truncate">{task.title}</p>
-                      <div className="flex items-center gap-2 mt-2">
-                        <Badge variant="secondary" className="text-xs">
-                          Priority {task.priority}
-                        </Badge>
+                {/* Task Items */}
+                {!loadingTasks && columnTasks.map((task) => (
+                  <div
+                    key={task.id}
+                    draggable
+                    data-testid="task-card"
+                    data-id={task.id}
+                    data-state={task.state}
+                    onDragStart={(e) => handleDragStart(e, task.id)}
+                    onDragEnd={handleDragEnd}
+                    className={cn(
+                      'rounded-md border p-3 mb-2 bg-card cursor-move shadow-sm',
+                      'hover:shadow-md transition-shadow duration-200',
+                      draggedTaskId === task.id && 'ring-2 ring-primary/50 opacity-70'
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-sm truncate">{task.title}</p>
+                        <div className="flex items-center gap-2 mt-2">
+                          <Badge variant="secondary" className="text-xs">
+                            Priority {task.priority}
+                          </Badge>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Task Actions */}
-                  <div className="flex items-center justify-between mt-3 pt-3 border-t">
-                    <span className="text-xs text-muted-foreground">
-                      {new Date(task.createdAt).toLocaleDateString()}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      data-testid="btn-delete-task"
-                      onClick={() => handleDeleteTask(task.id)}
-                      className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      title="Delete task"
-                    >
-                      <AlertCircle className="h-4 w-4" />
-                    </Button>
+                    {/* Task Actions */}
+                    <div className="flex items-center justify-between mt-3 pt-3 border-t">
+                      <span className="text-xs text-muted-foreground">
+                        {new Date(task.createdAt).toLocaleDateString()}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="btn-delete-task"
+                        onClick={() => handleDeleteTask(task.id)}
+                        className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                        title="Delete task"
+                      >
+                        <AlertCircle className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           );
         })}
