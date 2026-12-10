@@ -45,14 +45,32 @@ async function apiJson(page: import('@playwright/test').Page, path: string): Pro
 
 test.describe.serial('Overview metric consistency', () => {
   test('state counts come from the persisted snapshot and add up to the total', async ({ page }) => {
-    await openOverview(page);
-
-    // The authoritative source is the persisted status snapshot, not the number
-    // of rows the task list happens to return.
-    const analytics = (await apiJson(page, '/api/analytics/tasks')) as {
+    // Capture the exact snapshot the page is served so the assertions compare
+    // the rendered numbers with the same response the page used, rather than a
+    // second read of a database other suites may be mutating in parallel.
+    let servedSnapshot: {
       totals: { allTasks: number; currentStatusSnapshot: Record<string, number> };
-    };
-    const snapshot = analytics.totals.currentStatusSnapshot;
+    } | null = null;
+    await useFixtureApi(page);
+    // Registered after the generic fixture route so it takes precedence.
+    await page.route('http://localhost:5173/api/analytics/tasks*', async (route) => {
+      try {
+        const response = await fetch(fixtureUrl(route.request().url()));
+        const body = await response.text();
+        servedSnapshot = JSON.parse(body);
+        await route.fulfill({ status: response.status, body });
+      } catch {
+        await route.continue({ url: fixtureUrl(route.request().url()) });
+      }
+    });
+
+    await page.goto('/overview');
+    await expect(page.getByTestId('overview-stats')).toBeVisible({ timeout: 20_000 });
+    // The snapshot must actually have been served before the assertions run.
+    await expect(page.getByTestId('overview-stat-total-tasks')).not.toContainText('—');
+
+    expect(servedSnapshot).not.toBeNull();
+    const snapshot = servedSnapshot!.totals.currentStatusSnapshot;
     const expected = {
       backlog: (snapshot.DISCOVERED ?? 0) + (snapshot.BACKLOG ?? 0) + (snapshot.READY ?? 0),
       progress: (snapshot.IN_PROGRESS ?? 0) + (snapshot.REVIEW ?? 0) + (snapshot.VERIFYING ?? 0),
@@ -62,7 +80,7 @@ test.describe.serial('Overview metric consistency', () => {
     };
 
     const stats = page.getByTestId('overview-stats');
-    await expect(stats.getByTestId('overview-stat-total-tasks')).toContainText(String(analytics.totals.allTasks));
+    await expect(stats.getByTestId('overview-stat-total-tasks')).toContainText(String(servedSnapshot!.totals.allTasks));
     await expect(stats.getByTestId('overview-stat-in-backlog')).toContainText(String(expected.backlog));
     await expect(stats.getByTestId('overview-stat-in-progress')).toContainText(String(expected.progress));
     await expect(stats.getByTestId('overview-stat-blocked')).toContainText(String(expected.blocked));
@@ -87,8 +105,8 @@ test.describe.serial('Overview metric consistency', () => {
     // The six summary cards partition the nine states, so they must reproduce the
     // total exactly instead of counting the rows of a page-limited task list.
     const sum = expected.backlog + expected.progress + expected.blocked + expected.failed + expected.completed;
-    await expect(breakdown).toContainText(`States add up to ${sum} of ${analytics.totals.allTasks} tasks`);
-    expect(sum).toBe(analytics.totals.allTasks);
+    await expect(breakdown).toContainText(`States add up to ${sum} of ${servedSnapshot!.totals.allTasks} tasks`);
+    expect(sum).toBe(servedSnapshot!.totals.allTasks);
   });
 
   test('execution counts are window-scoped while task totals are all-time', async ({ page }) => {

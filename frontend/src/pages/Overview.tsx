@@ -13,6 +13,12 @@ import type {
   TaskState,
   TaskThroughputAnalytics,
 } from '../api/types';
+import {
+  ACTIVE_STATES,
+  ALL_TASK_STATES,
+  BACKLOG_STATES,
+  TASK_FETCH_LIMIT,
+} from '../api/task-groups';
 import { cn } from '../theme/hooks';
 
 /**
@@ -29,9 +35,6 @@ import { cn } from '../theme/hooks';
  */
 const DAY_MS = 86_400_000;
 const ANALYSIS_WINDOW_DAYS = 7;
-// The task list endpoint has no ordering parameter, so the page loads the whole
-// store in one request and sorts by creation date itself.
-const TASK_FETCH_LIMIT = 1000;
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
 
@@ -47,22 +50,10 @@ const taskStateColors: Record<TaskState, BadgeVariant> = {
   DONE: 'success',
 };
 
-const ALL_STATES: TaskState[] = [
-  'DISCOVERED',
-  'BACKLOG',
-  'READY',
-  'IN_PROGRESS',
-  'REVIEW',
-  'VERIFYING',
-  'BLOCKED',
-  'FAILED',
-  'DONE',
-];
+const ALL_STATES = ALL_TASK_STATES;
 
-// State groups used by the summary cards. They are disjoint and together cover
-// every state, so the six card values always add up to the total task count.
-const BACKLOG_STATES: TaskState[] = ['DISCOVERED', 'BACKLOG', 'READY'];
-const ACTIVE_STATES: TaskState[] = ['IN_PROGRESS', 'REVIEW', 'VERIFYING'];
+// State groups come from api/task-groups.ts so Overview and Backlog count the
+// same disjoint partition of the lifecycle.
 
 interface Snapshot {
   fetchedAt: number;
@@ -76,7 +67,7 @@ interface Snapshot {
   errors: string[];
 }
 
-function stateCount(snapshot: Record<string, number> | null, states: TaskState[]): number | null {
+function stateCount(snapshot: Record<string, number> | null, states: readonly TaskState[]): number | null {
   if (snapshot === null) return null;
   return states.reduce((sum, state) => sum + (snapshot[state] ?? 0), 0);
 }

@@ -134,6 +134,152 @@ async function revealLastCard(
   });
 }
 
+async function apiJson(page: import('@playwright/test').Page, path: string): Promise<unknown> {
+  const response = await page.request.get(`${FIXTURE_API}${path}`);
+  expect(response.ok()).toBeTruthy();
+  return response.json();
+}
+
+test.describe.serial('Phase 2G count consistency with Overview', () => {
+  test('the board loads the whole store, not a 100-row page', async ({ page }) => {
+    const taskRequests: string[] = [];
+    const now = new Date().toISOString();
+    // 120 tasks: more than the old default endpoint limit of 100.
+    const items = Array.from({ length: 120 }, (_, index) => ({
+      id: `consistency_task_${index}`,
+      title: `Consistency task ${index}`,
+      description: '',
+      priority: index % 5,
+      state: index < 60 ? 'BACKLOG' : index < 90 ? 'READY' : 'IN_PROGRESS',
+      createdAt: now,
+      updatedAt: now,
+      events: [],
+    }));
+
+    await page.route('http://localhost:5173/api/tasks*', (route) => {
+      taskRequests.push(route.request().url());
+      route.fulfill({
+        status: 200,
+        json: { items, total: items.length, limit: 1000, offset: 0 },
+      });
+    });
+    await page.route('http://localhost:5173/api/events', (route) =>
+      route.continue({ url: `${FIXTURE_API}/api/events` }),
+    );
+
+    await page.goto('/backlog');
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(120);
+
+    // The page must explicitly ask for the full list instead of relying on the
+    // endpoint's default limit.
+    expect(taskRequests.length).toBeGreaterThan(0);
+    for (const requestUrl of taskRequests) {
+      expect(new URL(requestUrl).searchParams.get('limit')).toBe('1000');
+    }
+
+    const board = await measureBoard(page);
+    const badgeSum = board.columns.reduce((sum, column) => sum + column.badgeCount, 0);
+    expect(badgeSum).toBe(120);
+    await expect(page.getByTestId('backlog-truncation')).toHaveCount(0);
+  });
+
+  test('a store larger than one page is announced, not silently truncated', async ({ page }) => {
+    const now = new Date().toISOString();
+    const items = Array.from({ length: 1000 }, (_, index) => ({
+      id: `big_store_task_${index}`,
+      title: `Big store task ${index}`,
+      description: '',
+      priority: 0,
+      state: 'BACKLOG',
+      createdAt: now,
+      updatedAt: now,
+      events: [],
+    }));
+
+    await page.route('http://localhost:5173/api/tasks*', (route) => {
+      route.fulfill({ status: 200, json: { items, total: 1500, limit: 1000, offset: 0 } });
+    });
+    await page.route('http://localhost:5173/api/events', (route) =>
+      route.continue({ url: `${FIXTURE_API}/api/events` }),
+    );
+
+    await page.goto('/backlog');
+    await expect(page.getByTestId('backlog-truncation')).toContainText('first 1000 of 1500');
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(1000);
+  });
+
+  test('column badges add up to the authoritative task total', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/backlog');
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
+
+    const analytics = (await apiJson(page, '/api/analytics/tasks')) as {
+      totals: { allTasks: number };
+    };
+
+    const board = await measureBoard(page);
+    const badgeSum = board.columns.reduce((sum, column) => sum + column.badgeCount, 0);
+    expect(badgeSum).toBe(analytics.totals.allTasks);
+  });
+
+  test('Backlog shows exactly one live-updates indicator', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/backlog');
+
+    // Before Phase 2G the page rendered its own ConnectionStatus in addition to
+    // the one in the global header. Only the global one may remain.
+    await expect(page.locator('[data-testid="connection-status"]')).toHaveCount(1);
+  });
+
+  test('Refresh refetches the task data instead of reloading the page', async ({ page }) => {
+    const now = new Date().toISOString();
+    let taskFetches = 0;
+
+    await page.route('http://localhost:5173/api/tasks*', async (route) => {
+      taskFetches += 1;
+      // react-query serves the StrictMode double-mount from one cache entry, so
+      // exactly one fetch happens before the Refresh click. Everything after
+      // that comes from the Refresh button.
+      const state = taskFetches === 1 ? 'BACKLOG' : 'READY';
+      await route.fulfill({
+        status: 200,
+        json: {
+          items: [
+            {
+              id: 'refresh_probe',
+              title: 'Refresh probe task',
+              description: '',
+              priority: 1,
+              state,
+              createdAt: now,
+              updatedAt: now,
+              events: [],
+            },
+          ],
+          total: 1,
+          limit: 1000,
+          offset: 0,
+        },
+      });
+    });
+    await page.route('http://localhost:5173/api/events', (route) =>
+      route.continue({ url: `${FIXTURE_API}/api/events` }),
+    );
+
+    await page.goto('/backlog');
+    await expect(
+      page.locator('[data-testid="kanban-column"][data-state="BACKLOG"] [data-testid="task-card"][data-id="refresh_probe"]'),
+    ).toBeVisible();
+
+    await page.getByTestId('backlog-refresh').click();
+
+    await expect(
+      page.locator('[data-testid="kanban-column"][data-state="READY"] [data-testid="task-card"][data-id="refresh_probe"]'),
+    ).toBeVisible({ timeout: 10_000 });
+    expect(taskFetches).toBeGreaterThanOrEqual(2);
+  });
+});
+
 test.describe.serial('Backlog layout with a crowded column', () => {
   test('every status column is present and its badge matches the cards it holds', async ({ page }) => {
     await openBacklog(page);

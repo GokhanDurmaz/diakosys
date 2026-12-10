@@ -1,39 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from '../api/hooks';
 import type { Task, TaskState } from '../api/types';
+import {
+  ALL_TASK_STATES,
+  COLUMN_LABELS,
+  TASK_FETCH_LIMIT,
+} from '../api/task-groups';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Badge } from '../components/ui/badge';
 import { Plus, RefreshCw, AlertCircle } from 'lucide-react';
-import { ConnectionStatus } from '../components/layout/connection-status';
 import { cn } from '../theme/hooks';
 
-// All backend task states displayed in Kanban columns
-const TASK_COLUMN_ORDER = [
-  'DISCOVERED',
-  'BACKLOG',
-  'READY',
-  'IN_PROGRESS',
-  'REVIEW',
-  'VERIFYING',
-  'BLOCKED',
-  'FAILED',
-  'DONE',
-] as const;
-
-const COLUMN_LABELS: Record<TaskState, string> = {
-  DISCOVERED: 'Discovered',
-  BACKLOG: 'Backlog',
-  READY: 'Ready',
-  IN_PROGRESS: 'In Progress',
-  REVIEW: 'Review',
-  VERIFYING: 'Verifying',
-  BLOCKED: 'Blocked',
-  FAILED: 'Failed',
-  DONE: 'Done',
-};
+// All backend task states displayed in Kanban columns. The ordering and labels
+// come from api/task-groups.ts so every page partitions the lifecycle the same
+// way.
+const TASK_COLUMN_ORDER = ALL_TASK_STATES;
 
 export function BacklogPage() {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -47,7 +31,11 @@ export function BacklogPage() {
   const isProcessingUpdateRef = useRef<Set<string>>(new Set());
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const { data: tasksData, isLoading: loadingTasks } = useTasks();
+  const {
+    data: tasksData,
+    isLoading: loadingTasks,
+    refetch: refetchTasks,
+  } = useTasks({ limit: TASK_FETCH_LIMIT, offset: 0 });
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
@@ -233,13 +221,27 @@ export function BacklogPage() {
           <p className="text-muted-foreground mt-1">Manage your tasks across all workflow stages</p>
         </div>
         <div className="flex items-center gap-2">
-          <ConnectionStatus />
-          <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+          {/* The single live-update indicator lives in the global header. */}
+          <Button variant="outline" size="sm" onClick={() => void refetchTasks()} data-testid="backlog-refresh">
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
         </div>
       </div>
+
+      {/* The board only shows the rows the task endpoint returned. When the
+          store is larger than the fetched page the page says so instead of
+          implying the counts are complete. */}
+      {tasksData && tasksData.items.length < tasksData.total && (
+        <div
+          className="rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-4 text-sm"
+          data-testid="backlog-truncation"
+          role="status"
+        >
+          Showing the first {tasksData.items.length} of {tasksData.total} tasks; the
+          column counts cover this page only.
+        </div>
+      )}
 
       {/* Create Task Form */}
       <Card>
@@ -308,7 +310,7 @@ export function BacklogPage() {
                     </span>
                   )}
                   <Badge variant="outline" className="text-xs" data-testid="kanban-column-count">
-                    {columnTasks.length}
+                    {loadingTasks ? '…' : columnTasks.length}
                   </Badge>
                 </div>
               </div>
