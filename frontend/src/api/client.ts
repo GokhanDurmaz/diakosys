@@ -1,6 +1,7 @@
 import type {
   Task,
   TaskState,
+  DiscoveryRun,
   ExecutionSummary,
   HealthResponse,
   PaginatedList,
@@ -277,8 +278,9 @@ export const api = {
   },
   
   executions: {
-    list: async (): Promise<any[]> => {
-      const response = await request<any[]>('/executions');
+    /** Discovery runs (discovery_runs table), not workflow executions. */
+    list: async (): Promise<DiscoveryRun[]> => {
+      const response = await request<DiscoveryRun[]>('/executions');
       return response;
     },
 

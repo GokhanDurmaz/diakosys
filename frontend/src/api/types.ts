@@ -44,6 +44,25 @@ export interface ExecutionSummary {
   completedAt?: string;
 }
 
+/**
+ * Discovery run as returned by GET /api/executions (src/discovery.ts
+ * DiscoveryRunRecord). `finishedAt` is null while a run is still active, so a
+ * duration can only be computed for runs that actually finished.
+ */
+export interface DiscoveryRun {
+  id: string;
+  startedAt: number;
+  finishedAt: number | null;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  areasTotal: number;
+  areasCompleted: number;
+  rawProposals: number;
+  accepted: number;
+  rejected: number;
+  error: string | null;
+  model: string | null;
+}
+
 export interface HealthResponse {
   healthy: boolean;
   databaseConnected: boolean;

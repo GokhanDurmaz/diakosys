@@ -5,7 +5,7 @@ export default defineConfig({
   fullyParallel: true,
   // Seeds the deterministic fixture databases and starts the fixture API
   // instances the suites route their /api requests to (analytics: 3100,
-  // executions/agents: 3101).
+  // executions/agents: 3101, overview/backlog: 3103).
   globalSetup: './e2e/global-setup.ts',
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
