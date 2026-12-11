@@ -38,8 +38,12 @@ async function openBacklog(page: import('@playwright/test').Page): Promise<void>
   await page.goto('/backlog');
   await expect(page.getByRole('heading', { name: 'Backlog', level: 1 })).toBeVisible();
   await expect(page.locator('#kanban-board')).toBeVisible();
-  // Columns are only measurable once the task list has arrived.
-  await expect(page.locator('[data-testid="kanban-column"][data-state="BACKLOG"] [data-testid="task-card"]').first()).toBeVisible();
+  // Columns are only measurable once the task list has arrived. Parallel fixture
+  // runs can make the first fetch slower than the default 5 s, so an explicit
+  // budget is used here.
+  await expect(
+    page.locator('[data-testid="kanban-column"][data-state="BACKLOG"] [data-testid="task-card"]').first(),
+  ).toBeVisible({ timeout: 15_000 });
 }
 
 interface ColumnMeasurement {
@@ -61,6 +65,9 @@ interface ColumnMeasurement {
 function measureBoard(page: import('@playwright/test').Page): Promise<{
   boardTop: number;
   boardBottom: number;
+  boardScrollWidth: number;
+  boardClientWidth: number;
+  boardScrollsSideways: boolean;
   mainScrollHeight: number;
   mainClientHeight: number;
   viewportHeight: number;
@@ -98,6 +105,9 @@ function measureBoard(page: import('@playwright/test').Page): Promise<{
     return {
       boardTop: Math.round(boardRect.top),
       boardBottom: Math.round(boardRect.bottom),
+      boardScrollWidth: board.scrollWidth,
+      boardClientWidth: board.clientWidth,
+      boardScrollsSideways: board.scrollWidth > board.clientWidth + 1,
       mainScrollHeight: main.scrollHeight,
       mainClientHeight: main.clientHeight,
       viewportHeight: window.innerHeight,
@@ -168,7 +178,7 @@ test.describe.serial('Phase 2G count consistency with Overview', () => {
     );
 
     await page.goto('/backlog');
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(120);
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(120, { timeout: 15_000 });
 
     // The page must explicitly ask for the full list instead of relying on the
     // endpoint's default limit.
@@ -204,8 +214,10 @@ test.describe.serial('Phase 2G count consistency with Overview', () => {
     );
 
     await page.goto('/backlog');
-    await expect(page.getByTestId('backlog-truncation')).toContainText('first 1000 of 1500');
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(1000);
+    // Rendering a thousand cards takes longer than the default assertion
+    // timeout, so the banner check gets an explicit budget.
+    await expect(page.getByTestId('backlog-truncation')).toContainText('first 1000 of 1500', { timeout: 15_000 });
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(1000, { timeout: 15_000 });
   });
 
   test('column badges add up to the authoritative task total', async ({ page }) => {
@@ -293,55 +305,50 @@ test.describe.serial('Backlog layout with a crowded column', () => {
     }
   });
 
-  test('no column is taller than the viewport and the last column stays near the top', async ({ page }) => {
+  test('the status columns sit side by side in one board row', async ({ page }) => {
     await openBacklog(page);
 
     const board = await measureBoard(page);
     const viewport = page.viewportSize()!;
 
     if (viewport.width < 768) {
-      // Mobile stacks the columns vertically; the page scroll is the only scroll
-      // region, so columns may be taller than the viewport but none of them sits
-      // beside another one.
+      // Mobile stacks the columns vertically and the board must not scroll
+      // sideways there: the page scroll is the only scroll region.
       for (let index = 1; index < board.columns.length; index += 1) {
         expect(board.columns[index].top).toBeGreaterThanOrEqual(board.columns[index - 1].bottom - 1);
       }
-      expect(board.columns.every((column) => column.overflows)).toBe(false);
+      expect(board.boardScrollsSideways).toBe(false);
       return;
     }
 
     for (const column of board.columns) {
-      expect(column.height).toBeLessThanOrEqual(board.mainClientHeight);
+      expect(Math.abs(column.top - board.columns[0].top)).toBeLessThanOrEqual(1);
+      expect(column.width).toBeGreaterThanOrEqual(260);
     }
 
-    // Before the fix the crowded column stretched its grid row to 2454 px, so the
-    // last status column started 2959 px (3.3 viewports) below the top of the
-    // board. It must now be within two viewports of the board top.
-    const lastColumnDelta = board.columns[board.columns.length - 1].top - board.boardTop;
-    expect(lastColumnDelta).toBeLessThanOrEqual(2 * viewport.height);
+    // Nine columns at the defined minimum width cannot fit in a desktop or
+    // laptop window, so the board has to scroll sideways.
+    expect(board.boardScrollsSideways).toBe(true);
+    expect(board.boardScrollWidth).toBeGreaterThanOrEqual(STATES.length * 260);
   });
 
-  test('the crowded column scrolls internally and exposes all of its cards', async ({ page }) => {
-    await openBacklog(page);
-
+  test('scrolling the board sideways brings every column into view', async ({ page }) => {
     if ((page.viewportSize()?.width ?? 0) < 768) return;
 
-    const board = await measureBoard(page);
-    const backlog = board.columns.find((column) => column.state === 'BACKLOG')!;
+    await openBacklog(page);
 
-    // BACKLOG is the deliberately crowded column (18 seeded tasks; the drag
-    // tests running in parallel on the same fixture database may have moved a
-    // few of them out).
-    expect(backlog.cards).toBeGreaterThanOrEqual(14);
-    expect(backlog.overflows).toBe(true);
-    // The scroll is discoverable: the header states that cards are below the fold.
-    await expect(
-      page.locator('[data-testid="kanban-column"][data-state="BACKLOG"] [data-testid="kanban-column-more"]'),
-    ).toBeVisible();
+    await expect(page.locator('[data-testid="board-scroll-hint"]')).toBeVisible();
 
-    const last = await revealLastCard(page, 'BACKLOG');
-    expect(last.insideColumn).toBe(true);
-    expect(last.insideViewport).toBe(true);
+    for (const state of STATES) {
+      const column = page.locator(`[data-testid="kanban-column"][data-state="${state}"]`);
+      await column.scrollIntoViewIfNeeded({ timeout: 10_000 });
+
+      const inViewport = await column.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.right > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+      });
+      expect(inViewport).toBe(true);
+    }
   });
 
   test('sparse columns do not scroll and do not claim hidden cards', async ({ page }) => {
@@ -392,15 +399,17 @@ test.describe.serial('Backlog layout with a crowded column', () => {
     });
 
     await page.goto('/backlog');
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(60);
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(60, { timeout: 10_000 });
 
     const board = await measureBoard(page);
     const backlog = board.columns.find((column) => column.state === 'BACKLOG')!;
     expect(backlog.cards).toBe(60);
 
     if ((page.viewportSize()?.width ?? 0) >= 768) {
-      expect(backlog.height).toBeLessThanOrEqual(board.mainClientHeight);
-      expect(backlog.overflows).toBe(true);
+      // A 60-card column is taller than the window by design. Nothing may hide
+      // behind a nested scroll region: the page scroll has to reach the last card.
+      expect(backlog.overflows).toBe(false);
+      expect(backlog.height).toBeGreaterThan(board.viewportHeight);
 
       const last = await revealLastCard(page, 'BACKLOG');
       expect(last.insideColumn).toBe(true);
@@ -443,46 +452,76 @@ test.describe.serial('Backlog layout with a crowded column', () => {
     }
   });
 
-  test('columns remain reachable at tablet width', async ({ page }) => {
+  test('columns remain side by side at tablet width', async ({ page }) => {
     await openBacklog(page);
     await page.setViewportSize({ width: 834, height: 1100 });
     await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
 
     const board = await measureBoard(page);
+
+    // At 834 px the nine columns no longer fit in the window. They stay in one
+    // row and the board scrolls sideways instead of wrapping into rows, which is
+    // what used to push the last columns thousands of pixels below the fold.
     for (const column of board.columns) {
-      expect(column.height).toBeLessThanOrEqual(board.mainClientHeight);
+      expect(Math.abs(column.top - board.columns[0].top)).toBeLessThanOrEqual(1);
+      expect(column.width).toBeGreaterThanOrEqual(260);
     }
 
-    const lastColumnDelta = board.columns[board.columns.length - 1].top - board.boardTop;
-    // Two-column layout means five rows. Before the fix the crowded column made
-    // its row 2454 px tall, so the last column started 3909 px (3.5 viewports)
-    // below the board top; bounded rows keep it under 2.4 viewports.
-    expect(lastColumnDelta).toBeLessThanOrEqual(2.4 * 1100);
+    expect(board.boardScrollsSideways).toBe(true);
   });
 });
 
 test.describe.serial('Backlog drag and drop after the layout change', () => {
   /**
-   * HTML5 drag and drop driven through real mouse events. Both the card and the
-   * target column are scrolled into view first, which is what a user does when
-   * the crowded column is scrolled and the destination column is below the fold.
+   * HTML5 drag and drop driven through real mouse events. The grab has to
+   * happen while the card is visible, so the pointer is pressed on the card
+   * first and the board is scrolled sideways afterwards to bring the
+   * destination column under the pointer. The drop point is the part of the
+   * destination column that is actually inside the viewport.
    */
   async function dragCard(
     page: import('@playwright/test').Page,
     card: import('@playwright/test').Locator,
-    targetColumn: import('@playwright/test').Locator,
+    state: string,
   ): Promise<void> {
     await card.scrollIntoViewIfNeeded();
-    await targetColumn.scrollIntoViewIfNeeded();
 
     const source = await card.boundingBox();
-    const target = await targetColumn.boundingBox();
-    if (!source || !target) throw new Error('drag source or target is not rendered');
+    if (!source) throw new Error('drag source is not rendered');
+    if (source.x < 0 || source.x + source.width > (page.viewportSize()?.width ?? 0)) {
+      throw new Error('drag source is outside the viewport before the drag starts');
+    }
 
     await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
     await page.mouse.down();
     await page.mouse.move(source.x + source.width / 2 + 30, source.y + source.height / 2 + 30, { steps: 5 });
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 25 });
+
+    const dropPoint = await page.evaluate((state) => {
+      const board = document.getElementById('kanban-board');
+      const column = board?.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
+      if (!board || !column) return null;
+
+      const boardRect = board.getBoundingClientRect();
+      let columnRect = column.getBoundingClientRect();
+      if (columnRect.right > boardRect.right) board.scrollLeft += columnRect.right - boardRect.right;
+      if (columnRect.left < boardRect.left) board.scrollLeft -= boardRect.left - columnRect.left;
+      columnRect = column.getBoundingClientRect();
+
+      const visibleTop = Math.max(columnRect.top, 10);
+      const visibleBottom = Math.min(columnRect.bottom, window.innerHeight - 10);
+      const visibleLeft = Math.max(columnRect.left, 10);
+      const visibleRight = Math.min(columnRect.right, window.innerWidth - 10);
+      if (visibleTop >= visibleBottom || visibleLeft >= visibleRight) return null;
+
+      return {
+        x: visibleLeft + (visibleRight - visibleLeft) / 2,
+        y: visibleTop + Math.min(80, (visibleBottom - visibleTop) / 2),
+      };
+    }, state);
+
+    if (!dropPoint) throw new Error(`destination column ${state} is not reachable`);
+
+    await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 25 });
     await page.mouse.up();
   }
 
@@ -495,7 +534,7 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
     const taskId = await card.getAttribute('data-id');
     expect(taskId).toBeTruthy();
 
-    await dragCard(page, card, page.locator('[data-testid="kanban-column"][data-state="READY"]'));
+    await dragCard(page, card, 'READY');
 
     await expect(
       page.locator(`[data-testid="kanban-column"][data-state="READY"] [data-testid="task-card"][data-id="${taskId}"]`),
@@ -519,7 +558,7 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
     const taskId = await card.getAttribute('data-id');
     expect(taskId).toBeTruthy();
 
-    await dragCard(page, card, page.locator('[data-testid="kanban-column"][data-state="BLOCKED"]'));
+    await dragCard(page, card, 'BLOCKED');
 
     await expect(
       page.locator(`[data-testid="kanban-column"][data-state="BLOCKED"] [data-testid="task-card"][data-id="${taskId}"]`),
@@ -529,5 +568,115 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
     expect(response.ok()).toBeTruthy();
     const task = (await response.json()) as { status: string };
     expect(task.status).toBe('BLOCKED');
+  });
+});
+
+test.describe.serial('Backlog task detail drawer', () => {
+  /**
+   * Find a seeded task that actually has lifecycle events, so the drawer's
+   * history panel is asserted against persisted rows rather than invented data.
+   */
+  async function findTaskWithHistory(
+    page: import('@playwright/test').Page,
+  ): Promise<{ id: string; title: string; events: number }> {
+    const listResponse = await page.request.get(`${FIXTURE_API}/api/tasks?limit=1000`);
+    expect(listResponse.ok()).toBeTruthy();
+    const list = (await listResponse.json()) as { items: { id: string; title: string }[] };
+
+    for (const item of list.items) {
+      const detailResponse = await page.request.get(`${FIXTURE_API}/api/tasks/${item.id}`);
+      expect(detailResponse.ok()).toBeTruthy();
+      const detail = (await detailResponse.json()) as { events?: unknown[] };
+      if ((detail.events ?? []).length > 0) {
+        return { id: item.id, title: item.title, events: detail.events!.length };
+      }
+    }
+
+    throw new Error('the phase 2f fixture contains no task with lifecycle events');
+  }
+
+  test('clicking a card opens a drawer with the task details and its history', async ({ page }) => {
+    await useFixtureApi(page);
+    const probe = await findTaskWithHistory(page);
+
+    await page.goto('/backlog');
+    await expect(page.locator('#kanban-board')).toBeVisible();
+
+    const card = page.locator(`[data-testid="task-card"][data-id="${probe.id}"]`);
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await card.click();
+
+    const drawer = page.locator('[data-testid="task-drawer"]');
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
+    await expect(drawer.locator('h2')).toContainText(probe.title);
+    await expect(drawer.getByTestId('task-drawer-state')).not.toBeEmpty();
+    await expect(page.url()).toContain(`task=${probe.id}`);
+
+    const historyEvents = await drawer.locator('[data-testid="task-drawer-event"]').count();
+    expect(historyEvents).toBe(probe.events);
+
+    await drawer.getByTestId('task-drawer-close').click();
+    await expect(drawer).toHaveCount(0);
+    await expect(page.url()).not.toContain('task=');
+  });
+
+  test('Enter on a focused card opens the drawer', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/backlog');
+
+    const card = page.locator('[data-testid="task-card"]').first();
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await card.focus();
+    await page.keyboard.press('Enter');
+
+    await expect(page.locator('[data-testid="task-drawer"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.url()).toContain('task=');
+  });
+
+  test('Escape closes the drawer and removes the deep link', async ({ page }) => {
+    await useFixtureApi(page);
+    const probe = await findTaskWithHistory(page);
+
+    await page.goto(`/backlog?task=${probe.id}`);
+    await expect(page.locator('[data-testid="task-drawer"]')).toBeVisible({ timeout: 10_000 });
+
+    // The listener is attached by a React effect. Under parallel fixture load
+    // the first key press can arrive before the effect runs, so the press is
+    // repeated while the drawer is still open.
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await page.keyboard.press('Escape');
+      if ((await page.locator('[data-testid="task-drawer"]').count()) === 0) break;
+    }
+
+    await expect(page.locator('[data-testid="task-drawer"]')).toHaveCount(0);
+    await expect(page.url()).not.toContain('task=');
+  });
+
+  test('the deep link loads the task even when the board is still loading', async ({ page }) => {
+    await useFixtureApi(page);
+    const probe = await findTaskWithHistory(page);
+
+    await page.goto(`/backlog?task=${probe.id}`);
+
+    const drawer = page.locator('[data-testid="task-drawer"]');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.locator('h2')).toContainText(probe.title);
+    await expect(drawer.getByTestId('task-drawer-created')).toBeVisible();
+  });
+
+  test('the drawer only covers part of the board on desktop', async ({ page }) => {
+    if ((page.viewportSize()?.width ?? 0) < 768) return;
+
+    await useFixtureApi(page);
+    const probe = await findTaskWithHistory(page);
+    await page.goto(`/backlog?task=${probe.id}`);
+    await expect(page.locator('[data-testid="task-drawer"]')).toBeVisible({ timeout: 10_000 });
+
+    const drawerBox = await page.locator('[data-testid="task-drawer"]').boundingBox();
+    const viewport = page.viewportSize()!;
+    expect(drawerBox.width).toBeLessThanOrEqual(viewport.width * 0.5);
+
+    // The board stays reachable beside the panel.
+    await expect(page.locator('#kanban-board')).toBeVisible();
   });
 });

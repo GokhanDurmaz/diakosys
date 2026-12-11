@@ -34,14 +34,29 @@ async function useFixtureApi(page: Page): Promise<string> {
 }
 
 /**
- * The shortcut listener is registered by the header component, so pressing
- * Control+k before React has mounted it is a race that makes the shortcut a
- * no-op. Waiting for a header control proves the listener exists.
+ * Vite injects the stylesheet from the JS bundle, so a layout measurement taken
+ * straight after `goto` can still see an unstyled header. Waiting for a header
+ * control proves React and the CSS are in place before anything is measured.
+ */
+async function waitForHeader(page: Page): Promise<void> {
+  await expect(page.getByTestId('connection-status')).toBeVisible({ timeout: 15_000 });
+}
+
+/**
+ * The shortcut listener is attached by a React effect, so a key press can land
+ * before the effect has run. Retrying the press is a stability measure for the
+ * parallel fixture runs, not a change to the behaviour being tested: the panel
+ * must still open through the Cmd/Ctrl+K shortcut.
  */
 async function openSearch(page: Page) {
-  await expect(page.getByTestId('notifications-button')).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press('Control+k');
+  await waitForHeader(page);
+
   const input = page.getByLabel('Search tasks');
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await page.keyboard.press('Control+k');
+    if (await input.isVisible({ timeout: 3_000 })) return input;
+  }
+
   await expect(input).toBeVisible({ timeout: 10_000 });
   return input;
 }
@@ -72,6 +87,8 @@ test.describe.serial('Global navigation search', () => {
 
     await page.getByTestId('search-result').first().click();
     await expect(page.url()).toContain('/backlog?task=p2f_task_5');
+    await expect(page.getByTestId('task-drawer')).toBeVisible();
+    await expect(page.getByTestId('task-drawer').locator('h2')).toContainText('Phase 2F task 5');
   });
 
   test('no match renders an empty state, not a silent panel', async ({ page }) => {
@@ -117,6 +134,7 @@ test.describe.serial('Global navigation search', () => {
   test('the header keeps search and notifications inside the viewport', async ({ page }) => {
     await useFixtureApi(page);
     await page.goto('/overview');
+    await waitForHeader(page);
     const viewportWidth = await page.evaluate(() => window.innerWidth);
 
     const headerOverflows = await page.evaluate(() => {

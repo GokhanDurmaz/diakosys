@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from '../api/hooks';
 import type { Task, TaskState } from '../api/types';
 import {
@@ -7,6 +8,8 @@ import {
   TASK_FETCH_LIMIT,
 } from '../api/task-groups';
 import { liveEvents } from '../api/live-events';
+import { api } from '../api/client';
+import { TaskDrawer } from '../components/kanban/task-drawer';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -26,7 +29,13 @@ export function BacklogPage() {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskPriority, setNewTaskPriority] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [overflowingColumns, setOverflowingColumns] = useState<Set<TaskState>>(new Set());
+  const [boardScrollsSideways, setBoardScrollsSideways] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(searchParams.get('task'));
+  const [drawerTask, setDrawerTask] = useState<Task | null>(null);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
 
   const isProcessingUpdateRef = useRef<Set<string>>(new Set());
 
@@ -38,6 +47,44 @@ export function BacklogPage() {
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
+
+  const openTask = (taskId: string) => {
+    setDrawerTaskId(taskId);
+    searchParams.set('task', taskId);
+    setSearchParams(searchParams);
+  };
+
+  const closeTask = () => {
+    setDrawerTaskId(null);
+    searchParams.delete('task');
+    setSearchParams(searchParams);
+  };
+
+  // The detail panel loads the single task from the API: the board list carries
+  // no event history, and the detail view needs it.
+  useEffect(() => {
+    if (!drawerTaskId) {
+      setDrawerTask(null);
+      setDrawerError(null);
+      return;
+    }
+
+    setDrawerLoading(true);
+    setDrawerError(null);
+    api.tasks
+      .get(drawerTaskId)
+      .then((task) => setDrawerTask(task))
+      .catch((error: Error) => setDrawerError(error.message || 'Failed to load task details'))
+      .finally(() => setDrawerLoading(false));
+  }, [drawerTaskId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && drawerTaskId) closeTask();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [drawerTaskId]);
 
   useEffect(() => {
     if (tasksData) {
@@ -161,23 +208,18 @@ export function BacklogPage() {
     }
   };
 
-  // Detect columns whose card list is taller than the bounded column so the
-  // layout can tell the user the column scrolls instead of hiding cards.
-  const measureOverflow = () => {
-    const overflowing = new Set<TaskState>();
-    for (const column of document.querySelectorAll('[data-testid="kanban-column"]')) {
-      const list = column.querySelector('.kanban-column__list');
-      if (list && list.scrollHeight > list.clientHeight + 1) {
-        const state = column.getAttribute('data-state');
-        if (state) overflowing.add(state as TaskState);
-      }
-    }
-    setOverflowingColumns(overflowing);
+  // The board scrolls sideways once the columns no longer fit in the page. The
+  // hint tells the user that columns exist beyond the right edge instead of
+  // leaving them to assume the board is complete.
+  const measureBoard = () => {
+    const board = document.getElementById('kanban-board');
+    if (!board) return;
+    setBoardScrollsSideways(board.scrollWidth > board.clientWidth + 1);
   };
 
   useEffect(() => {
     if (loadingTasks) return;
-    measureOverflow();
+    measureBoard();
   }, [loadingTasks, localTasks]);
 
   const getTasksByStatus = () => {
@@ -259,7 +301,14 @@ export function BacklogPage() {
       </Card>
 
       {/* Kanban Columns */}
-      <div id="kanban-board" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      {boardScrollsSideways && (
+        <p className="text-xs text-muted-foreground" data-testid="board-scroll-hint">
+          {TASK_COLUMN_ORDER.length} status columns side by side; scroll the board
+          sideways to reach the ones off screen.
+        </p>
+      )}
+
+      <div id="kanban-board" data-testid="kanban-board" className="kanban-board">
         {TASK_COLUMN_ORDER.map((status) => {
           const columnTasks = tasksByStatus[status];
 
@@ -282,11 +331,6 @@ export function BacklogPage() {
                   {COLUMN_LABELS[status]}
                 </h3>
                 <div className="flex items-center gap-2">
-                  {overflowingColumns.has(status) && (
-                    <span className="text-xs text-muted-foreground" data-testid="kanban-column-more">
-                      scroll for more
-                    </span>
-                  )}
                   <Badge variant="outline" className="text-xs" data-testid="kanban-column-count">
                     {loadingTasks ? '…' : columnTasks.length}
                   </Badge>
@@ -317,8 +361,18 @@ export function BacklogPage() {
                     data-testid="task-card"
                     data-id={task.id}
                     data-state={task.state}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Open details for ${task.title}`}
                     onDragStart={(e) => handleDragStart(e, task.id)}
                     onDragEnd={handleDragEnd}
+                    onClick={() => openTask(task.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openTask(task.id);
+                      }
+                    }}
                     className={cn(
                       'rounded-md border p-3 mb-2 bg-card cursor-move shadow-sm',
                       'hover:shadow-md transition-shadow duration-200',
@@ -345,7 +399,10 @@ export function BacklogPage() {
                         variant="ghost"
                         size="sm"
                         data-testid="btn-delete-task"
-                        onClick={() => handleDeleteTask(task.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteTask(task.id);
+                        }}
                         className="h-6 w-6 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                         title="Delete task"
                       >
@@ -359,6 +416,15 @@ export function BacklogPage() {
           );
         })}
       </div>
+
+      {drawerTaskId && (
+        <TaskDrawer
+          task={drawerTask}
+          loading={drawerLoading}
+          error={drawerError}
+          onClose={closeTask}
+        />
+      )}
     </div>
   );
 }

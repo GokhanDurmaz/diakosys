@@ -13,7 +13,7 @@ export interface Task {
   state: TaskState;
   createdAt: string;
   updatedAt: string;
-  events?: Event[];
+  events?: TaskHistoryEvent[];
 }
 
 export type TaskState =
@@ -27,13 +27,18 @@ export type TaskState =
   | 'FAILED'
   | 'DONE';
 
-export interface Event {
-  level: 'info' | 'warning' | 'error';
-  operation: string;
-  stage?: string;
-  event: string;
-  timestamp: string;
-  details?: Record<string, unknown>;
+/**
+ * One row of the `task_events` table, as returned by GET /api/tasks/:id.
+ * `createdAt` is a millisecond timestamp, not an ISO string.
+ */
+export interface TaskHistoryEvent {
+  seq: number;
+  taskId: string;
+  eventType: string;
+  fromState: string | null;
+  toState: string | null;
+  detail: string | null;
+  createdAt: number;
 }
 
 export interface ExecutionSummary {
