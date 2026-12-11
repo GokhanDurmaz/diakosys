@@ -13,6 +13,11 @@ export interface Task {
   state: TaskState;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Result note recorded when the task was completed. Present only for tasks
+   * closed through the completion workflow.
+   */
+  completionNote?: string | null;
   events?: TaskHistoryEvent[];
 }
 

@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, X } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { COLUMN_LABELS } from '../../api/task-groups';
+import { COLUMN_LABELS, COMPLETED_STATE, COMPLETABLE_STATES } from '../../api/task-groups';
+import { useCompleteTask } from '../../api/hooks';
 import type { Task, TaskHistoryEvent } from '../../api/types';
 
 interface TaskDrawerProps {
@@ -10,6 +11,8 @@ interface TaskDrawerProps {
   loading: boolean;
   error: string | null;
   onClose: () => void;
+  /** Called with the completed task so the page can update the board and history. */
+  onCompleted: (task: Task) => void;
 }
 
 function formatTimestamp(value: number | string): string {
@@ -22,13 +25,28 @@ function labelForState(state: string | null): string {
   return COLUMN_LABELS[state as Task['state']] ?? state;
 }
 
+/** The transition event that closed the task, if one was recorded. */
+function completionEvent(events: TaskHistoryEvent[]): TaskHistoryEvent | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (events[index].toState === COMPLETED_STATE) return events[index];
+  }
+  return undefined;
+}
+
 /**
  * Right-hand detail panel for one task. It is opened by clicking a card on the
  * board, by pressing Enter on a focused card, or through the ?task= query
  * parameter so a search result or a notification can link straight to a task.
+ *
+ * Completion is explicit here: closing a task requires a result note, which the
+ * client checks and the server checks again before the task is stored as DONE.
  */
-export function TaskDrawer({ task, loading, error, onClose }: TaskDrawerProps) {
+export function TaskDrawer({ task, loading, error, onClose, onCompleted }: TaskDrawerProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const completeTask = useCompleteTask();
 
   // Focus the close control when the panel opens so Escape and Tab behave.
   useEffect(() => {
@@ -36,6 +54,31 @@ export function TaskDrawer({ task, loading, error, onClose }: TaskDrawerProps) {
   }, []);
 
   const events = task?.events ?? [];
+  const isCompleted = task?.state === COMPLETED_STATE;
+  const canComplete = task !== null && COMPLETABLE_STATES.includes(task.state);
+
+  const submitCompletion = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (task === null) return;
+
+    const trimmed = note.trim();
+    if (trimmed === '') {
+      setNoteError('A result note is required: describe what the task achieved.');
+      return;
+    }
+
+    setNoteError(null);
+    setCompleting(true);
+    try {
+      const completed = await completeTask.mutateAsync({ id: task.id, note: trimmed });
+      setNote('');
+      onCompleted(completed);
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : 'Failed to complete the task');
+    } finally {
+      setCompleting(false);
+    }
+  };
 
   return (
     <div
@@ -86,6 +129,58 @@ export function TaskDrawer({ task, loading, error, onClose }: TaskDrawerProps) {
           <p className="text-sm" data-testid="task-drawer-description">
             {task.description || 'No description yet.'}
           </p>
+
+          {/* Completion: either the recorded result, or the form that captures one. */}
+          {isCompleted ? (
+            <div className="rounded-md border p-3" data-testid="completion-record">
+              <div className="flex items-center gap-2 mb-1">
+                <CheckCircle2 className="h-4 w-4 text-green-500" />
+                <span className="text-sm font-semibold">Completed</span>
+              </div>
+              <p className="text-sm" data-testid="completion-note-value">
+                {task.completionNote ?? 'No result note was recorded for this task.'}
+              </p>
+              {completionEvent(events) && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Closed {formatTimestamp(completionEvent(events)!.createdAt)}
+                </p>
+              )}
+            </div>
+          ) : canComplete ? (
+            <form onSubmit={submitCompletion} className="space-y-2">
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                Complete this task
+              </h3>
+              <label className="sr-only" htmlFor="completion-note">
+                Result note
+              </label>
+              <textarea
+                id="completion-note"
+                data-testid="completion-note"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="What was achieved? Required before the task can be closed."
+                className="w-full min-h-[80px] rounded-md border border-input bg-background p-2 text-sm"
+              />
+              {noteError && (
+                <p className="text-sm text-destructive" data-testid="completion-error" role="alert">
+                  {noteError}
+                </p>
+              )}
+              <Button
+                type="submit"
+                data-testid="complete-task"
+                disabled={completing || completeTask.isPending}
+              >
+                {completing ? 'Completing…' : 'Complete task'}
+              </Button>
+            </form>
+          ) : (
+            <p className="text-sm text-muted-foreground" data-testid="completion-unavailable">
+              A task in {labelForState(task.state)} cannot be completed yet: it has to enter the
+              pipeline first.
+            </p>
+          )}
 
           <div>
             <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground mb-2">

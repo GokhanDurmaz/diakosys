@@ -47,3 +47,27 @@ export const COLUMN_LABELS: Record<TaskState, string> = {
   FAILED: 'Failed',
   DONE: 'Done',
 };
+
+/**
+ * The board shows only the states a task can still move through. Completed
+ * tasks leave the board and live in the completed history instead, so DONE is
+ * not a column. `ALL_TASK_STATES` stays the authoritative partition for counts.
+ */
+export const BOARD_STATES: readonly TaskState[] = ALL_TASK_STATES.filter(
+  (state) => state !== COMPLETED_STATE,
+);
+
+/**
+ * States the completion workflow accepts. This mirrors COMPLETABLE_STATES in
+ * src/state.ts and only decides which affordance the UI offers; the server
+ * validates the note and the transition independently.
+ */
+export const COMPLETABLE_STATES: readonly TaskState[] = [
+  'IN_PROGRESS',
+  'REVIEW',
+  'VERIFYING',
+  'BLOCKED',
+];
+
+/** Page size used by the completed-task history list. */
+export const COMPLETED_HISTORY_LIMIT = 20;

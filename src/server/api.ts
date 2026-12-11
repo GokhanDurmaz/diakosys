@@ -12,6 +12,7 @@ import fastifySensible from "@fastify/sensible";
 import fastifySwagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { TaskState } from "../types.ts";
+import { canComplete } from "../state.ts";
 import type { SupportedEventType, EventBus } from "../events.ts";
 import { eventBus, initEventBus } from "../events.ts";
 
@@ -542,6 +543,12 @@ export async function createApiServer(
       const transformedTasks = tasks.map(task => ({
         ...task,
         state: task.status,
+        // Completed-task history reads the note straight from the row instead of
+        // re-querying every task's event log.
+        completionNote:
+          typeof task.executionMetadata?.completionNote === "string"
+            ? task.executionMetadata.completionNote
+            : null,
       }));
 
       return reply.send({
@@ -581,6 +588,10 @@ export async function createApiServer(
       const transformedTask = {
         ...task,
         state: task.status,
+        completionNote:
+          typeof task.executionMetadata?.completionNote === "string"
+            ? task.executionMetadata.completionNote
+            : null,
       };
 
       return reply.send({
@@ -711,6 +722,82 @@ export async function createApiServer(
       });
     }
   });
+
+  /**
+   * Explicit completion. A task is closed as DONE only with a non-empty result
+   * note; the note is validated here and again in the store so neither the
+   * client nor a direct store caller can bypass it. The transition and the note
+   * are written in one transaction.
+   */
+  server.post(
+    "/api/tasks/:id/complete",
+    async (request: FastifyRequest<{ Params: { id: string }; Body: { note?: unknown } }>, reply) => {
+      const { id } = request.params;
+      const body = request.body as { note?: unknown } | undefined;
+      const note = typeof body?.note === "string" ? body.note.trim() : "";
+
+      if (note === "") {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "A completion note describing the result is required",
+        });
+      }
+
+      try {
+        const task = store.getTask(id);
+
+        if (!task) {
+          return reply.status(404).send({
+            statusCode: 404,
+            error: "Not Found",
+            message: `Task ${id} not found`,
+          });
+        }
+
+        if (task.leaseOwner !== null) {
+          return reply.status(403).send({
+            statusCode: 403,
+            error: "Forbidden",
+            message: `Cannot complete leased task ${id}`,
+          });
+        }
+
+        if (task.status === "DONE") {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: `Task ${id} is already completed`,
+          });
+        }
+
+        if (!canComplete(task.status)) {
+          return reply.status(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: `A task in ${task.status} cannot be completed; it has not entered the pipeline yet`,
+          });
+        }
+
+        const completed = store.completeTask(id, note);
+
+        return reply.send({
+          ...completed,
+          state: completed.status,
+          completionNote:
+            typeof completed.executionMetadata?.completionNote === "string"
+              ? completed.executionMetadata.completionNote
+              : null,
+        });
+      } catch (err) {
+        return reply.status(500).send({
+          statusCode: 500,
+          error: "Internal Server Error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  );
 
   server.delete("/api/tasks/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const { id } = request.params;

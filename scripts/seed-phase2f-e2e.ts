@@ -20,6 +20,8 @@
  *     the Backlog layout be measured with one deliberately crowded column.
  *   - 7 DONE tasks: 4 completed inside the window, 1 completed 12 days ago, and
  *     2 with no transition event at all (the documented analytics limitation).
+ *     Every recorded completion carries a result note in the event detail and in
+ *     execution metadata, which is what the completed-task history displays.
  *   - 6 workflow executions: 5 started inside the last 7 days, 1 outside it.
  *   - 3 discovery runs: running, completed and failed.
  */
@@ -106,23 +108,55 @@ const doneIds = db
   .all()
   .map((row) => String(row.id));
 
+/**
+ * Result notes recorded when a task is closed. They are written twice, exactly
+ * as the completion workflow does: as the transition event detail and as
+ * `completionNote` in execution metadata, so the completed-task history is
+ * asserted against persisted rows rather than invented data.
+ */
+const completionNotes = [
+  "Result: pipeline contract tests added and green",
+  "Result: SSE reconnect handled, regression covered",
+  "Result: board layout fixed, columns measured in Playwright",
+  "Result: drawer deep links verified on mobile and desktop",
+  "Result: search wired to the task endpoint, one fixture per project",
+];
+const setCompletionNote = db.prepare("UPDATE tasks SET execution_metadata = ? WHERE id = ?");
+
 // Four completions inside the window with known durations (2h, 3h, 4h, 5h) so
 // the average completion duration asserted by the tests is exact.
 const inWindowDurations = [2 * HOUR, 3 * HOUR, 4 * HOUR, 5 * HOUR];
 inWindowDurations.forEach((duration, index) => {
   const id = doneIds[index];
   const completedAt = createdById.get(id)! + duration;
-  insTaskEvent.run(id, "transition", "IN_PROGRESS", "DONE", "completed", completedAt);
+  const note = completionNotes[index];
+  insTaskEvent.run(id, "transition", "IN_PROGRESS", "DONE", note, completedAt);
   db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(completedAt, id);
+  setCompletionNote.run(JSON.stringify({ completionNote: note, completedAt }), id);
 });
 
 // One DONE task whose completion happened 12 days ago: outside the 7-day window.
 const lateId = doneIds[4];
+const lateNote = "Result: legacy reporting migrated before the analysis window";
 db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(T(-13 * DAY), T(-12 * DAY), lateId);
-insTaskEvent.run(lateId, "transition", "IN_PROGRESS", "DONE", "completed long ago", T(-12 * DAY));
+insTaskEvent.run(lateId, "transition", "IN_PROGRESS", "DONE", lateNote, T(-12 * DAY));
+setCompletionNote.run(JSON.stringify({ completionNote: lateNote, completedAt: T(-12 * DAY) }), lateId);
 
-// doneIds[5] intentionally has no transition event: the analytics endpoint
-// reports such tasks as a limitation instead of inventing a completion time.
+// doneIds[5] intentionally has no transition event and no completion note: the
+// analytics endpoint reports such tasks as a limitation instead of inventing a
+// completion time, and the history list shows the missing-note fallback.
+
+// ——— planning events for a few active tasks ———
+// The detail drawer shows real history for tasks that are still on the board,
+// not only for completed ones.
+const planningEvents = [
+  { id: "p2f_task_3", detail: "Planned: scope and acceptance criteria recorded" },
+  { id: "p2f_task_20", detail: "Planned: follow-up work broken into stages" },
+  { id: "p2f_task_24", detail: "Planned: waiting for a reviewer before starting" },
+];
+for (const event of planningEvents) {
+  insTaskEvent.run(event.id, "planned", null, null, event.detail, createdById.get(event.id)!);
+}
 
 // ——— workflow executions: five inside the window, one outside ———
 db.prepare(

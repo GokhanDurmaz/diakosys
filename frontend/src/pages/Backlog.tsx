@@ -3,8 +3,10 @@ import { useSearchParams } from 'react-router-dom';
 import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from '../api/hooks';
 import type { Task, TaskState } from '../api/types';
 import {
-  ALL_TASK_STATES,
+  BOARD_STATES,
   COLUMN_LABELS,
+  COMPLETED_STATE,
+  COMPLETED_HISTORY_LIMIT,
   TASK_FETCH_LIMIT,
 } from '../api/task-groups';
 import { liveEvents } from '../api/live-events';
@@ -18,10 +20,11 @@ import { Badge } from '../components/ui/badge';
 import { Plus, RefreshCw, AlertCircle } from 'lucide-react';
 import { cn } from '../theme/hooks';
 
-// All backend task states displayed in Kanban columns. The ordering and labels
-// come from api/task-groups.ts so every page partitions the lifecycle the same
-// way.
-const TASK_COLUMN_ORDER = ALL_TASK_STATES;
+// The board only holds the states a task can still move through. Completed
+// tasks are listed in the history section below instead of as a column. The
+// ordering and labels come from api/task-groups.ts so every page partitions the
+// lifecycle the same way.
+const TASK_COLUMN_ORDER = BOARD_STATES;
 
 export function BacklogPage() {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
@@ -47,6 +50,20 @@ export function BacklogPage() {
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
+
+  // Completed-task history: a paginated, searchable view over the DONE rows.
+  // The tasks stay in the store; they are only removed from the active board.
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const historyParams: Record<string, unknown> = {
+    state: COMPLETED_STATE,
+    limit: COMPLETED_HISTORY_LIMIT,
+    offset: historyOffset,
+  };
+  if (historySearch.trim() !== '') {
+    historyParams.q = historySearch.trim();
+  }
+  const { data: historyData, isLoading: loadingHistory } = useTasks(historyParams);
 
   const openTask = (taskId: string) => {
     setDrawerTaskId(taskId);
@@ -206,6 +223,28 @@ export function BacklogPage() {
       console.error('Failed to delete task:', err);
       alert(`Failed to delete task: ${err instanceof Error ? err.message : String(err)}`);
     }
+  };
+
+  /**
+   * A completed task leaves the board and enters the history list. The server
+   * response is the source of truth for its new state and note; the mutation
+   * invalidates the cached task queries so the history page refetches.
+   */
+  const handleCompleted = (completed: Task) => {
+    setDrawerTask(completed);
+    setLocalTasks((prevTasks) =>
+      prevTasks.map((task) =>
+        task.id === completed.id
+          ? {
+            ...task,
+            state: completed.state,
+            completionNote: completed.completionNote ?? null,
+          }
+          : task,
+      ),
+    );
+    setHistoryOffset(0);
+    setHistorySearch('');
   };
 
   // The board scrolls sideways once the columns no longer fit in the page. The
@@ -417,12 +456,109 @@ export function BacklogPage() {
         })}
       </div>
 
+      {/* Completed-task history: closed tasks are searchable and paginated,
+          and they are counted by Overview as completed, never as active. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Completed tasks</CardTitle>
+          <CardDescription>
+            Every closed task stays in the store with the result note it was completed with.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Label htmlFor="completed-search">Search completed tasks</Label>
+            <Input
+              id="completed-search"
+              data-testid="completed-search"
+              value={historySearch}
+              onChange={(event) => {
+                setHistorySearch(event.target.value);
+                setHistoryOffset(0);
+              }}
+              placeholder="Search by title or description"
+            />
+          </div>
+
+          <p className="text-sm text-muted-foreground" data-testid="completed-total">
+            {loadingHistory
+              ? 'Loading completed tasks…'
+              : `${historyData?.total ?? 0} completed task${historyData?.total === 1 ? '' : 's'}`}
+          </p>
+
+          {loadingHistory && (
+            <p className="text-sm text-muted-foreground" data-testid="completed-loading">
+              Loading…
+            </p>
+          )}
+
+          {!loadingHistory && historyData && historyData.items.length === 0 && (
+            <p className="text-sm text-muted-foreground" data-testid="completed-empty">
+              {historySearch.trim()
+                ? `No completed tasks match “${historySearch.trim()}”.`
+                : 'No tasks have been completed yet.'}
+            </p>
+          )}
+
+          {!loadingHistory && historyData && historyData.items.length > 0 && (
+            <ul className="space-y-2" data-testid="completed-list">
+              {historyData.items.map((task) => (
+                <li
+                  key={task.id}
+                  data-testid="completed-task"
+                  data-id={task.id}
+                  className="rounded-md border p-3 bg-card"
+                >
+                  <button
+                    type="button"
+                    className="font-medium text-sm"
+                    onClick={() => openTask(task.id)}
+                  >
+                    {task.title}
+                  </button>
+                  <p className="text-sm text-muted-foreground mt-1" data-testid="completed-note">
+                    {task.completionNote ?? 'No result note recorded.'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {historyData && historyData.total > historyData.items.length && (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="completed-prev"
+                disabled={historyOffset === 0}
+                onClick={() => setHistoryOffset((offset) => Math.max(0, offset - COMPLETED_HISTORY_LIMIT))}
+              >
+                Previous
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Showing {historyData.items.length} of {historyData.total}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="completed-next"
+                disabled={historyOffset + historyData.items.length >= historyData.total}
+                onClick={() => setHistoryOffset((offset) => offset + COMPLETED_HISTORY_LIMIT)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {drawerTaskId && (
         <TaskDrawer
           task={drawerTask}
           loading={drawerLoading}
           error={drawerError}
           onClose={closeTask}
+          onCompleted={handleCompleted}
         />
       )}
     </div>

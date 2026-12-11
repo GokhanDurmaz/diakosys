@@ -8,9 +8,10 @@ test.describe('Kanban SSE Synchronization', () => {
     expect(title).toContain('Diakosys');
     // Verify Backlog header exists
     await expect(page.locator('h1:has-text("Backlog")')).toBeVisible();
-    // Verify at least one task column exists
+    // Verify every active status column exists. Completed (DONE) tasks are not
+    // a board column: they live in the completed history section.
     const columns = page.locator('#kanban-board > div');
-    await expect(columns).toHaveCount(9);
+    await expect(columns).toHaveCount(8);
   });
   test('should display tasks in DISCOVERED column', async ({ page }) => {
     await page.goto('/backlog');

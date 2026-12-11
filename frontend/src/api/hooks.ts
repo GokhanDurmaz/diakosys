@@ -53,6 +53,20 @@ export function useUpdateTask() {
   });
 }
 
+export function useCompleteTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (variables: { id: string; note: string }) =>
+      api.tasks.complete(variables.id, variables.note),
+    onSuccess: () => {
+      // A completed task leaves the board and enters the history list, so both
+      // the board query and every history page must be refreshed.
+      queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
+    },
+  });
+}
+
 export function useDeleteTask() {
   const queryClient = useQueryClient();
 

@@ -12,6 +12,8 @@ import { test, expect } from '@playwright/test';
  */
 
 const FIXTURE_API = 'http://127.0.0.1:3103';
+// The board holds only the states a task can still move through; DONE lives in
+// the completed history instead.
 const STATES = [
   'DISCOVERED',
   'BACKLOG',
@@ -21,7 +23,6 @@ const STATES = [
   'VERIFYING',
   'BLOCKED',
   'FAILED',
-  'DONE',
 ];
 
 function fixtureUrl(requestUrl: string): string {
@@ -180,10 +181,12 @@ test.describe.serial('Phase 2G count consistency with Overview', () => {
     await page.goto('/backlog');
     await expect(page.locator('[data-testid="task-card"]')).toHaveCount(120, { timeout: 15_000 });
 
-    // The page must explicitly ask for the full list instead of relying on the
-    // endpoint's default limit.
-    expect(taskRequests.length).toBeGreaterThan(0);
-    for (const requestUrl of taskRequests) {
+    // The board fetch must explicitly ask for the full list instead of relying
+    // on the endpoint's default limit. The completed-history list is a separate
+    // paginated request (state=DONE) and is asserted in completion.spec.ts.
+    const boardRequests = taskRequests.filter((url) => !url.includes('state=DONE'));
+    expect(boardRequests.length).toBeGreaterThan(0);
+    for (const requestUrl of boardRequests) {
       expect(new URL(requestUrl).searchParams.get('limit')).toBe('1000');
     }
 
@@ -220,18 +223,27 @@ test.describe.serial('Phase 2G count consistency with Overview', () => {
     await expect(page.locator('[data-testid="task-card"]')).toHaveCount(1000, { timeout: 15_000 });
   });
 
-  test('column badges add up to the authoritative task total', async ({ page }) => {
+  test('the board and the completed history add up to the authoritative total', async ({ page }) => {
     await useFixtureApi(page);
     await page.goto('/backlog');
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
+    // 41 fixture tasks, 6 of them DONE. Completed tasks are not board columns,
+    // so the board renders the 35 active ones.
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(35, { timeout: 10_000 });
 
     const analytics = (await apiJson(page, '/api/analytics/tasks')) as {
       totals: { allTasks: number };
     };
+    const completed = (await apiJson(page, '/api/tasks?state=DONE&limit=1000')) as { total: number };
 
     const board = await measureBoard(page);
     const badgeSum = board.columns.reduce((sum, column) => sum + column.badgeCount, 0);
-    expect(badgeSum).toBe(analytics.totals.allTasks);
+
+    // Every task is counted exactly once: on the board or in the history, never
+    // in both.
+    expect(badgeSum + completed.total).toBe(analytics.totals.allTasks);
+    expect(board.columns.find((column) => column.state === 'DONE')).toBeUndefined();
+
+    await expect(page.getByTestId('completed-total')).toContainText(`${completed.total} completed task`);
   });
 
   test('Backlog shows exactly one live-updates indicator', async ({ page }) => {
@@ -295,7 +307,7 @@ test.describe.serial('Phase 2G count consistency with Overview', () => {
 test.describe.serial('Backlog layout with a crowded column', () => {
   test('every status column is present and its badge matches the cards it holds', async ({ page }) => {
     await openBacklog(page);
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(35, { timeout: 10_000 });
 
     const board = await measureBoard(page);
     expect(board.columns.length).toBe(STATES.length);
@@ -455,7 +467,7 @@ test.describe.serial('Backlog layout with a crowded column', () => {
   test('columns remain side by side at tablet width', async ({ page }) => {
     await openBacklog(page);
     await page.setViewportSize({ width: 834, height: 1100 });
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(35, { timeout: 10_000 });
 
     const board = await measureBoard(page);
 
@@ -573,17 +585,21 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
 
 test.describe.serial('Backlog task detail drawer', () => {
   /**
-   * Find a seeded task that actually has lifecycle events, so the drawer's
-   * history panel is asserted against persisted rows rather than invented data.
+   * Find a seeded, still-active task that actually has lifecycle events, so the
+   * drawer's history panel is asserted against persisted rows. Completed tasks
+   * are skipped because they are no longer cards on the board.
    */
   async function findTaskWithHistory(
     page: import('@playwright/test').Page,
   ): Promise<{ id: string; title: string; events: number }> {
     const listResponse = await page.request.get(`${FIXTURE_API}/api/tasks?limit=1000`);
     expect(listResponse.ok()).toBeTruthy();
-    const list = (await listResponse.json()) as { items: { id: string; title: string }[] };
+    const list = (await listResponse.json()) as {
+      items: { id: string; title: string; state: string }[];
+    };
 
     for (const item of list.items) {
+      if (item.state === 'DONE') continue;
       const detailResponse = await page.request.get(`${FIXTURE_API}/api/tasks/${item.id}`);
       expect(detailResponse.ok()).toBeTruthy();
       const detail = (await detailResponse.json()) as { events?: unknown[] };
@@ -592,7 +608,7 @@ test.describe.serial('Backlog task detail drawer', () => {
       }
     }
 
-    throw new Error('the phase 2f fixture contains no task with lifecycle events');
+    throw new Error('the phase 2f fixture contains no active task with lifecycle events');
   }
 
   test('clicking a card opens a drawer with the task details and its history', async ({ page }) => {
@@ -680,3 +696,4 @@ test.describe.serial('Backlog task detail drawer', () => {
     await expect(page.locator('#kanban-board')).toBeVisible();
   });
 });
+

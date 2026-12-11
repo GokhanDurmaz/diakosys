@@ -145,6 +145,16 @@ export const api = {
         body: JSON.stringify(data),
       }),
 
+    /**
+     * Close a task with a required result note. The server validates the note
+     * again, so an empty or whitespace-only note returns 400.
+     */
+    complete: (id: string, note: string) =>
+      request<Task>(`/tasks/${encodeURIComponent(id)}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ note }),
+      }),
+
     delete: (id: string) =>
       request<void>(`/tasks/${encodeURIComponent(id)}`, {
         method: 'DELETE',

@@ -163,7 +163,10 @@ test.describe.serial('Overview metric consistency', () => {
     await expect(page.getByTestId('overview-stat-total-tasks')).toContainText('41');
 
     await page.goto('/backlog');
-    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(41);
+    // The board covers the active tasks and the completed history covers the rest,
+    // so the two together are the same set Overview counts.
+    await expect(page.locator('[data-testid="task-card"]')).toHaveCount(35, { timeout: 10_000 });
+    await expect(page.getByTestId('completed-total')).toContainText('6 completed tasks');
   });
 
   test('discovery run durations are derived from the recorded start and end', async ({ page }) => {

@@ -10,6 +10,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { createApiServer } from "../src/server/api.ts";
 import { ERROR_CODES } from "../src/server/errors.ts";
+import type { TaskState } from "../src/types.ts";
 
 interface HealthResponse {
   status: "ok";
@@ -254,6 +255,149 @@ describe("Diakosys API Server", () => {
         // This would require a leased task which needs the orchestrator to create
         // For now, we document this limitation
         console.log("Note: Leased task update tests require orchestrator integration");
+      });
+    });
+
+    describe("POST /api/tasks/:id/complete", () => {
+      /** Move a freshly created DISCOVERED task into a completable state. */
+      async function taskInPipeline(title: string, state: TaskState): Promise<any> {
+        const created = await createTestTask({ title });
+        let current: any = created;
+        const path: TaskState[] = ["BACKLOG", "READY", "IN_PROGRESS", "REVIEW", "VERIFYING"];
+        for (const next of path) {
+          if (current.state === state || current.state === "DONE") break;
+          const res = await fetch(`${baseUrl}/api/tasks/${current.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: next }),
+          });
+          assert.strictEqual(res.status, 200);
+          current = (await res.json()) as any;
+        }
+        assert.strictEqual(current.state, state);
+        return current;
+      }
+
+      it("rejects a completion without a result note", async () => {
+        const task = await taskInPipeline("Completion note guard", "IN_PROGRESS");
+
+        const whitespace = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: "   \n  " }),
+        });
+        assert.strictEqual(whitespace.status, 400);
+        const body = (await whitespace.json()) as any;
+        assert.ok(String(body.message).toLowerCase().includes("note"));
+
+        const missing = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        assert.strictEqual(missing.status, 400);
+
+        // The rejected attempts must not change the task.
+        const detail = await fetch(`${baseUrl}/api/tasks/${task.id}`);
+        const detailData = (await detail.json()) as any;
+        assert.strictEqual(detailData.state, "IN_PROGRESS");
+      });
+
+      it("persists the result note and moves the task out of the active states", async () => {
+        const task = await taskInPipeline("Completed with evidence", "VERIFYING");
+
+        const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note:  "  Tests pass, PR merged  " }),
+        });
+        assert.strictEqual(response.status, 200);
+        const completed = (await response.json()) as any;
+        assert.strictEqual(completed.state, "DONE");
+        assert.strictEqual(completed.completionNote, "Tests pass, PR merged");
+
+        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
+        assert.strictEqual(detail.executionMetadata.completionNote, "Tests pass, PR merged");
+
+        const transitionEvents = detail.events.filter((event: any) => event.eventType === "transition");
+        assert.ok(transitionEvents.length > 0);
+        assert.strictEqual(transitionEvents[transitionEvents.length - 1].toState, "DONE");
+        assert.strictEqual(transitionEvents[transitionEvents.length - 1].detail, "Tests pass, PR merged");
+
+        // The task is no longer counted in any active state.
+        const active = (await (await fetch(`${baseUrl}/api/tasks?state=IN_PROGRESS`)).json()) as any;
+        assert.ok(!active.items.some((item: any) => item.id === task.id));
+
+        // Completed history can be found by search and reports the note.
+        const history = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&q=evidence`)).json()) as any;
+        assert.strictEqual(history.total, 1);
+        assert.strictEqual(history.items[0].completionNote, "Tests pass, PR merged");
+
+        // One task, one count: the authoritative total is not inflated.
+        const totals = (await (await fetch(`${baseUrl}/api/analytics/tasks`)).json()) as any;
+        const snapshot = totals.totals.currentStatusSnapshot as Record<string, number>;
+        const snapshotSum = Object.values(snapshot).reduce((sum, count) => sum + count, 0);
+        assert.strictEqual(snapshotSum, totals.totals.allTasks);
+        assert.strictEqual(snapshot.DONE ?? 0, 1);
+      });
+
+      it("refuses to complete a task twice", async () => {
+        const task = await taskInPipeline("Twice completed guard", "IN_PROGRESS");
+
+        const first = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: "closed on the first attempt" }),
+        });
+        assert.strictEqual(first.status, 200);
+
+        const second = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: "closed again" }),
+        });
+        assert.strictEqual(second.status, 409);
+
+        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
+        assert.strictEqual(detail.executionMetadata.completionNote, "closed on the first attempt");
+      });
+
+      it("refuses to complete a task that never entered the pipeline", async () => {
+        const task = await createTestTask({ title: "Never started" });
+
+        const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: "done without starting" }),
+        });
+        assert.strictEqual(response.status, 409);
+
+        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
+        assert.strictEqual(detail.state, "DISCOVERED");
+      });
+
+      it("paginates the completed history", async () => {
+        const before = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=1`)).json()) as any;
+        const expectedTotal = before.total + 3;
+
+        for (let index = 0; index < 3; index += 1) {
+          const task = await taskInPipeline(`History page task ${index}`, "IN_PROGRESS");
+          const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ note: `history note ${index}` }),
+          });
+          assert.strictEqual(response.status, 200);
+        }
+
+        const page = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=0`)).json()) as any;
+        assert.strictEqual(page.total, expectedTotal);
+        assert.strictEqual(page.items.length, 2);
+
+        const overflow = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=2`)).json()) as any;
+        assert.strictEqual(overflow.total, expectedTotal);
+        assert.strictEqual(overflow.items.length, 2);
+        assert.ok(overflow.items.every((item: any) => typeof item.completionNote === "string"));
       });
     });
 

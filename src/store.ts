@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Task, TaskState } from "./types.ts";
-import { canTransition } from "./state.ts";
+import { canTransition, COMPLETABLE_STATES } from "./state.ts";
 import { withWriteTx, type WriteTx } from "./tx.ts";
 import { coordinatorGuardTxn, type CoordinatorAuthority } from "./locks.ts";
 import { now as nowMs } from "./clock.ts";
@@ -188,6 +188,65 @@ export class TaskStore {
       eventBus.publish(transitionEvent as SupportedEventType);
 
       return result;
+    });
+  }
+
+  /**
+   * Explicit completion: close a pipeline task as DONE with a required result
+   * note.
+   *
+   * The note is persisted twice on purpose, in the same transaction: as the
+   * `transition` event detail (the append-only audit trail the drawer history
+   * shows) and as `completionNote` in execution metadata (the field the
+   * completed-task list reads without an extra query). Both are real persisted
+   * rows; neither is invented at read time.
+   */
+  completeTask(id: string, note: string): Task {
+    const detail = typeof note === "string" ? note.trim() : "";
+    if (detail === "") {
+      throw new Error("completion requires a non-empty result note");
+    }
+
+    return withWriteTx(this.db, (tx) => {
+      const task = this.taskOrThrowLeaseless(id);
+
+      if (task.status === "DONE") {
+        throw new Error(`task ${id} is already completed`);
+      }
+      if (!canTransition(task.status, "DONE")) {
+        throw new Error(`task ${id} is ${task.status}; only ${COMPLETABLE_STATES.join(", ")} tasks can be completed`);
+      }
+
+      const fromState = task.status;
+      const now = tx.now();
+      const metadata = {
+        ...task.executionMetadata,
+        completionNote: detail.slice(0, 2000),
+        completedAt: now,
+      };
+      this.db
+        .prepare("UPDATE tasks SET execution_metadata = ? WHERE id = ?")
+        .run(JSON.stringify(metadata), id);
+
+      applyTransition(this.db, tx, task, "DONE", detail.slice(0, 2000));
+
+      eventBus.publish({
+        eventType: "task.transitioned",
+        id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+        timestamp: Date.now(),
+        aggregateType: "task",
+        aggregateId: id,
+        payload: {
+          taskId: id,
+          fromState,
+          toState: "DONE",
+          detail: detail.slice(0, 2000),
+          completionNote: detail.slice(0, 2000),
+        },
+        schemaVersion: 1,
+      } as SupportedEventType);
+
+      return this.getTask(id) ?? { ...task, status: "DONE", updatedAt: now, executionMetadata: metadata };
     });
   }
 

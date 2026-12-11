@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canTransition } from "../src/state.ts";
+import { canTransition, canComplete, COMPLETABLE_STATES } from "../src/state.ts";
 
 test("linear flow transitions are valid", () => {
   assert.equal(canTransition("DISCOVERED", "BACKLOG"), true);
@@ -42,4 +42,21 @@ test("backwards transitions are rejected", () => {
 test("DONE is terminal, same-state moves rejected", () => {
   assert.equal(canTransition("DONE", "DONE"), false);
   assert.equal(canTransition("DONE", "FAILED"), false);
+});
+
+test("the completion workflow closes pipeline states only", () => {
+  assert.equal(canComplete("IN_PROGRESS"), true);
+  assert.equal(canComplete("REVIEW"), true);
+  assert.equal(canComplete("VERIFYING"), true);
+  assert.equal(canComplete("BLOCKED"), true);
+  assert.equal(canComplete("DISCOVERED"), false);
+  assert.equal(canComplete("BACKLOG"), false);
+  assert.equal(canComplete("READY"), false);
+  assert.equal(canComplete("FAILED"), false);
+  assert.equal(canComplete("DONE"), false);
+
+  // The completion allow-list and the transition table must not drift apart.
+  for (const state of COMPLETABLE_STATES) {
+    assert.equal(canTransition(state, "DONE"), true);
+  }
 });
