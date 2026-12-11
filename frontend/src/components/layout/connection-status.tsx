@@ -1,13 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, XCircle, RefreshCw, Wifi } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { cn } from '../../theme/hooks';
+import { liveEvents, type LiveConnectionState } from '../../api/live-events';
 
-export interface ConnectionState {
-  status: 'connected' | 'connecting' | 'reconnecting' | 'disconnected' | 'polling';
-  lastEventId?: string;
-  message?: string;
-}
+export interface ConnectionState extends LiveConnectionState {}
 
 interface ConnectionStatusProps {
   onStatusChange?: (status: ConnectionState) => void;
@@ -26,55 +23,14 @@ export function ConnectionStatus({ onStatusChange }: ConnectionStatusProps) {
   }, [onStatusChange]);
 
   useEffect(() => {
-    const eventSource = new EventSource('/api/events');
-
-    eventSource.onopen = () => {
-      console.log('[SSE] Connection opened');
-      setConnectionState({
-        status: 'connected',
-        message: 'Live updates active',
+    return liveEvents.subscribeConnection((state) => {
+      setConnectionState(state);
+      onStatusChangeRef.current?.({
+        status: state.status,
+        message: state.message,
+        lastEventId: state.lastEventId,
       });
-    };
-
-    eventSource.onerror = () => {
-      // EventSource reconnects automatically and preserves Last-Event-ID.
-      // Creating another EventSource here would duplicate connections and
-      // discard the browser's replay position.
-      if (eventSource.readyState === EventSource.CLOSED) {
-        setConnectionState({
-          status: 'disconnected',
-          message: 'Disconnected from server',
-        });
-      } else {
-        setConnectionState({
-          status: 'reconnecting',
-          message: 'Reconnecting...',
-        });
-      }
-    };
-
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-
-        setConnectionState({
-          status: 'connected',
-          message: 'Live updates active',
-        });
-
-        onStatusChangeRef.current?.({
-          status: 'connected',
-          lastEventId: data.id,
-          message: `Received ${data.eventType}`,
-        });
-      } catch (e) {
-        console.error('[SSE] Failed to parse event:', e);
-      }
-    };
-
-    return () => {
-      eventSource.close();
-    };
+    });
   }, []);
 
   const getStatusIcon = () => {
@@ -87,8 +43,6 @@ export function ConnectionStatus({ onStatusChange }: ConnectionStatusProps) {
         return <RefreshCw className="h-4 w-4 text-yellow-500 animate-pulse" />;
       case 'disconnected':
         return <XCircle className="h-4 w-4 text-red-500" />;
-      case 'polling':
-        return <Wifi className="h-4 w-4 text-orange-500" />;
       default:
         return null;
     }
@@ -104,18 +58,31 @@ export function ConnectionStatus({ onStatusChange }: ConnectionStatusProps) {
         return 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20';
       case 'disconnected':
         return 'bg-red-500/10 text-red-500 border-red-500/20';
-      case 'polling':
-        return 'bg-orange-500/10 text-orange-500 border-orange-500/20';
       default:
         return 'bg-gray-500/10 text-gray-500 border-gray-500/20';
     }
   };
 
+  // The full message fits in the header on desktop. On a phone the header is
+  // already full, so the badge shrinks to the state name and the message stays
+  // available to screen readers.
+  const shortStatus = connectionState.status === 'connected' ? 'Live' : connectionState.status;
+
   return (
-    <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30" data-testid="connection-status">
+    <div
+      className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30"
+      data-testid="connection-status"
+      data-status={connectionState.status}
+    >
       {getStatusIcon()}
-      <Badge variant="outline" className={cn('text-xs', getStatusColor())} data-testid="sse-badge">
-        {connectionState.message || 'Connecting...'}
+      <Badge
+        variant="outline"
+        className={cn('text-xs', getStatusColor())}
+        data-testid="sse-badge"
+        aria-label={connectionState.message || 'Connecting...'}
+      >
+        <span className="hidden sm:inline">{connectionState.message || 'Connecting...'}</span>
+        <span className="sm:hidden">{shortStatus}</span>
       </Badge>
     </div>
   );

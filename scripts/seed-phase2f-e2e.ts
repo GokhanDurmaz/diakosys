@@ -35,7 +35,7 @@ const DAY = 86_400_000;
 const NOW = Date.now();
 const T = (offsetMs: number) => NOW + offsetMs;
 
-const dbPath = path.join(process.cwd(), ".phase2f-e2e.db");
+const dbPath = path.join(process.cwd(), process.env.PHASE2F_E2E_DB ?? ".phase2f-e2e.db");
 const db = openDatabase(dbPath);
 applyMigrations(db);
 createWorkflowsTable(db);

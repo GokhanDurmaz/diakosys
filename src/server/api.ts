@@ -523,8 +523,19 @@ export async function createApiServer(
       const state = (request.query as any).state as (typeof TASK_STATES)[number] | undefined;
       const limit = (request.query as any).limit ? parseInt((request.query as any).limit as string, 10) : 100;
       const offset = (request.query as any).offset ? parseInt((request.query as any).offset as string, 10) : 0;
+      const search = (request.query as any).q as string | undefined;
 
-      const tasks = store.listTasks(state);
+      let tasks = store.listTasks(state);
+
+      // Case-insensitive substring search over title and description.
+      if (typeof search === "string" && search.trim() !== "") {
+        const needle = search.trim().toLowerCase();
+        tasks = tasks.filter(
+          (task) =>
+            task.title.toLowerCase().includes(needle) ||
+            task.description.toLowerCase().includes(needle),
+        );
+      }
 
       // Transform backend task objects for frontend API compatibility
       // Backend uses 'status', frontend expects 'state'
@@ -1907,11 +1918,23 @@ export async function createApiServer(
     // Hijack the response so Fastify does not end the stream after one write.
     reply.hijack();
     const raw = reply.raw;
+    // reply.hijack() bypasses Fastify hooks, so the registered CORS plugin never
+    // runs for this stream. Echo the request origin ourselves, otherwise a
+    // browser opening EventSource from a different origin (for example the Vite
+    // dev server on :5173 against an API on another port) silently fails the
+    // connection and the UI shows "Disconnected".
+    const corsHeaders: Record<string, string> = {};
+    const requestOrigin = request.headers.origin;
+    if (typeof requestOrigin === "string" && requestOrigin !== "") {
+      corsHeaders["Access-Control-Allow-Origin"] = requestOrigin;
+    }
+
     raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
+      ...corsHeaders,
     });
 
     let closed = false;

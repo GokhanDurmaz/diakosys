@@ -6,6 +6,7 @@ import {
   COLUMN_LABELS,
   TASK_FETCH_LIMIT,
 } from '../api/task-groups';
+import { liveEvents } from '../api/live-events';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -27,9 +28,7 @@ export function BacklogPage() {
   const [isDragging, setIsDragging] = useState(false);
   const [overflowingColumns, setOverflowingColumns] = useState<Set<TaskState>>(new Set());
 
-  const eventSourceRef = useRef<EventSource | null>(null);
   const isProcessingUpdateRef = useRef<Set<string>>(new Set());
-  const abortControllerRef = useRef<AbortController | null>(null);
 
   const {
     data: tasksData,
@@ -49,75 +48,54 @@ export function BacklogPage() {
     }
   }, [tasksData]);
 
-  // SSE Connection for real-time synchronization
+  // Real-time task synchronization through the shared SSE provider. The
+  // provider owns the single connection; the page only reacts to task events.
   useEffect(() => {
-    abortControllerRef.current = new AbortController();
+    const unsubscribe = liveEvents.subscribe((event) => {
+      // Only react to task-related events
+      if (event.eventType === 'task.created' ||
+          event.eventType === 'task.transitioned' ||
+          event.eventType === 'task.deleted') {
 
-    const eventSource = new EventSource('/api/events', {
-      withCredentials: false,
+        if (!isProcessingUpdateRef.current.has(event.aggregateId)) {
+          setLocalTasks(prevTasks => {
+            let changed = false;
+            const updatedTasks = prevTasks.map(task => {
+              if (task.id === event.aggregateId) {
+                changed = true;
+                if (event.eventType === 'task.created') {
+                  return { ...task, state: (event.payload.initialStatus as TaskState) };
+                } else if (event.eventType === 'task.deleted') {
+                  return null;
+                } else if (event.eventType === 'task.transitioned') {
+                  return { ...task, state: event.payload.toState as TaskState, updatedAt: new Date().toISOString() };
+                }
+              }
+              return task;
+            }).filter((t): t is Task => !!t);
+
+            if (event.eventType === 'task.created' && !prevTasks.find(t => t.id === event.aggregateId)) {
+              changed = true;
+              updatedTasks.push({
+                id: event.aggregateId,
+                title: String(event.payload.title ?? ''),
+                description: String(event.payload.description || ''),
+                priority: Number(event.payload.priority ?? 0),
+                state: event.payload.initialStatus as TaskState,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                events: [],
+              });
+            }
+
+            return changed ? updatedTasks : prevTasks;
+          });
+        }
+      }
     });
 
-    eventSourceRef.current = eventSource;
-
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-
-        // Only react to task-related events
-        if (data.eventType === 'task.created' ||
-            data.eventType === 'task.transitioned' ||
-            data.eventType === 'task.deleted') {
-
-          if (!isProcessingUpdateRef.current.has(data.aggregateId)) {
-            setLocalTasks(prevTasks => {
-              let changed = false;
-              const updatedTasks = prevTasks.map(task => {
-                if (task.id === data.aggregateId) {
-                  changed = true;
-                  if (data.eventType === 'task.created') {
-                    return { ...task, state: (data.payload.initialStatus as TaskState) };
-                  } else if (data.eventType === 'task.deleted') {
-                    return null;
-                  } else if (data.eventType === 'task.transitioned') {
-                    return { ...task, state: data.payload.toState as TaskState, updatedAt: new Date().toISOString() };
-                  }
-                }
-                return task;
-              }).filter((t): t is Task => !!t);
-
-              if (data.eventType === 'task.created' && !prevTasks.find(t => t.id === data.aggregateId)) {
-                changed = true;
-                updatedTasks.push({
-                  id: data.aggregateId,
-                  title: data.payload.title,
-                  description: data.payload.description || '',
-                  priority: Number(data.payload.priority ?? 0),
-                  state: data.payload.initialStatus as TaskState,
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                  events: [],
-                });
-              }
-
-              return changed ? updatedTasks : prevTasks;
-            });
-          }
-        }
-      } catch (e) {
-        console.error('[SSE] Failed to parse event:', e);
-      }
-    };
-
-    eventSource.onerror = (error) => {
-      console.log('[SSE] Error:', error);
-      abortControllerRef.current?.abort();
-      eventSourceRef.current?.close();
-    };
-
     return () => {
-      console.log('[SSE] Cleaning up SSE connection');
-      abortControllerRef.current?.abort();
-      eventSourceRef.current?.close();
+      unsubscribe();
       isProcessingUpdateRef.current.clear();
     };
   }, []);

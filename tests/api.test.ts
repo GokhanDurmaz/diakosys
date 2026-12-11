@@ -124,6 +124,27 @@ describe("Diakosys API Server", () => {
         assert.ok(data.total >= 5);
         assert.strictEqual(data.items.length, 2);
       });
+
+      it("should filter tasks by a case-insensitive title/description search", async () => {
+        await createTestTask({ title: "Searchable needle task", description: "haystack text" });
+        await createTestTask({ title: "Unrelated task", description: "nothing relevant" });
+
+        const response = await fetch(`${baseUrl}/api/tasks?q=NEEDLE`);
+        assert.strictEqual(response.status, 200);
+        const data = (await response.json()) as { items: any[]; total: number };
+        assert.strictEqual(data.total, 1);
+        assert.strictEqual(data.items[0].title, "Searchable needle task");
+
+        // Description search works too and the state filter still applies.
+        const byDescription = await fetch(`${baseUrl}/api/tasks?q=haystack&state=DISCOVERED`);
+        const descriptionData = (await byDescription.json()) as { items: any[]; total: number };
+        assert.strictEqual(descriptionData.total, 1);
+
+        const noMatch = await fetch(`${baseUrl}/api/tasks?q=zzzz-not-a-task`);
+        const noMatchData = (await noMatch.json()) as { items: any[]; total: number };
+        assert.strictEqual(noMatchData.total, 0);
+        assert.deepStrictEqual(noMatchData.items, []);
+      });
     });
 
     describe("POST /api/tasks", () => {
@@ -327,6 +348,24 @@ describe("Diakosys API Server", () => {
 
       const text = await response.text();
       assert.ok(text.includes("data:"));
+    });
+
+    it("GET /api/events should echo the Origin so EventSource clients can connect", async () => {
+      // The streaming path hijacks the response and therefore skips the CORS
+      // plugin, so the origin header has to be echoed explicitly.
+      const origin = "http://localhost:5173";
+      const controller = new AbortController();
+      const response = await fetch(`${baseUrl}/api/events`, {
+        headers: { Accept: "text/event-stream", Origin: origin },
+        signal: controller.signal,
+      });
+
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.headers.get("content-type"), "text/event-stream");
+      assert.strictEqual(response.headers.get("access-control-allow-origin"), origin);
+
+      // The stream is intentionally long-lived; abort it so the test can finish.
+      controller.abort();
     });
   });
 
