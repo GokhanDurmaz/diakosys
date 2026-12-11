@@ -1,90 +1,107 @@
-# Work Checkpoint — Phase 2F Overview metric consistency & Backlog layout
+# Work Checkpoint — Phase 2G Backlog/Overview consistency, global nav, kanban + history
 
-**Date:** December 10, 2026
-**Status:** COMPLETE — Overview fixed and committed, Backlog fixed and committed,
-both pushed to `origin/main`.
+**Date:** December 11, 2026
+**Status:** COMPLETE — commits 1-4 pushed (`746a62d`, `e7aa48f`, `6ed0f14`, `d69ef50`),
+this checkpoint is commit 5.
 
 ## Objective
-Fix the misleading/inconsistent data on `frontend/src/pages/Overview.tsx` and the
-kanban layout failure on `frontend/src/pages/Backlog.tsx` when a column holds many
-cards, then verify with targeted Playwright suites and commit each unit separately.
+Phase 2G: (1) consistent Overview/Backlog counts with real refresh, (2) one global
+"Live updates active" indicator, (3) functional global-nav search + notifications,
+(4) horizontal kanban board + task detail drawer, (5) explicit completion workflow
+(non-empty note, persisted) + completed-task history (non-destructive, paginated,
+searchable). All five commits delivered and verified.
 
-## Commit state
-| Commit | Contents |
-|---|---|
-| `59634d6` `feat(overview)` | Overview page rewrite, `DiscoveryRun` type, typed `api.executions.list`, `overview.spec.ts`, `phase2f-fixture-server.ts`, `scripts/seed-phase2f-e2e.ts`, global setup + playwright config comments |
-| `29956c3` `fix(backlog)` | `Backlog.tsx` column structure, kanban CSS in `index.css`, `backlog.spec.ts` |
+## Confirmed findings (implementation)
+- One authoritative lifecycle definition lives in `frontend/src/api/task-groups.ts`:
+  `ALL_TASK_STATES`, `BACKLOG_STATES`, `ACTIVE_STATES`, `BLOCKED_STATES`,
+  `FAILED_STATES`, `COMPLETED_STATE`, `BOARD_STATES` (all states except DONE),
+  `COMPLETABLE_STATES`, `COLUMN_LABELS`, `TASK_FETCH_LIMIT = 1000`,
+  `COMPLETED_HISTORY_LIMIT = 20`. Overview and Backlog both import it.
+- Overview never derives global totals from a paginated list; it uses
+  `/api/analytics/tasks` `currentStatusSnapshot`, and unloaded values render `—`.
+- Backlog fetches `limit=1000` and shows a `backlog-truncation` banner when the
+  store is larger than the fetched page; column badges show `…` while loading.
+  Refresh is a react-query refetch (`data-testid="backlog-refresh"`), not a page reload.
+- One SSE provider (`frontend/src/api/live-events.ts`) owns the single EventSource
+  (recreated after a CLOSED source in 2 s); ConnectionStatus and Backlog consume it.
+- Header search: Cmd/Ctrl+K, Escape, 250 ms debounce, real
+  `GET /api/tasks?q=` results, links to `/backlog?task=<id>`. Notifications come from
+  the same provider (`notifications-count`, `notifications-mark-read`).
+- Board layout: `display:flex; flex-wrap:nowrap; overflow-x:auto` at
+  `min-width:768px`, `.kanban-column { flex:0 0 260px; min-width:260px }`, no nested
+  per-column scroll, natural stacking under 768px, `board-scroll-hint` when
+  `board.scrollWidth > board.clientWidth`. Measured at 1440px: scrollWidth 2468,
+  clientWidth 1136.
+- Drawer (`frontend/src/components/kanban/task-drawer.tsx`) opens on card click,
+  Enter/Space on a focused card, or `?task=` deep link; it fetches
+  `GET /api/tasks/:id` because the board list does not carry events. Escape and the
+  close button remove the query param. 380px on desktop, full width on mobile.
+- Completion authority is the backend: `src/state.ts` `TRANSITIONS` now allows
+  IN_PROGRESS/REVIEW/VERIFYING/BLOCKED → DONE and exports `COMPLETABLE_STATES` +
+  `canComplete()`. `store.completeTask(id, note)` writes the trimmed note in one
+  transaction as the `transition` event detail and as
+  `execution_metadata.completionNote` + `completedAt` (no schema migration).
+  `POST /api/tasks/:id/complete` returns 400 (missing/whitespace note), 404
+  (unknown task), 403 (leased), 409 (already DONE or non-pipeline state). The
+  frontend mirrors `COMPLETABLE_STATES` only for UI affordance.
+- DONE is no longer a board column. Completed tasks stay in the database and are
+  listed in the `Completed tasks` card through
+  `GET /api/tasks?state=DONE&limit=20&offset=…&q=…` (`completed-search`,
+  `completed-total`, `completed-list`/`completed-task`/`completed-note`,
+  `completed-prev`/`completed-next`). Board badges + completed total always equal
+  the authoritative `analytics.totals.allTasks`.
 
-`origin/main` = `29956c3`. Untracked reports, backups and fixture databases were
-never staged.
+## Fixture and parallel-run stabilization (keep these rules)
+- Each suite owns its own SQLite file and API port so parallel specs cannot change
+  counts another suite asserts:
+  - analytics.spec.ts → `.analytics-e2e.db` (3100)
+  - executions/agents.spec.ts → `.executions-e2e.db` (3101)
+  - overview/backlog.spec.ts → `.phase2f-e2e.db` (3103)
+  - navigation.spec.ts → `.navigation-<project>-e2e.db` (3104/3105/3106)
+  - completion.spec.ts → `.completion-<project>-e2e.db` (3107/3108/3109)
+  All are seeded by `scripts/seed-phase2f-e2e.ts` through `PHASE2F_E2E_DB`.
+- Completion tests mutate rows permanently (a task really becomes DONE), so they
+  run in one `test.describe.serial` group against their own fixture and create
+  their own tasks instead of touching seeded rows.
+- Vite injects CSS from the JS bundle, so measurements and key presses right after
+  `page.goto` can hit an unmounted or unstyled header. Specs use `waitForHeader(page)`
+  (waits for `connection-status`), retry Control+k and Escape up to 3 times, and give
+  render-dependent assertions explicit 10-15 s timeouts.
+- The drawer is a full-width overlay on mobile: tests close it
+  (`task-drawer-close`) before clicking page controls such as `backlog-refresh`.
+- Chromium does not auto-scroll a board during a synthetic HTML5 drag: drag tests
+  grab the card, scroll the board sideways under the held pointer, then drop inside
+  the destination column.
+- SSE routed through `route.continue` is cross-origin, so `/api/events` echoes the
+  request Origin.
+- Before every manual Playwright run: `pkill -f analytics-e2e-server`. Manual probe:
+  `DIAKOSYS_ORCHESTRATOR_DB=.phase2f-e2e.db E2E_FIXTURE_PORT=3103 node scripts/analytics-e2e-server.ts`.
+- Known pre-existing failure, out of scope: `e2e/kanban-multi-client.spec.ts` fails
+  from shared-database contention (e.g. "Expected: < 20 Received: 21").
 
-## Confirmed root causes (Overview)
-- `total` came from the server while active/completed/failed were counted from the
-  ≤100-row page of `/api/tasks`, so the cards could not add up.
-- "Active" lumped BLOCKED, BACKLOG and READY with in-progress work.
-- The "+12% from yesterday" trend was hardcoded and "Uptime" is never returned by
-  `/api/health` (`{status, timestamp, database, migrationsApplied}`).
-- The Executions card rendered `execution.duration`, which `/api/executions`
-  (discovery runs, `src/discovery.ts DiscoveryRunRecord`) does not provide; that
-  endpoint is a different domain from workflow executions and was mislabelled.
-- A "System Metrics" placeholder card had no data behind it.
+## Verification log
+- Commit 1 (`746a62d`): frontend `npx tsc --noEmit` exit 0, `npm run build` exit 0,
+  `npx playwright test e2e/overview.spec.ts e2e/backlog.spec.ts` → 84 passed.
+- Commit 2 (`e7aa48f`): backend `node --test tests/api.test.ts` 22/22, backend and
+  frontend typecheck exit 0, build exit 0, navigation spec 21 passed.
+- Commit 3 (`6ed0f14`): frontend typecheck exit 0, build exit 0, mobile backlog 20
+  passed, navigation 21 passed (6 runs), backlog+overview+navigation 120 passed
+  (runs 23-24), plus kanban-sse 135 passed in 3 consecutive runs (27-29).
+- Commit 4 (`d69ef50`): `node --test tests/api.test.ts tests/state.test.ts` → 34
+  passed (5 new completion cases), backend `npm run typecheck` exit 0, frontend
+  `npx tsc --noEmit` exit 0, `npm run build` exit 0, `npx playwright test
+  e2e/completion.spec.ts` → 27 passed, and the combined run
+  `e2e/backlog.spec.ts e2e/overview.spec.ts e2e/navigation.spec.ts
+  e2e/kanban-sse.spec.ts e2e/completion.spec.ts --workers=2` → 162 passed twice
+  consecutively.
 
-## Overview data sources (all existing endpoints)
-- `GET /api/analytics/tasks` → `totals.allTasks`, `currentStatusSnapshot`
-  (all-time, DB-wide), `createdInRange`, `completedInRange`,
-  `averageCompletionDurationMs`, `backlogNow`, `limitations`.
-- `GET /api/analytics/executions?from&to` → 7-day workflow-execution totals,
-  including `finishedExecutions` so the success rate is stated as "4 finished of 5".
-- `GET /api/tasks?limit=1000` → recent task rows, sorted client-side by
-  `createdAt` (the endpoint orders by `priority DESC, created_at ASC`).
-- `GET /api/executions` → discovery runs, duration from `finishedAt - startedAt`.
-- `GET /api/health` → database, migrations applied, last health check.
-- Unloaded values render as `—`, never 0; a partial-failure banner lists every
-  source that failed and a Retry button re-fetches all sources in one cycle.
-  Analytics default range is 30 days, so the page passes an explicit 7-day window
-  and labels it.
-
-## Backlog root cause and fix
-Measured with the fixture board (41 tasks, BACKLOG = 18):
-- before: crowded column 2454 px, every grid row stretched to that height, last
-  status column header at 3339 px (3.3 viewports below the board top), main scroll
-  height 4151 px; tablet last header 3909 px below the board top.
-- after: column cap `clamp(320px, 72vh, 620px)` on `min-width: 768px`, card list
-  scrolls, main scroll height 2079 px, last header 1125 px below the board top
-  (1.25 viewports). The header shows "scroll for more" when cards overflow.
-- Below 768 px the columns stack with no inner scroll, so there is no nested-scroll
-  trap on phones.
-- Drag and drop still works; the E2E drives it with explicit mouse events because
-  `locator.dragTo()` starts the drag on the wrong card when the source sits inside a
-  scrolled list.
-
-## Fixture (`scripts/seed-phase2f-e2e.ts`, `.phase2f-e2e.db`, port 3103)
-- 41 tasks: DISCOVERED 2, BACKLOG 18, READY 4, IN_PROGRESS 3, REVIEW 2,
-  VERIFYING 1, BLOCKED 3, FAILED 2, DONE 6; 39 created inside the 7-day window,
-  2 created 13 days ago.
-- 4 completion events inside the window (2h/3h/4h/5h → average 3h 30m), one 12
-  days ago, one DONE task with no event (the documented analytics limitation).
-- 6 workflow executions (5 inside the window), 3 discovery runs (completed,
-  running, failed). The running execution needs `executor_owner`,
-  `executor_lease_expires_at` and `exec_gen` or startup recovery fails it.
-- The seeder also clears `sse_events`: `/api/events` replays stored events on a new
-  connection, so leaving them in place made the UI disagree with the database.
-
-## Verification (commands and actual results)
-| Check | Command | Result |
-|---|---|---|
-| Backend tests | `npm test` | 685 passed, 0 failed |
-| Frontend typecheck | `npm run typecheck` (frontend) | exit 0 |
-| Frontend build | `npm run build` | exit 0 |
-| Overview suite | `npx playwright test e2e/overview.spec.ts` | 39 passed (13 tests × 3 viewports) |
-| Backlog suite | `npx playwright test e2e/backlog.spec.ts` | 30 passed (10 tests × 3 viewports) |
-| Combined Phase 2F + Phase 2E | `overview, backlog, analytics, executions, agents` | 201 passed |
-| Layout measurements | Playwright probes at 1440x900, 1280x800, 834x1100, 390x844 | recorded above |
-
-Out of scope (deferred to a stabilization phase): the 17 pre-existing shared-database
-full-suite failures (`kanban-multi-client.spec.ts`, "Empty Backlog" assertions in
-`main.spec.ts` / `comprehensive-qa.spec.ts`).
+## Deliberately excluded from commits
+- `frontend/tsconfig.tsbuildinfo` (build artifact).
+- Untracked reports, backups and fixture `.db` files (`docs/reports/*`,
+  `*.backup-keep`, `.phase2f-e2e.db`, `frontend/test-results/`,
+  `frontend/playwright-report/`, etc.).
 
 ## Next action
-Nothing pending for Phase 2F. A later phase should isolate the shared E2E database so
-the full suite can run deterministically.
+Nothing outstanding for Phase 2G. If Phase 2H touches board counts or lifecycle
+states, update `frontend/src/api/task-groups.ts` and `src/state.ts` together and
+re-run the five-suite Playwright command above.
