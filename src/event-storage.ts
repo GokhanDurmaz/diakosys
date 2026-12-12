@@ -41,7 +41,8 @@ export function ensureEventsTable(db: DatabaseSync): void {
         aggregate_type TEXT NOT NULL,
         aggregate_id TEXT NOT NULL,
         payload TEXT NOT NULL,
-        schema_version INTEGER NOT NULL DEFAULT 1
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        read_at INTEGER
       )`);
       // Copy data preserving order by rowid (insertion order)
       db.exec(`INSERT INTO ${TABLE_NAME}_new (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version)
@@ -59,9 +60,16 @@ export function ensureEventsTable(db: DatabaseSync): void {
       db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
       db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
       db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+      // Notification read state (migration 12) on databases created before it.
+      if (!existingColumns.some((c) => c.name === "read_at")) {
+        db.exec(`ALTER TABLE ${TABLE_NAME} ADD COLUMN read_at INTEGER`);
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_read_at ON ${TABLE_NAME}(read_at)`);
     }
   } else {
-    // Create new table with v5 schema
+    // Create new table with v5 schema. `read_at` is part of the base schema so a
+    // database created directly by this helper already supports notification
+    // read state (migration 12 only has to add it to older databases).
     db.exec(`CREATE TABLE ${TABLE_NAME} (
       sequence INTEGER PRIMARY KEY AUTOINCREMENT,
       id TEXT NOT NULL UNIQUE,
@@ -70,11 +78,13 @@ export function ensureEventsTable(db: DatabaseSync): void {
       aggregate_type TEXT NOT NULL,
       aggregate_id TEXT NOT NULL,
       payload TEXT NOT NULL,
-      schema_version INTEGER NOT NULL DEFAULT 1
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      read_at INTEGER
     )`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_timestamp ON ${TABLE_NAME}(timestamp)`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_aggregate ON ${TABLE_NAME}(aggregate_type, aggregate_id)`);
     db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_id ON ${TABLE_NAME}(id)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${TABLE_NAME}_read_at ON ${TABLE_NAME}(read_at)`);
   }
 }
 

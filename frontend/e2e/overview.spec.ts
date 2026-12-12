@@ -185,7 +185,9 @@ test.describe.serial('Overview metric consistency', () => {
 
     const health = page.getByTestId('overview-health');
     await expect(health).toContainText('Connected');
-    await expect(health).toContainText('11');
+    // Every migration is applied by the fixture server. Migration 12 (notification
+    // read state) is the current highest version, so the health endpoint reports 12.
+    await expect(health).toContainText('12');
     await expect(health).not.toContainText('N/A');
   });
 });

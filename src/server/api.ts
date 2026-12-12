@@ -13,6 +13,12 @@ import fastifySwagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { TaskState } from "../types.ts";
 import { canComplete } from "../state.ts";
+import {
+  NOTIFICATION_DEFAULT_LIMIT,
+  NOTIFICATION_MAX_LIMIT,
+  listNotifications,
+  markAllNotificationsRead,
+} from "../notifications.ts";
 import type { SupportedEventType, EventBus } from "../events.ts";
 import { eventBus, initEventBus } from "../events.ts";
 
@@ -2069,6 +2075,81 @@ export async function createApiServer(
   };
 
   server.get("/api/events", apiEventsHandler);
+
+  /**
+   * Notification read state.
+   *
+   * The header panel is a view over the persisted event rows, so the unread
+   * indicator is derived from `sse_events.read_at` rather than from client
+   * memory. GET returns the authoritative unread count; POST marks every stored
+   * notification read inside one transaction and is safe to repeat.
+   */
+  const parseNotificationPagination = (raw: Record<string, unknown>) => {
+    const readInteger = (value: unknown, fallback: number) => {
+      if (value === undefined || value === "") return fallback;
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed)) return undefined;
+      return parsed;
+    };
+
+    const limit = readInteger(raw.limit, NOTIFICATION_DEFAULT_LIMIT);
+    if (limit === undefined) return { message: "limit must be an integer" };
+    if (limit < 1 || limit > NOTIFICATION_MAX_LIMIT) {
+      return { message: `limit must be between 1 and ${NOTIFICATION_MAX_LIMIT}` };
+    }
+
+    const offset = readInteger(raw.offset, 0);
+    if (offset === undefined) return { message: "offset must be an integer" };
+    if (offset < 0) return { message: "offset must be zero or greater" };
+
+    return { limit, offset };
+  };
+
+  server.get("/api/notifications", (request: FastifyRequest, reply: FastifyReply) => {
+    const pagination = parseNotificationPagination(request.query as Record<string, unknown>);
+    if ("message" in pagination) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: "Bad Request",
+        message: pagination.message,
+      });
+    }
+
+    return reply.send(listNotifications(db, pagination.limit, pagination.offset));
+  });
+
+  server.post("/api/notifications/mark-read", (request: FastifyRequest, reply: FastifyReply) => {
+    const body = request.body as unknown;
+    if (body !== undefined && (typeof body !== "object" || body === null || Array.isArray(body))) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: "Bad Request",
+        message: "Request body must be a JSON object",
+      });
+    }
+
+    const readAtValue = (body as { readAt?: unknown } | undefined)?.readAt;
+    if (readAtValue !== undefined) {
+      if (typeof readAtValue !== "number" || !Number.isFinite(readAtValue) || readAtValue < 0) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: "readAt must be a non-negative number",
+        });
+      }
+    }
+
+    const readAt = readAtValue ?? Date.now();
+    const result = markAllNotificationsRead(db, readAt);
+    const list = listNotifications(db, 1, 0);
+
+    return reply.send({
+      marked: result.marked,
+      readAt: result.readAt,
+      unread: list.unread,
+      total: list.total,
+    });
+  });
 
   // Graceful shutdown handling
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

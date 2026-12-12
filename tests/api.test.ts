@@ -484,6 +484,178 @@ describe("Diakosys API Server", () => {
     });
   });
 
+  describe("Notification read state", () => {
+    async function createNotificationEvent(title: string): Promise<string> {
+      const task = await createTestTask({ title });
+      return task.id as string;
+    }
+
+    async function readNotifications(query = "") {
+      const response = await fetch(`${baseUrl}/api/notifications${query}`);
+      return (await response.json()) as {
+        items: { id: string; eventType: string; readAt: number | null; unread: boolean }[];
+        total: number;
+        unread: number;
+      };
+    }
+
+    it("exposes published task events as unread notifications", async () => {
+      await createNotificationEvent("Notification unread probe");
+
+      const list = await readNotifications();
+      assert.ok(list.total >= 1);
+      assert.ok(list.unread >= 1);
+
+      const created = list.items.find((item) => item.eventType === "task.created");
+      assert.ok(created, "task creation must publish a notification event");
+      assert.strictEqual(created.readAt, null);
+      assert.strictEqual(created.unread, true);
+    });
+
+    it("marks every stored notification read and persists that state", async () => {
+      const response = await fetch(`${baseUrl}/api/notifications/mark-read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      assert.strictEqual(response.status, 200);
+
+      const result = (await response.json()) as { marked: number; readAt: number; unread: number };
+      assert.ok(result.marked >= 1);
+      assert.ok(typeof result.readAt === "number");
+      assert.strictEqual(result.unread, 0);
+
+      const list = await readNotifications();
+      assert.strictEqual(list.unread, 0);
+      assert.ok(list.items.every((item) => item.readAt !== null && item.unread === false));
+
+      // The flag lives on the event rows, not in the request handler: a separate
+      // connection to the same file sees the same read state.
+      const { DatabaseSync } = await import("node:sqlite");
+      const { listNotifications } = await import("../src/notifications.ts");
+      const fresh = new DatabaseSync(dbPath!);
+      try {
+        const persisted = listNotifications(fresh, 100, 0);
+        assert.strictEqual(persisted.unread, 0);
+        assert.ok(persisted.total >= 1);
+        assert.ok(persisted.items.every((item) => item.readAt !== null));
+      } finally {
+        fresh.close();
+      }
+    });
+
+    it("repeating mark-all-read changes nothing and still reports zero unread", async () => {
+      const first = await fetch(`${baseUrl}/api/notifications/mark-read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      assert.strictEqual(first.status, 200);
+      const firstBody = (await first.json()) as { marked: number; unread: number };
+      assert.strictEqual(firstBody.marked, 0);
+      assert.strictEqual(firstBody.unread, 0);
+    });
+
+    it("keeps a notification published after the mark-read transaction unread", async () => {
+      await createNotificationEvent("Notification after read probe");
+
+      const list = await readNotifications();
+      assert.strictEqual(list.unread, 1);
+
+      const newest = list.items[0] as { readAt: number | null; unread: boolean } | undefined;
+      assert.ok(newest, "the notification list contains the newly published event");
+      assert.ok(newest.readAt === null);
+      assert.strictEqual(newest.unread, true);
+
+      // Everything read before is still read.
+      const readBefore = list.items.filter((item) => item.readAt !== null);
+      assert.ok(readBefore.length >= 1);
+      assert.ok(readBefore.every((item) => item.unread === false));
+      assert.ok(list.items.some((item) => item.eventType === "task.created" && item.readAt !== null));
+    });
+
+    // A bounded slice of the long-lived SSE stream, so a reconnect replay can be
+    // exercised without waiting for a stream that never ends.
+    async function readSseChunk(url: string, headers: Record<string, string>, maxBytes = 16000, timeoutMs = 2000) {
+      const controller = new AbortController();
+      const response = await fetch(url, { headers, signal: controller.signal });
+      const body = response.body;
+      if (!body) {
+        controller.abort();
+        return "";
+      }
+
+      const reader = body.getReader();
+      const collected: string[] = [];
+      let total = 0;
+
+      while (total < maxBytes) {
+        const next: { done: boolean; value?: Uint8Array } = await Promise.race([
+          reader.read() as Promise<{ done: boolean; value?: Uint8Array }>,
+          new Promise<{ done: boolean }>((resolve) => setTimeout(() => resolve({ done: true }), timeoutMs)),
+        ]);
+        if (next.done) break;
+        const chunk = next.value ?? new Uint8Array();
+        collected.push(Buffer.from(chunk).toString("utf8"));
+        total += chunk.length;
+      }
+
+      controller.abort();
+      return collected.join("");
+    }
+
+    it("does not change read state when an SSE client reconnects and replays", async () => {
+      const before = await readNotifications();
+      const lastEventId = before.items[0]?.id;
+      assert.ok(lastEventId);
+
+      // Ask for a replay from the beginning: every stored event is redelivered.
+      const chunk = await readSseChunk(
+        `${baseUrl}/api/events`,
+        { Accept: "text/event-stream", "Last-Event-ID": "0" },
+      );
+      assert.ok(chunk.includes("data:"));
+
+      const after = await readNotifications();
+      assert.strictEqual(after.unread, before.unread);
+      assert.strictEqual(after.total, before.total);
+      assert.strictEqual(after.items[0]?.id, lastEventId);
+    });
+
+    it("rejects invalid pagination and read-state payloads", async () => {
+      const cases: { query: string; message: string }[] = [
+        { query: "?limit=0", message: "limit must be between 1 and 100" },
+        { query: "?limit=101", message: "limit must be between 1 and 100" },
+        { query: "?limit=abc", message: "limit must be an integer" },
+        { query: "?offset=-1", message: "offset must be zero or greater" },
+        { query: "?offset=2.5", message: "offset must be an integer" },
+      ];
+
+      for (const testCase of cases) {
+        const response = await fetch(`${baseUrl}/api/notifications${testCase.query}`);
+        assert.strictEqual(response.status, 400);
+        const body = (await response.json()) as { message: string };
+        assert.strictEqual(body.message, testCase.message);
+      }
+
+      const invalidBody = await fetch(`${baseUrl}/api/notifications/mark-read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ readAt: "yesterday" }),
+      });
+      assert.strictEqual(invalidBody.status, 400);
+      const invalidBodyJson = (await invalidBody.json()) as { message?: string };
+      assert.ok(String(invalidBodyJson.message ?? "").includes("readAt"));
+
+      const nonObjectBody = await fetch(`${baseUrl}/api/notifications/mark-read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(true),
+      });
+      assert.strictEqual(nonObjectBody.status, 400);
+    });
+  });
+
   describe("SSE endpoint", () => {
     it("GET /api/events should return SSE stream", async () => {
       const response = await fetch(`${baseUrl}/api/events`);

@@ -299,6 +299,26 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+
+  // Migration v12: Persist notification read state on the event rows.
+  // The header's notification panel is a view over `sse_events`, so the unread
+  // indicator has to survive a page refresh and an SSE reconnect. NULL means
+  // unread; "mark all read" writes the timestamp of that operation.
+  {
+    version: 12,
+    name: "add-notification-read-state",
+    apply: (db) => {
+      const columns = (db.prepare("PRAGMA table_info(sse_events)").all() as unknown as { name: string }[]).map(
+        (column) => column.name,
+      );
+      if (columns.length === 0) return; // created later by ensureEventsTable, which defines read_at too
+
+      if (!columns.includes("read_at")) {
+        db.exec("ALTER TABLE sse_events ADD COLUMN read_at INTEGER");
+      }
+      db.exec("CREATE INDEX IF NOT EXISTS idx_sse_events_read_at ON sse_events(read_at);");
+    },
+  },
 ];
 
 /** A table that never existed is invisible to `IF NOT EXISTS`; detect absence explicitly. */

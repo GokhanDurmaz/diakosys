@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase, applyMigrations, closeDatabase } from "../src/db.ts";
 import { TaskStore } from "../src/store.ts";
+import { listNotifications, markAllNotificationsRead } from "../src/notifications.ts";
 import { persistProposals } from "../src/persist.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
 import type { Proposal, Complexity } from "../src/proposal.ts";
@@ -26,7 +27,7 @@ test("schema is versioned and migrations run once", () => {
     return rows.map((r) => (r as { version: number }).version);
   };
   const v1 = (db1.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v1, 11, "every versioned migration records its version on first open");
+  assert.equal(v1, 12, "every versioned migration records its version on first open");
   applyMigrations(db1);
   const reapplied = versions();
   const seenOnce = reapplied.length === new Set(reapplied).size;
@@ -35,12 +36,57 @@ test("schema is versioned and migrations run once", () => {
 
   const db2 = openDatabase(dbPath);
   const v2 = (db2.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v2, 11, "no duplicate migration on reopen");
+  assert.equal(v2, 12, "no duplicate migration on reopen");
   const reopened = (db2.prepare("SELECT version FROM schema_info ORDER BY version").all() as unknown[]).map(
     (r) => (r as { version: number }).version,
   );
-  assert.deepEqual(reopened, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "all migration records present exactly once");
+  assert.deepEqual(
+    reopened,
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "all migration records present exactly once",
+  );
   closeDatabase(db2);
+});
+
+/**
+ * Notification read state is a column on the event rows (migration 12), so an
+ * older database has to gain it without losing its events.
+ */
+test("migration 12 adds read state to an existing event table without touching its rows", () => {
+  const dir = tempDir();
+  const dbPath = path.join(dir, "legacy-events.db");
+  const db = new DatabaseSync(dbPath);
+
+  db.exec(`
+    CREATE TABLE sse_events (
+      sequence       INTEGER PRIMARY KEY AUTOINCREMENT,
+      id             TEXT NOT NULL UNIQUE,
+      timestamp      INTEGER NOT NULL,
+      event_type     TEXT NOT NULL,
+      aggregate_type TEXT NOT NULL,
+      aggregate_id   TEXT NOT NULL,
+      payload        TEXT NOT NULL,
+      schema_version INTEGER NOT NULL DEFAULT 1
+    )
+  `);
+  db.prepare(
+    "INSERT INTO sse_events (id, timestamp, event_type, aggregate_type, aggregate_id, payload) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run("evt_legacy_1", 1000, "task.created", "task", "legacy_1", "{\"title\":\"legacy event\"}");
+
+  applyMigrations(db);
+
+  const columns = (db.prepare("PRAGMA table_info(sse_events)").all() as unknown as { name: string }[]).map((c) => c.name);
+  assert.ok(columns.includes("read_at"), "read_at column added to the pre-existing event table");
+
+  const before = listNotifications(db, 20, 0);
+  assert.equal(before.total, 1, "the pre-existing event is still there after the migration");
+  assert.equal(before.unread, 1, "existing events start unread");
+
+  const marked = markAllNotificationsRead(db, 2000);
+  assert.equal(marked.marked, 1);
+  assert.equal(listNotifications(db, 20, 0).unread, 0);
+
+  closeDatabase(db);
 });
 
 test("tasks and events survive close/reopen", () => {
@@ -223,7 +269,7 @@ test("schema_info missing upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 11, "all migrations applied when schema_info is absent");
+  assert.equal(version, 12, "all migrations applied when schema_info is absent");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'discovery_runs'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_info'").get() !== undefined, true);
   closeDatabase(db);
@@ -244,7 +290,7 @@ test("empty schema_info table upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 11, "empty schema_info is not a version");
+  assert.equal(version, 12, "empty schema_info is not a version");
   closeDatabase(db);
 });
 
@@ -266,7 +312,7 @@ test("duplicate schema_info version rows report the highest version", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 11, "duplicate rows resolve to the maximum version");
+  assert.equal(version, 12, "duplicate rows resolve to the maximum version");
   closeDatabase(db);
 });
 
@@ -609,14 +655,19 @@ test("migration v7 creates projects table", () => {
       .all() as unknown as { version: number; name: string }[];
     assert.deepEqual(
       applied.map((row) => row.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-      "migrations v7-v11 are recorded on top of the existing v1-v6 rows",
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      "migrations v7-v12 are recorded on top of the existing v1-v6 rows",
     );
     assert.equal(applied[6]?.name, "create-projects-table", "v7 migration name is recorded");
     assert.equal(
       applied[7]?.name,
       "add-instance-lock-owner-metadata",
       "v8 migration name is recorded",
+    );
+    assert.equal(
+      applied[11]?.name,
+      "add-notification-read-state",
+      "v12 migration name is recorded",
     );
 
     const columns = db.prepare("PRAGMA table_info(sse_events)").all() as unknown as {
@@ -693,7 +744,7 @@ test("migration v8 adds lock owner metadata and preserves an existing v7 lock ro
     assert.equal(row.owner_pid, 0, "legacy rows default to an unknown pid");
     assert.equal(
       (upgraded.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      11,
+      12,
     );
   } finally {
     closeDatabase(upgraded);
@@ -806,7 +857,13 @@ test("migration v5 creates proper indexes on sse_events", () => {
       .all() as unknown as { name: string }[];
     assert.deepEqual(
       indexes.map((index) => index.name).sort(),
-      ["idx_sse_events_aggregate", "idx_sse_events_event_type", "idx_sse_events_id", "idx_sse_events_timestamp"],
+      [
+        "idx_sse_events_aggregate",
+        "idx_sse_events_event_type",
+        "idx_sse_events_id",
+        "idx_sse_events_read_at",
+        "idx_sse_events_timestamp",
+      ],
       "all expected sse_events indexes are recreated",
     );
 
@@ -814,6 +871,8 @@ test("migration v5 creates proper indexes on sse_events", () => {
       (db.prepare(`PRAGMA index_info(${name})`).all() as unknown as { name: string }[]).map(
         (column) => column.name,
       );
+    // Migration v12 adds the notification read state index on top of the v5 set.
+    assert.deepEqual(indexColumns("idx_sse_events_read_at"), ["read_at"]);
     assert.deepEqual(indexColumns("idx_sse_events_timestamp"), ["timestamp"]);
     assert.deepEqual(indexColumns("idx_sse_events_aggregate"), ["aggregate_type", "aggregate_id"]);
     assert.deepEqual(indexColumns("idx_sse_events_id"), ["id"]);
@@ -937,8 +996,8 @@ test("reopening a migrated database does not execute migration v7 again", () => 
 
     assert.equal(
       (reopened.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      11,
-      "the reopened database includes migration v8",
+      12,
+      "the reopened database includes the latest migration",
     );
     assert.equal(
       (reopened.prepare("SELECT COUNT(*) AS c FROM sse_events").get() as { c: number }).c,
