@@ -20,6 +20,10 @@ interface HeaderProps {
  * server-side total, not the number of rows rendered here. */
 const NOTIFICATION_PANEL_LIMIT = 20;
 
+/** The header search never shows more than ten tasks, and the limit is applied
+ * by the server after the query has been filtered. */
+const SEARCH_RESULT_LIMIT = 10;
+
 function eventSummary(event: LiveEvent | NotificationRecord): string {
   const payload = event.payload ?? {};
   switch (event.eventType) {
@@ -49,6 +53,10 @@ export function Header({ onSidebarToggle }: HeaderProps) {
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchRootRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);
+  // Every search gets a sequence number. A response is only rendered when it
+  // belongs to the newest query, so a slow response for an older query can
+  // never replace the results of a newer one.
+  const searchSequenceRef = useRef(0);
 
   // Outside clicks and Escape are handled by the shared popover registry.
   useGlobalPopover('search', {
@@ -73,29 +81,56 @@ export function Header({ onSidebarToggle }: HeaderProps) {
   const runSearch = (value: string) => {
     const trimmed = value.trim();
     if (trimmed === '') {
+      // Invalidate any request still in flight: an empty query has no results
+      // and must not leave the previous query's records on screen.
+      searchSequenceRef.current += 1;
       setResults(null);
       setSearchError(null);
+      setSearching(false);
       return;
     }
+
+    const sequence = ++searchSequenceRef.current;
     setSearching(true);
+
     api.tasks
-      .list({ q: trimmed, limit: 10 })
+      .list({ q: trimmed, limit: SEARCH_RESULT_LIMIT })
       .then((response) => {
+        if (sequence !== searchSequenceRef.current) return;
         setResults(response.items);
         setSearchError(null);
       })
       .catch((error: Error) => {
+        if (sequence !== searchSequenceRef.current) return;
         setResults(null);
         setSearchError(error.message || 'Search failed');
       })
-      .finally(() => setSearching(false));
+      .finally(() => {
+        if (sequence === searchSequenceRef.current) setSearching(false);
+      });
   };
 
   const handleQueryChange = (value: string) => {
     setQuery(value);
+    if (value.trim() !== '') setSearching(true);
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => runSearch(value), 250);
   };
+
+  // Closing the panel discards the pending query so it cannot repaint the
+  // header with results the user no longer asked for.
+  useEffect(() => {
+    if (!searchOpen) {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      searchSequenceRef.current += 1;
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, []);
 
   // --- Notifications ---
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -270,7 +305,9 @@ export function Header({ onSidebarToggle }: HeaderProps) {
                   {searchError}
                 </p>
               ) : searching ? (
-                <p className="text-sm text-muted-foreground">Searching…</p>
+                <p className="text-sm text-muted-foreground" data-testid="search-loading" role="status">
+                  Searching…
+                </p>
               ) : results && results.length === 0 ? (
                 <p className="text-sm text-muted-foreground" data-testid="search-empty">
                   No tasks match “{query.trim()}”

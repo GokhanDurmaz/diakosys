@@ -122,6 +122,120 @@ test.describe.serial('Global navigation search', () => {
     await expect(page.getByTestId('search-error')).toContainText('Search backend unavailable');
   });
 
+  test('every returned record contains every word of the query', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    // Repeated whitespace has to behave like a single space.
+    await input.fill('Phase   2F   task   12');
+
+    const results = page.getByTestId('search-results');
+    await expect(results).toBeVisible({ timeout: 10_000 });
+    await expect(results.getByTestId('search-loading')).toHaveCount(0);
+
+    const titles = await results.getByTestId('search-result').allTextContents();
+    expect(titles.length).toBeGreaterThan(0);
+
+    for (const title of titles) {
+      const haystack = title.toLowerCase();
+      for (const word of ['phase', '2f', 'task', '12']) {
+        expect(haystack, `unrelated record returned for "Phase 2F task 12": ${title}`).toContain(word);
+      }
+    }
+  });
+
+  test('a search reports a loading state before its results arrive', async ({ page }) => {
+    const base = await useFixtureApi(page);
+
+    // Delay the search response so the loading state is observable instead of
+    // being replaced by the results before it can be read.
+    await page.route('http://localhost:5173/api/tasks*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has('q')) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+      route.continue({ url: `${base}${url.pathname}${url.search}` });
+    });
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    await input.fill('Phase 2F task 12');
+
+    await expect(page.getByTestId('search-loading')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId('search-result').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('search-loading')).toHaveCount(0);
+  });
+
+  test('a query with more than ten matches is limited to ten after filtering', async ({ page }) => {
+    const base = await useFixtureApi(page);
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    await input.fill('Phase 2F task');
+
+    const results = page.getByTestId('search-results');
+    await expect(results).toBeVisible({ timeout: 10_000 });
+    await expect(results.getByTestId('search-result')).toHaveCount(10);
+
+    // The panel shows one page; the server reports how many records matched.
+    const response = await page.request.get(`${base}/api/tasks?q=Phase%202F%20task&limit=10`);
+    const body = (await response.json()) as { items: unknown[]; total: number };
+    expect(body.total).toBeGreaterThan(10);
+    expect(body.items.length).toBe(10);
+  });
+
+  test('an empty or whitespace-only query never lists unrelated tasks', async ({ page }) => {
+    const base = await useFixtureApi(page);
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    await input.fill('Phase 2F task 12');
+    await expect(page.getByTestId('search-result').first()).toBeVisible({ timeout: 10_000 });
+
+    await input.fill('   ');
+    await expect(page.getByTestId('search-results')).toHaveCount(0);
+
+    // The same contract is enforced by the API: a blank query is not "return
+    // every task".
+    const response = await page.request.get(`${base}/api/tasks?q=%20%20&limit=10`);
+    const body = (await response.json()) as { items: unknown[]; total: number };
+    expect(body.total).toBe(0);
+    expect(body.items).toEqual([]);
+  });
+
+  test('a slower response for an older query cannot overwrite a newer one', async ({ page }) => {
+    const base = await useFixtureApi(page);
+    let delayFirstQuery = true;
+
+    await page.route('http://localhost:5173/api/tasks*', async (route) => {
+      const url = new URL(route.request().url());
+      if (delayFirstQuery && url.searchParams.get('q') === 'Phase 2F') {
+        delayFirstQuery = false;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      route.continue({ url: `${base}${url.pathname}${url.search}` });
+    });
+
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    await input.fill('Phase 2F');
+    // Give the first request time to reach the fixture before the query changes.
+    await page.waitForTimeout(400);
+    await input.fill('Phase 2F task 12');
+
+    const results = page.getByTestId('search-results');
+    await expect(results).toBeVisible({ timeout: 10_000 });
+
+    // The stale "Phase 2F" page (40+ tasks) arrives after the refined query. It
+    // must not replace the single matching record.
+    await expect(results.getByTestId('search-result')).toHaveCount(1, { timeout: 15_000 });
+    await page.waitForTimeout(1500);
+    await expect(results.getByTestId('search-result')).toHaveCount(1);
+    await expect(results.getByTestId('search-result').first()).toContainText('Phase 2F task 12');
+  });
+
   test('Escape closes the search panel', async ({ page }) => {
     await useFixtureApi(page);
     await page.goto('/overview');

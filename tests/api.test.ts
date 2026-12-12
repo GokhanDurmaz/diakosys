@@ -146,6 +146,114 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(noMatchData.total, 0);
         assert.deepStrictEqual(noMatchData.items, []);
       });
+
+      it("matches exact, partial and case-insensitive queries and rejects split fields", async () => {
+        await createTestTask({ title: "Contract exact match alpha", description: "exact alpha notes" });
+        await createTestTask({ title: "Contract partial omega", description: "nothing here" });
+
+        const exact = (await (await fetch(`${baseUrl}/api/tasks?q=Contract%20exact%20match%20alpha`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(exact.total, 1);
+        assert.strictEqual(exact.items[0].title, "Contract exact match alpha");
+
+        const partial = (await (await fetch(`${baseUrl}/api/tasks?q=omega`)).json()) as { total: number };
+        assert.strictEqual(partial.total, 1);
+
+        const upperCase = (await (await fetch(`${baseUrl}/api/tasks?q=OMEGA`)).json()) as { total: number };
+        assert.strictEqual(upperCase.total, 1);
+
+        // "gamma" lives in the title and "notes" in the description of different
+        // tasks, so the query has no matching record and must not return one.
+        const splitFields = (await (await fetch(`${baseUrl}/api/tasks?q=partial%20notes`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(splitFields.total, 0);
+        assert.deepStrictEqual(splitFields.items, []);
+      });
+
+      it("returns no records for an empty or whitespace-only query", async () => {
+        const empty = await fetch(`${baseUrl}/api/tasks?q=`);
+        assert.strictEqual(empty.status, 200);
+        const emptyData = (await empty.json()) as { items: any[]; total: number };
+        assert.strictEqual(emptyData.total, 0);
+        assert.deepStrictEqual(emptyData.items, []);
+
+        const whitespace = (await (await fetch(`${baseUrl}/api/tasks?q=%20%20%20`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(whitespace.total, 0);
+        assert.deepStrictEqual(whitespace.items, []);
+
+        // The plain listing without `q` is not a search and still lists tasks.
+        const listing = (await (await fetch(`${baseUrl}/api/tasks?limit=1`)).json()) as { items: any[]; total: number };
+        assert.ok(listing.total >= 1);
+        assert.strictEqual(listing.items.length, 1);
+      });
+
+      it("normalises repeated whitespace in the query", async () => {
+        await createTestTask({ title: "Whitespace probe task", description: "collapsed spaces" });
+
+        const data = (await (await fetch(`${baseUrl}/api/tasks?q=Whitespace   probe    task`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(data.total, 1);
+        assert.strictEqual(data.items[0].title, "Whitespace probe task");
+      });
+
+      it("never returns records that do not contain every query word", async () => {
+        await createTestTask({ title: "Regression probe alpha one", description: "seed text" });
+        await createTestTask({ title: "Regression probe beta two", description: "seed text" });
+        await createTestTask({ title: "Totally different task", description: "unrelated alpha here" });
+
+        const response = await fetch(`${baseUrl}/api/tasks?q=regression%20probe%20alpha`);
+        const data = (await response.json()) as { items: any[]; total: number };
+
+        assert.strictEqual(data.total, 1);
+        for (const item of data.items) {
+          const haystack = `${item.title} ${item.description}`.toLowerCase();
+          assert.ok(haystack.includes("regression"), `unrelated record returned: ${item.title}`);
+          assert.ok(haystack.includes("probe"), `unrelated record returned: ${item.title}`);
+          assert.ok(haystack.includes("alpha"), `unrelated record returned: ${item.title}`);
+        }
+      });
+
+      it("applies the result limit after filtering and reports the full match count", async () => {
+        for (let i = 0; i < 12; i++) {
+          await createTestTask({ title: `Bulk search item ${i}`, description: "identical words" });
+        }
+
+        const firstPage = (await (await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(firstPage.total, 12);
+        assert.strictEqual(firstPage.items.length, 10);
+
+        const secondPage = (await (await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10&offset=10`)).json()) as { items: any[]; total: number };
+        assert.strictEqual(secondPage.total, 12);
+        assert.strictEqual(secondPage.items.length, 2);
+
+        const firstIds = new Set(firstPage.items.map((task) => task.id));
+        for (const task of secondPage.items) {
+          assert.ok(!firstIds.has(task.id), "pagination returned a record twice");
+          assert.ok(task.title.toLowerCase().includes("bulk") && task.title.toLowerCase().includes("search"));
+        }
+      });
+
+      it("treats LIKE wildcards in the query literally", async () => {
+        await createTestTask({ title: "Literal percent 50% task", description: "wildcard probe" });
+
+        const percent = (await (await fetch(`${baseUrl}/api/tasks?q=%25`)).json()) as { items: any[] };
+        assert.ok(percent.items.length > 0);
+        for (const item of percent.items) {
+          assert.ok(`${item.title}${item.description}`.includes("%"), `wildcard matched an unrelated record: ${item.title}`);
+        }
+
+        const underscore = (await (await fetch(`${baseUrl}/api/tasks?q=a_b`)).json()) as { total: number };
+        assert.strictEqual(underscore.total, 0);
+      });
+
+      it("rejects invalid pagination values", async () => {
+        const badLimit = await fetch(`${baseUrl}/api/tasks?limit=abc`);
+        assert.strictEqual(badLimit.status, 400);
+        const badLimitBody = (await badLimit.json()) as { message: string };
+        assert.ok(badLimitBody.message.includes("limit"));
+
+        const negativeOffset = await fetch(`${baseUrl}/api/tasks?offset=-1`);
+        assert.strictEqual(negativeOffset.status, 400);
+        const negativeOffsetBody = (await negativeOffset.json()) as { message: string };
+        assert.ok(negativeOffsetBody.message.includes("offset"));
+      });
     });
 
     describe("POST /api/tasks", () => {
