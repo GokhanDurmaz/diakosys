@@ -10,6 +10,21 @@ export interface ApiServerConfig {
   dbPath?: string;
 }
 
+/**
+ * The port the HTTP API listens on. `DIAKOSYS_API_PORT` is the canonical name
+ * and `PORT` is the conventional platform variable; both are read so the
+ * backend and the Vite proxy can be pointed at the same instance. The default
+ * is 3000, which is what `frontend/vite.config.ts` proxies `/api` to.
+ */
+export function apiPort(): number {
+  const raw = process.env.DIAKOSYS_API_PORT ?? process.env.PORT ?? "3000";
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`invalid API port "${raw}": expected an integer between 1 and 65535`);
+  }
+  return port;
+}
+
 export function defaultDbPath(): string {
   if (process.env.DIAKOSYS_ORCHESTRATOR_DB !== undefined && process.env.DIAKOSYS_ORCHESTRATOR_DB !== "") {
     return String(process.env.DIAKOSYS_ORCHESTRATOR_DB);
