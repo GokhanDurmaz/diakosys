@@ -36,7 +36,7 @@ function rowToTask(row: Record<string, unknown> | undefined): Task | undefined {
 
 /**
  * The search contract used by `TaskStore.searchTasks` and, through it, by the
- * header search and the completed-task history:
+ * header search exposed by `GET /api/tasks?q=...`:
  *   1. the query is trimmed and every run of internal whitespace is collapsed
  *      to a single space, so "Phase   2F" behaves like "Phase 2F";
  *   2. matching is case-insensitive;
