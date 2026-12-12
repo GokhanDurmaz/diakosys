@@ -2,23 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, ArrowRight } from 'lucide-react';
 import { cn } from '../../theme/hooks';
-
-interface NavItem {
-  title: string;
-  href: string;
-  icon?: React.ReactNode;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { title: 'Overview', href: '/overview', icon: <span className="text-lg">📊</span> },
-  { title: 'Backlog', href: '/backlog', icon: <span className="text-lg">📋</span> },
-  { title: 'Workflow', href: '/workflow', icon: <span className="text-lg">🔄</span> },
-  { title: 'Executions', href: '/executions', icon: <span className="text-lg">▶️</span> },
-  { title: 'Agents', href: '/agents', icon: <span className="text-lg">⚡</span> },
-  { title: 'Analytics', href: '/analytics', icon: <span className="text-lg">📈</span> },
-  { title: 'Events', href: '/events', icon: <span className="text-lg">⌨️</span> },
-  { title: 'Settings', href: '/settings', icon: <span className="text-lg">⚙️</span> },
-];
+import { NAV_ITEMS } from '../../navigation/routes';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -40,36 +24,39 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   }, [isOpen]);
 
   // Filter items based on query
-  const filteredItems = NAV_ITEMS.filter(item =>
-    item.title.toLowerCase().includes(query.toLowerCase())
+  const filteredItems = NAV_ITEMS.filter((item) =>
+    item.title.toLowerCase().includes(query.toLowerCase()),
   );
 
   // Handle keyboard navigation
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault();
-        setSelectedIndex(prev =>
-          prev < filteredItems.length - 1 ? prev + 1 : prev
-        );
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        setSelectedIndex(prev => prev > 0 ? prev - 1 : prev);
-        break;
-      case 'Enter':
-        e.preventDefault();
-        if (filteredItems[selectedIndex]) {
-          navigate(filteredItems[selectedIndex].href);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      switch (e.key) {
+        case 'ArrowDown':
+          e.preventDefault();
+          setSelectedIndex((prev) =>
+            prev < filteredItems.length - 1 ? prev + 1 : prev,
+          );
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+          break;
+        case 'Enter':
+          e.preventDefault();
+          if (filteredItems[selectedIndex]) {
+            navigate(filteredItems[selectedIndex].path);
+            onClose();
+          }
+          break;
+        case 'Escape':
+          e.preventDefault();
           onClose();
-        }
-        break;
-      case 'Escape':
-        e.preventDefault();
-        onClose();
-        break;
-    }
-  }, [filteredItems, selectedIndex, navigate, onClose]);
+          break;
+      }
+    },
+    [filteredItems, selectedIndex, navigate, onClose],
+  );
 
   // Close on Escape
   useEffect(() => {
@@ -123,21 +110,21 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             </li>
           ) : (
             filteredItems.map((item, index) => (
-              <li key={item.href}>
+              <li key={item.path}>
                 <button
                   onClick={() => {
-                    navigate(item.href);
+                    navigate(item.path);
                     onClose();
                   }}
                   className={cn(
                     'flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors',
                     index === selectedIndex
                       ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
                   )}
                 >
                   <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted">
-                    {item.icon}
+                    <item.icon className="h-4 w-4" />
                   </span>
                   <div className="flex-1">
                     <span className="text-sm font-medium">{item.title}</span>

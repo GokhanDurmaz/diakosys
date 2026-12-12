@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Moon, Sun, Monitor, Command, Bell, Search, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { useTheme } from '../../theme/ThemeProvider';
 import { cn } from '../../theme/hooks';
 import { Badge } from '../ui/badge';
 import { ConnectionStatus } from './connection-status';
+import { Breadcrumbs } from './breadcrumbs';
 import { useGlobalPopover } from './popover-registry';
+import { buildBreadcrumbs } from '../../navigation/routes';
 import { api } from '../../api/client';
 import type { Task, NotificationRecord } from '../../api/types';
 import { liveEvents, type LiveEvent } from '../../api/live-events';
@@ -42,6 +44,8 @@ function eventSummary(event: LiveEvent | NotificationRecord): string {
 
 export function Header({ onSidebarToggle }: HeaderProps) {
   const { theme, resolvedTheme, setTheme } = useTheme();
+  const location = useLocation();
+  const breadcrumbs = buildBreadcrumbs(location.pathname);
 
   // --- Search ---
   const [searchOpen, setSearchOpen] = useState(false);
@@ -244,19 +248,7 @@ export function Header({ onSidebarToggle }: HeaderProps) {
             <Command className="h-5 w-5" />
           </Button>
         )}
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-sm font-medium truncate text-muted-foreground">
-            Diakosys
-          </span>
-          {/* The breadcrumb only fits next to the actions on wide screens. */}
-          <nav className="hidden md:flex items-center gap-2 text-sm">
-            <Link to="/" className="hover:text-foreground transition-colors">
-              Dashboard
-            </Link>
-            <span className="text-muted-foreground">/</span>
-            <span className="text-foreground font-medium">Overview</span>
-          </nav>
-        </div>
+        <Breadcrumbs trail={breadcrumbs} />
       </div>
 
       {/* Right section - Actions */}
