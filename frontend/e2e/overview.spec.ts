@@ -190,6 +190,43 @@ test.describe.serial('Overview metric consistency', () => {
     await expect(health).toContainText('12');
     await expect(health).not.toContainText('N/A');
   });
+
+  test('a reachable health endpoint with a disconnected database reads as System Degraded', async ({ page }) => {
+    await useFixtureApi(page);
+    // The server is answering, so the card has a value to report. The headline
+    // must reflect that value instead of defaulting to "operational".
+    await page.route('http://localhost:5173/api/health', (route) =>
+      route.fulfill({
+        status: 200,
+        json: { status: 'ok', timestamp: Date.now(), database: false, migrationsApplied: 12 },
+      }),
+    );
+
+    await page.goto('/overview');
+    const health = page.getByTestId('overview-health');
+    await expect(health.getByRole('heading', { name: 'System Degraded' })).toBeVisible();
+    await expect(health.getByText('Disconnected', { exact: true })).toBeVisible();
+  });
+
+  test('a connected database reads as All Systems Operational', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+    const health = page.getByTestId('overview-health');
+    await expect(health.getByRole('heading', { name: 'All Systems Operational' })).toBeVisible();
+    await expect(health.getByText('Connected', { exact: true })).toBeVisible();
+  });
+
+  test('an unreachable health endpoint reads as System health unavailable', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.route('http://localhost:5173/api/health', (route) =>
+      route.fulfill({ status: 503, json: { statusCode: 503, error: 'Service Unavailable', message: 'health check failed' } }),
+    );
+
+    await page.goto('/overview');
+    const health = page.getByTestId('overview-health');
+    await expect(health.getByRole('heading', { name: 'System health unavailable' })).toBeVisible();
+    await expect(health.getByText('The health endpoint could not be reached', { exact: false })).toBeVisible();
+  });
 });
 
 test.describe.serial('Overview failure and refresh behaviour', () => {

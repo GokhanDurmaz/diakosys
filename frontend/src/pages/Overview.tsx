@@ -91,6 +91,18 @@ function formatCount(value: number | null): string {
   return value === null ? '—' : String(value);
 }
 
+/**
+ * The headline has to match the data inside the card. A health response that
+ * reaches the server but reports a disconnected database is degraded, not
+ * operational, and calling it "All Systems Operational" contradicts the
+ * "Disconnected" badge three lines below it.
+ */
+function healthHeadline(health: HealthResponse | null, initialLoading: boolean): string {
+  if (initialLoading) return 'Checking system health…';
+  if (health === null) return 'System health unavailable';
+  return health.healthy ? 'All Systems Operational' : 'System Degraded';
+}
+
 function runDuration(run: DiscoveryRun): string {
   if (run.finishedAt === null || run.finishedAt === undefined) {
     // A run that has not finished has no duration; reporting "0s" would be a
@@ -231,7 +243,7 @@ export function OverviewPage() {
           <CardDescription>System Health</CardDescription>
           <CardTitle className="flex items-center gap-2">
             <Activity className="h-5 w-5" />
-            {loading && !snapshot ? 'Checking system health…' : snapshot?.health ? 'All Systems Operational' : 'System health unavailable'}
+            {healthHeadline(snapshot?.health ?? null, initialLoading)}
           </CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-3">
