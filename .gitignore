@@ -31,3 +31,10 @@ frontend/.vite/
 
 # TypeScript incremental compilation metadata
 *.tsbuildinfo
+
+# Emitted Vite configuration: `tsc -b` compiles vite.config.ts into .tsc-build/
+# An emitted vite.config.js in the frontend root shadows vite.config.ts because
+# Vite resolves vite.config.js before vite.config.ts.
+frontend/.tsc-build/
+frontend/vite.config.js
+frontend/vite.config.d.ts

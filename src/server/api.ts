@@ -13,6 +13,7 @@ import fastifySwagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { TaskState } from "../types.ts";
 import { canComplete } from "../state.ts";
+import { apiPort } from "./config.ts";
 import {
   NOTIFICATION_DEFAULT_LIMIT,
   NOTIFICATION_MAX_LIMIT,
@@ -211,7 +212,7 @@ export interface ApiServerOptions {
  */
 export async function createApiServer(
   host: string = "127.0.0.1",
-  port: number = 3000,
+  port: number = apiPort(),
   options: ApiServerOptions = {},
 ): Promise<FastifyInstance> {
   const dbPath = process.env.DIAKOSYS_ORCHESTRATOR_DB ?? defaultDbPath();
@@ -2217,9 +2218,17 @@ export async function createApiServer(
   try {
     await server.listen({ host, port });
     console.log(`[API] Server listening at http://${host}:${port}`);
+    console.log(`[API] Notifications available at http://${host}:${port}/api/notifications`);
 
     return server;
   } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") {
+      console.error(
+        `[API] Port ${port} is already in use: another API instance is answering the frontend on it. ` +
+          "Stop that instance, or start this one on a different port with DIAKOSYS_API_PORT and point " +
+          "the Vite proxy at it with DIAKOSYS_API_URL.",
+      );
+    }
     console.error("[API] Failed to start server:", err instanceof Error ? err.message : String(err));
     throw err;
   }
