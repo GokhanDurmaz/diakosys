@@ -525,28 +525,56 @@ export async function createApiServer(
   });
 
   // Task endpoints
+  const parseTaskPagination = (raw: Record<string, unknown>) => {
+    const readInteger = (value: unknown, fallback: number) => {
+      if (value === undefined || value === "") return fallback;
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed)) return undefined;
+      return parsed;
+    };
+
+    const limit = readInteger(raw.limit, 100);
+    if (limit === undefined) return { message: "limit must be an integer" };
+    if (limit < 1) return { message: "limit must be greater than zero" };
+
+    const offset = readInteger(raw.offset, 0);
+    if (offset === undefined) return { message: "offset must be an integer" };
+    if (offset < 0) return { message: "offset must be zero or greater" };
+
+    return { limit, offset };
+  };
+
   server.get("/api/tasks", async (request: FastifyRequest, reply) => {
     try {
-      const state = (request.query as any).state as (typeof TASK_STATES)[number] | undefined;
-      const limit = (request.query as any).limit ? parseInt((request.query as any).limit as string, 10) : 100;
-      const offset = (request.query as any).offset ? parseInt((request.query as any).offset as string, 10) : 0;
-      const search = (request.query as any).q as string | undefined;
+      const query = request.query as Record<string, unknown>;
+      const state = query.state as (typeof TASK_STATES)[number] | undefined;
 
-      let tasks = store.listTasks(state);
-
-      // Case-insensitive substring search over title and description.
-      if (typeof search === "string" && search.trim() !== "") {
-        const needle = search.trim().toLowerCase();
-        tasks = tasks.filter(
-          (task) =>
-            task.title.toLowerCase().includes(needle) ||
-            task.description.toLowerCase().includes(needle),
-        );
+      const pagination = parseTaskPagination(query);
+      if ("message" in pagination) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: "Bad Request",
+          message: pagination.message,
+        });
       }
+      const { limit, offset } = pagination;
+
+      // `q` makes this a search, even when it is blank: a query that
+      // normalises to nothing matches no task, so an empty search can never
+      // fall back to "return the whole task list". Filtering happens in SQL,
+      // the limit is applied to the matched rows, and `total` is the number of
+      // matches rather than the number of rows in the store.
+      const matched =
+        typeof query.q === "string"
+          ? store.searchTasks(query.q, state, limit, offset)
+          : (() => {
+              const tasks = store.listTasks(state);
+              return { items: tasks.slice(offset, offset + limit), total: tasks.length };
+            })();
 
       // Transform backend task objects for frontend API compatibility
       // Backend uses 'status', frontend expects 'state'
-      const transformedTasks = tasks.map(task => ({
+      const transformedTasks = matched.items.map((task) => ({
         ...task,
         state: task.status,
         // Completed-task history reads the note straight from the row instead of
@@ -558,8 +586,8 @@ export async function createApiServer(
       }));
 
       return reply.send({
-        items: transformedTasks.slice(offset, offset + limit),
-        total: tasks.length,
+        items: transformedTasks,
+        total: matched.total,
         limit,
         offset,
       });

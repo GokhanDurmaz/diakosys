@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { Task, TaskState } from "./types.ts";
 import { canTransition, COMPLETABLE_STATES } from "./state.ts";
 import { withWriteTx, type WriteTx } from "./tx.ts";
@@ -32,6 +32,31 @@ function rowToTask(row: Record<string, unknown> | undefined): Task | undefined {
         ? null
         : Number(row.lease_expires_at),
   };
+}
+
+/**
+ * The search contract used by `TaskStore.searchTasks` and, through it, by the
+ * header search exposed by `GET /api/tasks?q=...`:
+ *   1. the query is trimmed and every run of internal whitespace is collapsed
+ *      to a single space, so "Phase   2F" behaves like "Phase 2F";
+ *   2. matching is case-insensitive;
+ *   3. every word of the query must appear as a substring of the same field -
+ *      the title or the description;
+ *   4. a query that normalises to nothing matches no task. A blank query is
+ *      never treated as "return every task".
+ */
+export function normalizeSearchQuery(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Turn a user query into a LIKE pattern. Wildcards and the escape character are
+ * escaped so a query such as "100%" is searched literally instead of matching
+ * every row.
+ */
+function likePattern(needle: string): string {
+  const escaped = needle.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+  return `%${escaped}%`;
 }
 
 /** Append-only event log row. */
@@ -150,6 +175,54 @@ export class TaskStore {
       unknown
     >[];
     return rows.map((r) => rowToTask(r) as Task);
+  }
+
+  /**
+   * Search tasks in the database instead of loading every row and filtering in
+   * JavaScript. Only the requested page of matches is read, and `total` is the
+   * number of matches, so a display limit is applied after filtering rather
+   * than before it.
+   *
+   * Matching policy (see `normalizeSearchQuery`): the query is split into
+   * whitespace-separated words and a task matches when one field - the title
+   * or the description - contains every word, case-insensitively. A query that
+   * normalises to nothing matches no task.
+   */
+  searchTasks(
+    query: string,
+    state?: TaskState,
+    limit: number = 100,
+    offset: number = 0,
+  ): { items: Task[]; total: number } {
+    const words = normalizeSearchQuery(query).split(" ").filter((word) => word.length > 0);
+    if (words.length === 0) return { items: [], total: 0 };
+
+    const patterns = words.map((word) => likePattern(word));
+    const fieldClause = (field: string) =>
+      patterns.map(() => `${field} LIKE ? ESCAPE '\\'`).join(" AND ");
+    const where =
+      (state === undefined ? "" : "status = ? AND ") +
+      `((${fieldClause("title")}) OR (${fieldClause("description")}))`;
+
+    // Patterns are bound twice: once for the title branch and once for the
+    // description branch.
+    const params: SQLInputValue[] = [
+      ...(state === undefined ? [] : [state]),
+      ...patterns,
+      ...patterns,
+    ];
+
+    const counts = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM tasks WHERE ${where}`)
+      .get(...params) as { total: number };
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM tasks WHERE ${where} ORDER BY priority DESC, created_at ASC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as unknown as Record<string, unknown>[];
+
+    return { items: rows.map((row) => rowToTask(row) as Task), total: Number(counts.total) };
   }
 
   // ——— legacy leaseless-only writes —————————————————————————————————
