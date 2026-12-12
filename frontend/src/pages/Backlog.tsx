@@ -26,6 +26,19 @@ import { cn } from '../theme/hooks';
 // lifecycle the same way.
 const TASK_COLUMN_ORDER = BOARD_STATES;
 
+/**
+ * Auto-scroll tuning for the horizontal board.
+ *
+ * AUTO_SCROLL_EDGE is the band, in pixels, next to a board edge inside which a
+ * dragged card drives the board. Speed grows linearly from MIN_SPEED at the
+ * outer boundary of that band to MAX_SPEED at the edge itself, so the board
+ * accelerates as the pointer pushes further into the edge instead of jumping in
+ * fixed steps.
+ */
+const AUTO_SCROLL_EDGE = 90;
+const AUTO_SCROLL_MIN_SPEED = 140;
+const AUTO_SCROLL_MAX_SPEED = 620;
+
 export function BacklogPage() {
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [localTasks, setLocalTasks] = useState<Task[]>([]);
@@ -33,7 +46,43 @@ export function BacklogPage() {
   const [newTaskPriority, setNewTaskPriority] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [boardScrollsSideways, setBoardScrollsSideways] = useState(false);
+  const [activeColumn, setActiveColumn] = useState<TaskState | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+
+  /**
+   * Horizontal auto-scroll while dragging.
+   *
+   * `direction` is the direction the pointer is pushing the board, `intensity`
+   * is how close the pointer is to that edge (0 at the boundary of the
+   * activation zone, 1 at the very edge), and `boardLeft`/`boardRight` are
+   * cached at drag start so the animation loop never has to measure the board
+   * again.
+   */
+  const boardRef = useRef<HTMLDivElement>(null);
+  /**
+   * The status the the strip navigated to most recently. The strip keeps it
+   * highlighted while that column is still fully on screen, so a click does not
+   * immediately flip the highlight to a neighbouring column.
+   */
+  const focusedColumnRef = useRef<TaskState | null>(null);
+  const autoScrollRef = useRef<{
+    raf: number | null;
+    direction: number;
+    intensity: number;
+    pointerX: number;
+    boardLeft: number;
+    boardRight: number;
+    lastFrame: number;
+  }>({
+    raf: null,
+    direction: 0,
+    intensity: 0,
+    pointerX: 0,
+    boardLeft: 0,
+    boardRight: 0,
+    lastFrame: 0,
+  });
+  const scrollSyncFrameRef = useRef<number | null>(null);
 
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(searchParams.get('task'));
   const [drawerTask, setDrawerTask] = useState<Task | null>(null);
@@ -164,20 +213,219 @@ export function BacklogPage() {
     };
   }, []);
 
+  /**
+   * Stop the auto-scroll loop and clear every drag-related resource: the frame
+   * handle, the zone state and the marker attribute tests read.
+   */
+  function stopAutoScroll(): void {
+    const state = autoScrollRef.current;
+    if (state.raf !== null) {
+      cancelAnimationFrame(state.raf);
+      state.raf = null;
+    }
+    state.direction = 0;
+    state.intensity = 0;
+    state.lastFrame = 0;
+    boardRef.current?.removeAttribute('data-auto-scroll');
+  }
+
+  /**
+   * Scroll the board while the pointer stays inside an edge band. The delta is
+   * derived from the frame time, so the movement is frame-rate independent and
+   * never a fixed pixel jump. Only two cached numbers and the container's own
+   * scroll position are read per frame.
+   */
+  function startAutoScroll(): void {
+    const state = autoScrollRef.current;
+    if (state.raf !== null) return;
+
+    const step = (frame: number) => {
+      const current = autoScrollRef.current;
+      const board = boardRef.current;
+
+      if (!board || current.direction === 0) {
+        stopAutoScroll();
+        return;
+      }
+
+      // The pointer left the board: stop rather than scroll on stale position.
+      if (current.pointerX < current.boardLeft || current.pointerX > current.boardRight) {
+        stopAutoScroll();
+        return;
+      }
+
+      const seconds = current.lastFrame > 0
+        ? Math.min((frame - current.lastFrame) / 1000, 0.1)
+        : 0.016;
+      current.lastFrame = frame;
+
+      const speed = AUTO_SCROLL_MIN_SPEED + current.intensity * (AUTO_SCROLL_MAX_SPEED - AUTO_SCROLL_MIN_SPEED);
+      const maxScroll = board.scrollWidth - board.clientWidth;
+      const next = Math.max(0, Math.min(maxScroll, board.scrollLeft + current.direction * speed * seconds));
+      if (next !== board.scrollLeft) board.scrollLeft = next;
+
+      current.raf = requestAnimationFrame(step);
+    };
+
+    state.raf = requestAnimationFrame(step);
+  }
+
+  /**
+   * Decide from the current pointer position whether the board should scroll and
+   * how fast. Called from the drag's own `dragover` stream, so it reuses the
+   * existing HTML5 drag lifecycle instead of installing a second drag system.
+   */
+  function updateAutoScrollZone(pointerX: number): void {
+    const board = boardRef.current;
+    if (!board) return;
+
+    const rect = board.getBoundingClientRect();
+    const state = autoScrollRef.current;
+    state.boardLeft = rect.left;
+    state.boardRight = rect.right;
+    state.pointerX = pointerX;
+
+    const distanceFromLeft = pointerX - rect.left;
+    const distanceFromRight = rect.right - pointerX;
+
+    if (distanceFromLeft >= AUTO_SCROLL_EDGE && distanceFromRight >= AUTO_SCROLL_EDGE) {
+      stopAutoScroll();
+      return;
+    }
+
+    const towardsLeft = distanceFromLeft <= distanceFromRight;
+    const distance = towardsLeft ? distanceFromLeft : distanceFromRight;
+
+    state.direction = towardsLeft ? -1 : 1;
+    state.intensity = Math.min(1, Math.max(0, (AUTO_SCROLL_EDGE - distance) / AUTO_SCROLL_EDGE));
+    board.setAttribute('data-auto-scroll', towardsLeft ? 'left' : 'right');
+    startAutoScroll();
+  }
+
+  /**
+   * The status strip is the entry point for a column that is off screen: it
+   * moves the board's own scroll position, so the strip and the board can never
+   * disagree.
+   */
+  function focusColumn(state: TaskState): void {
+    const board = boardRef.current;
+    if (!board) return;
+
+    const column = board.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
+    if (!column) return;
+
+    focusedColumnRef.current = state;
+
+    if (boardScrollsSideways) {
+      const boardRect = board.getBoundingClientRect();
+      const columnRect = column.getBoundingClientRect();
+      const maxScroll = board.scrollWidth - board.clientWidth;
+      const target = board.scrollLeft + (columnRect.left - boardRect.left);
+      board.scrollLeft = Math.max(0, Math.min(maxScroll, target));
+    } else {
+      // Below 768px the columns stack vertically, so the page scroll is the
+      // one that has to move.
+      column.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    setActiveColumn(state);
+  }
+
+  /**
+   * Which strip item matches the board's current scroll position.
+   *
+   * Several status columns are on screen at once, so the rule has to be explicit:
+   *   1. the column the strip navigated to, while it is still fully on screen;
+   *   2. otherwise the first status column that is fully inside the viewport;
+   *   3. otherwise the column with the largest visible slice.
+   *
+   * Above 768px the board scrolls sideways and its own viewport is the visible
+   * region. Below it the columns stack vertically, so the page scroll decides
+   * which column the user is looking at. The same rule applies either way.
+   */
+  function syncActiveColumn(): void {
+    const board = boardRef.current;
+    if (!board) return;
+
+    const sideways = board.scrollWidth > board.clientWidth + 1;
+    const boardRect = board.getBoundingClientRect();
+
+    const visible: { state: TaskState; overlap: number; fullyVisible: boolean }[] = [];
+
+    for (const state of TASK_COLUMN_ORDER) {
+      const column = board.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
+      if (!column) continue;
+
+      const rect = column.getBoundingClientRect();
+      const low = sideways ? rect.left : rect.top;
+      const high = sideways ? rect.right : rect.bottom;
+      const viewLow = sideways ? boardRect.left : 0;
+      const viewHigh = sideways ? boardRect.right : window.innerHeight;
+      const extent = sideways ? rect.width : rect.height;
+
+      const overlap = Math.min(high, viewHigh) - Math.max(low, viewLow);
+      if (overlap <= 0) continue;
+
+      visible.push({ state, overlap, fullyVisible: overlap >= extent - 1 });
+    }
+
+    if (visible.length === 0) {
+      setActiveColumn(null);
+      return;
+    }
+
+    const anchored = visible.find((column) => column.state === focusedColumnRef.current && column.fullyVisible);
+    if (anchored) {
+      setActiveColumn(anchored.state);
+      return;
+    }
+
+    const fullyVisible = visible.find((column) => column.fullyVisible);
+    if (fullyVisible) {
+      setActiveColumn(fullyVisible.state);
+      return;
+    }
+
+    let widest = visible[0];
+    for (const column of visible) {
+      if (column.overlap > widest.overlap) widest = column;
+    }
+    setActiveColumn(widest.state);
+  }
+
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>, taskId: string) => {
     setDraggedTaskId(taskId);
     setIsDragging(true);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', taskId);
+
+    const board = boardRef.current;
+    if (board) {
+      const rect = board.getBoundingClientRect();
+      autoScrollRef.current.boardLeft = rect.left;
+      autoScrollRef.current.boardRight = rect.right;
+      autoScrollRef.current.pointerX = e.clientX;
+    }
   };
 
+  // `dragover` bubbles from the column under the pointer up to the board, so one
+  // handler on the container covers every column.
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
+    updateAutoScrollZone(e.clientX);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    const state = autoScrollRef.current;
+    if (e.clientX < state.boardLeft || e.clientX > state.boardRight) {
+      stopAutoScroll();
+    }
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>, targetState: TaskState) => {
     e.preventDefault();
+    stopAutoScroll();
     setIsDragging(false);
     setDraggedTaskId(null);
 
@@ -196,6 +444,7 @@ export function BacklogPage() {
   };
 
   const handleDragEnd = () => {
+    stopAutoScroll();
     setDraggedTaskId(null);
     setIsDragging(false);
   };
@@ -259,6 +508,39 @@ export function BacklogPage() {
   useEffect(() => {
     if (loadingTasks) return;
     measureBoard();
+  }, [loadingTasks, localTasks]);
+
+  /**
+   * The status strip follows the scroll position, it does not set it. The board
+   * scroll event covers the sideways board; when the columns stack vertically the
+   * page scroll is the one that moves, so both are observed. The same effect
+   * tears the drag frame loop down when the page unmounts.
+   */
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board) return;
+
+    const onScroll = () => {
+      if (scrollSyncFrameRef.current !== null) return;
+      scrollSyncFrameRef.current = requestAnimationFrame(() => {
+        scrollSyncFrameRef.current = null;
+        syncActiveColumn();
+      });
+    };
+
+    board.addEventListener('scroll', onScroll);
+    window.addEventListener('scroll', onScroll);
+    syncActiveColumn();
+
+    return () => {
+      board.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
+      if (scrollSyncFrameRef.current !== null) {
+        cancelAnimationFrame(scrollSyncFrameRef.current);
+        scrollSyncFrameRef.current = null;
+      }
+      stopAutoScroll();
+    };
   }, [loadingTasks, localTasks]);
 
   const getTasksByStatus = () => {
@@ -347,7 +629,38 @@ export function BacklogPage() {
         </p>
       )}
 
-      <div id="kanban-board" data-testid="kanban-board" className="kanban-board">
+      {/* Status strip. The board's horizontal scrollbar sits at the bottom of a
+          tall board, so this sticky row is the practical way to reach a column
+          that is currently off screen. Clicking a status moves the board itself,
+          which keeps the strip and the board scroll position in sync. */}
+      <nav className="kanban-nav" data-testid="kanban-nav" aria-label="Kanban status navigation">
+        {TASK_COLUMN_ORDER.map((status) => (
+          <button
+            key={status}
+            type="button"
+            data-testid="kanban-nav-item"
+            data-state={status}
+            aria-current={activeColumn === status ? 'true' : undefined}
+            className={cn(
+              'kanban-nav__item',
+              activeColumn === status && 'kanban-nav__item--active',
+            )}
+            onClick={() => focusColumn(status)}
+          >
+            <span>{COLUMN_LABELS[status]}</span>
+            <span className="kanban-nav__count">{loadingTasks ? '…' : tasksByStatus[status].length}</span>
+          </button>
+        ))}
+      </nav>
+
+      <div
+        id="kanban-board"
+        ref={boardRef}
+        data-testid="kanban-board"
+        className="kanban-board"
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+      >
         {TASK_COLUMN_ORDER.map((status) => {
           const columnTasks = tasksByStatus[status];
 
@@ -357,7 +670,6 @@ export function BacklogPage() {
               data-testid="kanban-column"
               data-state={status}
               aria-label={`${COLUMN_LABELS[status]} column, ${columnTasks.length} tasks`}
-              onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, status)}
               className={cn(
                 'kanban-column rounded-lg border p-3 min-h-[200px] bg-card/50',

@@ -488,8 +488,12 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
    * HTML5 drag and drop driven through real mouse events. The grab has to
    * happen while the card is visible, so the pointer is pressed on the card
    * first and the board is scrolled sideways afterwards to bring the
-   * destination column under the pointer. The drop point is the part of the
-   * destination column that is actually inside the viewport.
+   * destination column under the pointer.
+   *
+   * Dragging a card into the 90px band next to a board edge auto-scrolls the
+   * board, so the drop point cannot be measured once at the start of the drag:
+   * it is re-resolved and hit-tested until the destination column is really the
+   * element under the pointer.
    */
   async function dragCard(
     page: import('@playwright/test').Page,
@@ -508,32 +512,55 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
     await page.mouse.down();
     await page.mouse.move(source.x + source.width / 2 + 30, source.y + source.height / 2 + 30, { steps: 5 });
 
-    const dropPoint = await page.evaluate((state) => {
-      const board = document.getElementById('kanban-board');
-      const column = board?.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
-      if (!board || !column) return null;
+    let landedState: string | null = null;
+    for (let attempt = 0; attempt < 4 && landedState !== state; attempt += 1) {
+      const dropPoint = await page.evaluate((state) => {
+        const board = document.getElementById('kanban-board');
+        const column = board?.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
+        if (!board || !column) return null;
 
-      const boardRect = board.getBoundingClientRect();
-      let columnRect = column.getBoundingClientRect();
-      if (columnRect.right > boardRect.right) board.scrollLeft += columnRect.right - boardRect.right;
-      if (columnRect.left < boardRect.left) board.scrollLeft -= boardRect.left - columnRect.left;
-      columnRect = column.getBoundingClientRect();
+        const boardRect = board.getBoundingClientRect();
+        let columnRect = column.getBoundingClientRect();
+        if (columnRect.right > boardRect.right) board.scrollLeft += columnRect.right - boardRect.right;
+        if (columnRect.left < boardRect.left) board.scrollLeft -= boardRect.left - columnRect.left;
+        columnRect = column.getBoundingClientRect();
 
-      const visibleTop = Math.max(columnRect.top, 10);
-      const visibleBottom = Math.min(columnRect.bottom, window.innerHeight - 10);
-      const visibleLeft = Math.max(columnRect.left, 10);
-      const visibleRight = Math.min(columnRect.right, window.innerWidth - 10);
-      if (visibleTop >= visibleBottom || visibleLeft >= visibleRight) return null;
+        const nav = document.querySelector('.kanban-nav');
+        // The status strip is sticky, so a point measured at the top of the
+        // viewport can land on it instead of on a column.
+        const topBoundary = Math.max(10, nav ? nav.getBoundingClientRect().bottom + 8 : 10);
+        const visibleTop = Math.max(columnRect.top, topBoundary);
+        const visibleBottom = Math.min(columnRect.bottom, window.innerHeight - 10);
 
-      return {
-        x: visibleLeft + (visibleRight - visibleLeft) / 2,
-        y: visibleTop + Math.min(80, (visibleBottom - visibleTop) / 2),
-      };
-    }, state);
+        // Prefer a point outside the auto-scroll band so the board stops moving
+        // while the drop is being made. At the end of the board that band cannot
+        // be avoided, and there the board is already at its scroll limit.
+        const safeLeft = Math.max(columnRect.left, boardRect.left + 95, 10);
+        const safeRight = Math.min(columnRect.right, boardRect.right - 95, window.innerWidth - 10);
+        const visibleLeft = safeLeft < safeRight ? safeLeft : Math.max(columnRect.left, 10);
+        const visibleRight = safeLeft < safeRight ? safeRight : Math.min(columnRect.right, window.innerWidth - 10);
 
-    if (!dropPoint) throw new Error(`destination column ${state} is not reachable`);
+        if (visibleTop >= visibleBottom || visibleLeft >= visibleRight) return null;
 
-    await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 25 });
+        return {
+          x: visibleLeft + (visibleRight - visibleLeft) / 2,
+          y: visibleTop + Math.min(80, (visibleBottom - visibleTop) / 2),
+        };
+      }, state);
+
+      if (!dropPoint) break;
+
+      await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 20 });
+      landedState = await page.evaluate(({ x, y }) => {
+        const element = document.elementFromPoint(x, y);
+        return element?.closest('[data-testid="kanban-column"]')?.getAttribute('data-state') ?? null;
+      }, dropPoint);
+    }
+
+    if (landedState !== state) {
+      throw new Error(`destination column ${state} never ended up under the pointer (last hit: ${landedState})`);
+    }
+
     await page.mouse.up();
   }
 
@@ -580,6 +607,351 @@ test.describe.serial('Backlog drag and drop after the layout change', () => {
     expect(response.ok()).toBeTruthy();
     const task = (await response.json()) as { status: string };
     expect(task.status).toBe('BLOCKED');
+  });
+
+  test('a drop onto a column that only the auto-scroll makes reachable still lands', async ({ page }) => {
+    if ((page.viewportSize()?.width ?? 0) < 768) return;
+
+    await openBacklog(page);
+
+    const initial = await boardState(page);
+    if (initial.maxScroll <= 0) return;
+
+    const card = page
+      .locator('[data-testid="kanban-column"][data-state="IN_PROGRESS"] [data-testid="task-card"]')
+      .first();
+    const taskId = await card.getAttribute('data-id');
+    expect(taskId).toBeTruthy();
+
+    // FAILED is the last column: with a 1136px board viewport it starts off screen,
+    // so the drop has to be re-aimed after the board moved.
+    await dragCard(page, card, 'FAILED');
+
+    await expect(
+      page.locator(
+        `[data-testid="kanban-column"][data-state="FAILED"] [data-testid="task-card"][data-id="${taskId}"]`,
+      ).first(),
+    ).toBeVisible({ timeout: 10_000 });
+
+    const response = await page.request.get(`${FIXTURE_API}/api/tasks/${taskId}`);
+    expect(response.ok()).toBeTruthy();
+    const task = (await response.json()) as { status: string };
+    expect(task.status).toBe('FAILED');
+  });
+});
+
+/**
+ * Phase 2H: the status strip and the drag auto-scroll.
+ *
+ * The board is wider than the window at desktop and laptop widths, so both
+ * features exist to reach columns that are off screen: the strip moves the
+ * board's own scroll position, and dragging a card into the edge band scrolls the
+ * board while the pointer is there. Every assertion below is measured from the
+ * DOM so it cannot pass on a coincidence.
+ */
+async function boardState(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const board = document.getElementById('kanban-board')!;
+    const rect = board.getBoundingClientRect();
+    const main = document.querySelector('main');
+
+    return {
+      scrollLeft: board.scrollLeft,
+      scrollWidth: board.scrollWidth,
+      clientWidth: board.clientWidth,
+      maxScroll: board.scrollWidth - board.clientWidth,
+      autoScroll: board.getAttribute('data-auto-scroll'),
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      overscrollBehaviorX: getComputedStyle(board).overscrollBehaviorX,
+      mainScrollLeft: main ? main.scrollLeft : 0,
+      pageScrollTop: document.scrollingElement ? document.scrollingElement.scrollTop : 0,
+      pageScrollLeft: document.scrollingElement ? document.scrollingElement.scrollLeft : 0,
+    };
+  });
+}
+
+/** The column states that are fully inside the board viewport right now. */
+async function fullyVisibleColumns(page: import('@playwright/test').Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const board = document.getElementById('kanban-board')!;
+    const boardRect = board.getBoundingClientRect();
+
+    return Array.from(board.querySelectorAll('[data-testid="kanban-column"]'))
+      .filter((column) => {
+        const rect = column.getBoundingClientRect();
+        return (
+          rect.left >= boardRect.left - 1 &&
+          rect.right <= boardRect.right + 1 &&
+          rect.left < window.innerWidth &&
+          rect.right > 0
+        );
+      })
+      .map((column) => column.getAttribute('data-state')!);
+  });
+}
+
+/** Scroll the board to a known position without relying on the drag machinery. */
+async function setBoardScroll(page: import('@playwright/test').Page, scrollLeft: number): Promise<void> {
+  await page.evaluate((value) => {
+    const board = document.getElementById('kanban-board')!;
+    board.scrollLeft = value;
+  }, scrollLeft);
+  // The strip sync is throttled through requestAnimationFrame.
+  await page.waitForTimeout(300);
+}
+
+async function activeNavState(page: import('@playwright/test').Page): Promise<string | null> {
+  const item = page.locator('[data-testid="kanban-nav-item"][aria-current="true"]');
+  if ((await item.count()) === 0) return null;
+  return item.getAttribute('data-state');
+}
+
+test.describe.serial('Kanban status strip', () => {
+  test('the strip lists every status column with the count its column holds', async ({ page }) => {
+    await openBacklog(page);
+
+    const items = page.locator('[data-testid="kanban-nav-item"]');
+    await expect(items).toHaveCount(STATES.length);
+
+    for (const state of STATES) {
+      const navCount = await page
+        .locator(`[data-testid="kanban-nav-item"][data-state="${state}"] .kanban-nav__count`)
+        .textContent();
+      const badge = await page
+        .locator(`[data-testid="kanban-column"][data-state="${state}"] [data-testid="kanban-column-count"]`)
+        .textContent();
+      expect(Number(navCount)).toBe(Number(badge));
+    }
+  });
+
+  test('the strip reaches a column that is off screen', async ({ page }) => {
+    await openBacklog(page);
+
+    const lastState = STATES[STATES.length - 1];
+    const before = await boardState(page);
+    const target = page.locator(`[data-testid="kanban-column"][data-state="${lastState}"]`);
+
+    await page.locator(`[data-testid="kanban-nav-item"][data-state="${lastState}"]`).click();
+
+    if (before.maxScroll > 0) {
+      // The board must have moved by itself; nothing else scrolled it.
+      const after = await boardState(page);
+      expect(after.scrollLeft).toBeGreaterThan(before.scrollLeft);
+    }
+
+    await expect(target).toBeVisible();
+    await page.waitForFunction(
+      (state) => {
+        const column = document.querySelector(`[data-testid="kanban-column"][data-state="${state}"]`);
+        if (!column) return false;
+        const rect = column.getBoundingClientRect();
+        return rect.left < window.innerWidth && rect.right > 0 && rect.top < window.innerHeight && rect.bottom > 0;
+      },
+      lastState,
+      { timeout: 10_000 },
+    );
+
+    // The strip marks the column it navigated to.
+    await expect(
+      page.locator(`[data-testid="kanban-nav-item"][data-state="${lastState}"][aria-current="true"]`),
+    ).toBeVisible();
+  });
+
+  test('the strip highlight follows the board scroll position', async ({ page }) => {
+    await openBacklog(page);
+
+    if ((page.viewportSize()?.width ?? 0) < 768) return;
+
+    const state = await boardState(page);
+    if (state.maxScroll <= 0) return;
+
+    // Scroll to the end of the board. The strip must agree with what is visible.
+    await setBoardScroll(page, state.maxScroll);
+    const atEnd = await activeNavState(page);
+    expect(atEnd).not.toBeNull();
+    expect(await fullyVisibleColumns(page)).toContain(atEnd!);
+
+    // Back to the start: the highlight moves with the board, and the column that
+    // is no longer visible is no longer the active one.
+    await setBoardScroll(page, 0);
+    const atStart = await activeNavState(page);
+    expect(atStart).toBe(STATES[0]);
+    expect(atStart).not.toBe(atEnd);
+  });
+
+  test('the strip does not turn the board into a second scroll region', async ({ page }) => {
+    await openBacklog(page);
+
+    const state = await boardState(page);
+    // Chain-scrolling out of the board into the page is what makes a drag scroll
+    // the whole window instead of the columns.
+    expect(state.overscrollBehaviorX).toBe('none');
+  });
+
+  test('the strip stays reachable while the page scrolls past the board scrollbar', async ({ page }) => {
+    await openBacklog(page);
+
+    // A crowded column makes the board taller than the window, so its horizontal
+    // scrollbar is far below the fold. The strip has to stay in view regardless.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(300);
+
+    const nav = await page.getByTestId('kanban-nav').boundingBox();
+    const viewport = page.viewportSize()!;
+    expect(nav).not.toBeNull();
+    expect(nav!.y).toBeGreaterThanOrEqual(0);
+    expect(nav!.y).toBeLessThan(viewport!.height);
+
+    // Still usable from there: clicking a status moves what the user is looking at.
+    const before = await boardState(page);
+    await page.locator('[data-testid="kanban-nav-item"][data-state="FAILED"]').click();
+
+    if (before.maxScroll > 0) {
+      // The board's own scrollbar is below the fold, so the strip is the only way
+      // to reach the last column from here.
+      const after = await boardState(page);
+      expect(after.scrollLeft).toBeGreaterThan(0);
+    }
+
+    await expect(
+      page.locator('[data-testid="kanban-nav-item"][data-state="FAILED"][aria-current="true"]'),
+    ).toBeVisible();
+    await page.waitForFunction(
+      () => {
+        const column = document.querySelector('[data-testid="kanban-column"][data-state="FAILED"]');
+        if (!column) return false;
+        const rect = column.getBoundingClientRect();
+        return rect.top < window.innerHeight && rect.bottom > 0;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+  });
+});
+
+test.describe.serial('Kanban drag auto-scroll', () => {
+  /**
+   * Start a drag on a visible card of the given column and push the pointer into
+   * an edge band of the board.
+   */
+  async function grabAndPushToEdge(
+    page: import('@playwright/test').Page,
+    columnState: string,
+    edge: 'left' | 'right',
+  ): Promise<{ before: ReturnType<typeof boardState>; pointer: { x: number; y: number } }> {
+    const card = page
+      .locator(`[data-testid="kanban-column"][data-state="${columnState}"] [data-testid="task-card"]`)
+      .first();
+    await card.scrollIntoViewIfNeeded();
+    const source = await card.boundingBox();
+    if (!source) throw new Error('drag source is not rendered');
+
+    const before = await boardState(page);
+
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+
+    const board = await boardState(page);
+    const pointer = {
+      x: edge === 'right' ? board.right - 40 : board.left + 40,
+      // Stay inside the visible part of the board, below the card that was grabbed.
+      y: Math.min(source.y + 40, board.bottom - 20, (page.viewportSize()?.height ?? 0) - 20),
+    };
+
+    // Chromium reports the dragged pointer position through `dragover` with a
+    // lag of a few mouse steps, so a single move can stop short of the band.
+    // Jiggling keeps the stream running until the board registers the edge.
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      await page.mouse.move(pointer.x, pointer.y + (attempt % 2 === 0 ? 2 : -2), { steps: 3 });
+      const active = await page.evaluate(() => document.getElementById('kanban-board')?.getAttribute('data-auto-scroll'));
+      if (active === edge) return { before, pointer };
+    }
+
+    return { before, pointer };
+  }
+
+  test('dragging a card into the right edge band scrolls the board sideways', async ({ page }) => {
+    if ((page.viewportSize()?.width ?? 0) < 768) return;
+
+    await openBacklog(page);
+    const initial = await boardState(page);
+    if (initial.maxScroll <= 0) return;
+
+    const { before } = await grabAndPushToEdge(page, 'DISCOVERED', 'right');
+
+    // The band is active and the board actually moved.
+    await page.waitForFunction(
+      (startLeft) => {
+        const board = document.getElementById('kanban-board');
+        return board?.getAttribute('data-auto-scroll') === 'right' && board.scrollLeft > startLeft + 30;
+      },
+      before.scrollLeft,
+      { timeout: 5000 },
+    );
+
+    const scrolled = await boardState(page);
+    expect(scrolled.scrollLeft).toBeGreaterThan(before.scrollLeft);
+    expect(scrolled.scrollLeft).toBeLessThanOrEqual(scrolled.maxScroll);
+
+    // The page itself must not move: only the board scrolls.
+    expect(scrolled.pageScrollLeft).toBe(before.pageScrollLeft);
+    expect(scrolled.pageScrollTop).toBe(before.pageScrollTop);
+    expect(scrolled.mainScrollLeft).toBe(0);
+
+    // Pull the pointer out of the band: the loop stops and the board stays put.
+    await page.mouse.move(scrolled.left + scrolled.clientWidth / 2, scrolled.top + 120, { steps: 10 });
+    await page.waitForFunction(
+      () => !document.getElementById('kanban-board')?.hasAttribute('data-auto-scroll'),
+      undefined,
+      { timeout: 5000 },
+    );
+
+    const stopped = await boardState(page);
+    await page.waitForTimeout(400);
+    const settled = await boardState(page);
+    expect(settled.scrollLeft).toBe(stopped.scrollLeft);
+
+    await page.mouse.up();
+
+    const afterRelease = await boardState(page);
+    expect(afterRelease.autoScroll).toBeNull();
+    await page.waitForTimeout(400);
+    expect((await boardState(page)).scrollLeft).toBe(afterRelease.scrollLeft);
+  });
+
+  test('dragging a card into the left edge band scrolls the board back', async ({ page }) => {
+    if ((page.viewportSize()?.width ?? 0) < 768) return;
+
+    await openBacklog(page);
+    const initial = await boardState(page);
+    if (initial.maxScroll <= 0) return;
+
+    // Start from the far right so there is room to scroll back left.
+    await setBoardScroll(page, initial.maxScroll);
+
+    // Pick a column that is on screen at that scroll position.
+    const visible = await fullyVisibleColumns(page);
+    const columnState = visible[0] ?? 'DISCOVERED';
+    const { before } = await grabAndPushToEdge(page, columnState, 'left');
+
+    await page.waitForFunction(
+      (startLeft) => {
+        const board = document.getElementById('kanban-board');
+        return board?.getAttribute('data-auto-scroll') === 'left' && board.scrollLeft < startLeft - 30;
+      },
+      before.scrollLeft,
+      { timeout: 5000 },
+    );
+
+    const scrolled = await boardState(page);
+    expect(scrolled.scrollLeft).toBeLessThan(before.scrollLeft);
+    expect(scrolled.scrollLeft).toBeGreaterThanOrEqual(0);
+
+    await page.mouse.up();
+    expect((await boardState(page)).autoScroll).toBeNull();
   });
 });
 

@@ -11,6 +11,8 @@
   display: grid;
   grid-template-columns: 1fr;
   gap: 16px;
+  /* Dragging a card near an edge must not chain into the page's own scroll. */
+  overscroll-behavior-x: none;
 }
 
 .kanban-column {
@@ -24,6 +26,8 @@
     flex-wrap: nowrap;
     gap: 16px;
     overflow-x: auto;
+    /* Dragging near an edge must not chain into the page's own scroll. */
+    overscroll-behavior-x: none;
     padding-bottom: 8px;
   }
 
@@ -31,4 +35,50 @@
     flex: 0 0 260px;
     min-width: 260px;
   }
+}
+
+/* Sticky status strip. The board's horizontal scrollbar is at the bottom of a
+   tall board, so the strip is the way to reach a column that is currently off
+   screen: it stays in view while the page scrolls vertically and moving the
+   board itself keeps the strip and the board in sync. */
+.kanban-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  background: hsl(var(--background));
+}
+
+.kanban-nav__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  background: hsl(var(--muted) / 0.4);
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+
+.kanban-nav__item:hover {
+  background: hsl(var(--accent) / 0.5);
+  color: hsl(var(--foreground));
+}
+
+.kanban-nav__item--active {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.12);
+  color: hsl(var(--primary));
+}
+
+.kanban-nav__count {
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
 }
