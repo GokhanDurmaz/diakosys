@@ -266,7 +266,9 @@ test.describe('Diakosys Frontend - Main Acceptance Tests', () => {
     await expect(healthCard.getByRole('heading', { name: 'System Degraded' })).toBeVisible();
     await expect(healthCard.getByText('Disconnected', { exact: true })).toBeVisible();
     await expect(healthCard.getByText('2', { exact: true })).toBeVisible();
-    await expect(healthCard.getByText('N/A', { exact: true })).toBeVisible();
+    // The backend does not report uptime, so the card's third metric is the time
+    // the health check was last read.
+    await expect(healthCard.getByText('Last health check', { exact: true })).toBeVisible();
   });
 
   test('should have proper button states and interactions', async ({ page }) => {
