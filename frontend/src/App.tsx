@@ -1,4 +1,21 @@
-import { useEffect, useState } from 'react';import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';import { Sidebar } from './components/layout/sidebar';import { Header } from './components/layout/header';import { Toaster } from './components/ui/toaster';import { OverviewPage } from './pages/Overview';import { BacklogPage } from './pages/Backlog';import { WorkflowPage } from './pages/Workflow';import { ExecutionsPage } from './pages/Executions';import { AgentsPage } from './pages/Agents';import { AnalyticsPage } from './pages/Analytics';import { EventsPage } from './pages/Events';import { SettingsPage } from './pages/Settings';function useIsMobile() {
+import { useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
+import { Sidebar } from './components/layout/sidebar';
+import { Header } from './components/layout/header';
+import { Toaster } from './components/ui/toaster';
+import { OverviewPage } from './pages/Overview';
+import { BacklogPage } from './pages/Backlog';
+import { WorkflowPage } from './pages/Workflow';
+import { ExecutionsPage } from './pages/Executions';
+import { ExecutionDetailPage } from './pages/ExecutionDetailPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { AgentsPage } from './pages/Agents';
+import { AnalyticsPage } from './pages/Analytics';
+import { EventsPage } from './pages/Events';
+import { SettingsPage } from './pages/Settings';
+import { NAV_ITEMS } from './navigation/routes';
+
+function useIsMobile() {
   const [isMobile, setIsMobile] = useState(() =>
     window.matchMedia('(max-width: 1023px)').matches,
   );
@@ -13,27 +30,16 @@ import { useEffect, useState } from 'react';import { BrowserRouter, Routes, Rout
   return isMobile;
 }
 
-const mobileNavigation = [
-  { title: 'Overview', href: '/overview' },
-  { title: 'Backlog', href: '/backlog' },
-  { title: 'Workflow', href: '/workflow' },
-  { title: 'Executions', href: '/executions' },
-  { title: 'Agents', href: '/agents' },
-  { title: 'Analytics', href: '/analytics' },
-  { title: 'Events', href: '/events' },
-  { title: 'Settings', href: '/settings' },
-];
-
 function MobileNav() {
   return (
     <nav
       aria-label="Mobile navigation"
       className="flex gap-1 overflow-x-auto border-b bg-background px-2 py-1.5"
     >
-      {mobileNavigation.map((item) => (
+      {NAV_ITEMS.map((item) => (
         <Link
-          key={item.href}
-          to={item.href}
+          key={item.path}
+          to={item.path}
           className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground"
         >
           {item.title}
@@ -88,4 +94,26 @@ function Layout({ children }: { children: React.ReactNode }) {
       <Toaster />
     </div>
   );
-}export default function App() {  return (    <BrowserRouter>      <Layout>        <Routes>          <Route path="/" element={<Navigate to="/overview" replace />} />          <Route path="/overview" element={<OverviewPage />} />          <Route path="/backlog" element={<BacklogPage />} />          <Route path="/workflow" element={<WorkflowPage />} />          <Route path="/executions" element={<ExecutionsPage />} />          <Route path="/agents" element={<AgentsPage />} />          <Route path="/analytics" element={<AnalyticsPage />} />          <Route path="/events" element={<EventsPage />} />          <Route path="/settings" element={<SettingsPage />} />        </Routes>      </Layout>    </BrowserRouter>  );}
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Layout>
+        <Routes>
+          <Route path="/" element={<Navigate to="/overview" replace />} />
+          <Route path="/overview" element={<OverviewPage />} />
+          <Route path="/backlog" element={<BacklogPage />} />
+          <Route path="/workflow" element={<WorkflowPage />} />
+          <Route path="/executions" element={<ExecutionsPage />} />
+          <Route path="/executions/:executionId" element={<ExecutionDetailPage />} />
+          <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Layout>
+    </BrowserRouter>
+  );
+}
