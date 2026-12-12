@@ -15,6 +15,8 @@ import type {
   AgentPerformanceAnalytics,
   EventSearchResult,
   EventLogEntry,
+  NotificationList,
+  NotificationMarkReadResult,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
@@ -158,6 +160,22 @@ export const api = {
     delete: (id: string) =>
       request<void>(`/tasks/${encodeURIComponent(id)}`, {
         method: 'DELETE',
+      }),
+  },
+
+  /**
+   * Notification read state. The panel is a view over the persisted event rows,
+   * so the unread count always comes from the server rather than from client
+   * memory, and "mark all read" is a single transactional write.
+   */
+  notifications: {
+    list: (params: { limit?: number; offset?: number } = {}) =>
+      request<NotificationList>('/notifications', { params }),
+
+    markRead: () =>
+      request<NotificationMarkReadResult>('/notifications/mark-read', {
+        method: 'POST',
+        body: JSON.stringify({}),
       }),
   },
 

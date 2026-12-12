@@ -54,7 +54,12 @@ class LiveEventProvider {
   private ensureConnection(): void {
     if (this.eventSource) return;
 
-    const eventSource = new EventSource('/api/events');
+    // `live=1` skips the historical replay on the first connection. The header's
+    // notification panel already loads its history from GET /api/notifications,
+    // which carries the persisted read state; replaying the whole event log into
+    // the panel would re-add rows that were already marked read. Reconnects still
+    // replay from Last-Event-ID, and those events are deduplicated by id below.
+    const eventSource = new EventSource('/api/events?live=1');
     this.eventSource = eventSource;
 
     eventSource.onopen = () => {

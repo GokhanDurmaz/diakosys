@@ -21,6 +21,36 @@ export interface Task {
   events?: TaskHistoryEvent[];
 }
 
+/**
+ * One notification is a persisted event row. `readAt` is null while the event is
+ * unread; the backend sets it when the header panel marks everything read.
+ */
+export interface NotificationRecord {
+  id: string;
+  timestamp: number;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: Record<string, unknown>;
+  readAt: number | null;
+  unread: boolean;
+}
+
+export interface NotificationList {
+  items: NotificationRecord[];
+  total: number;
+  unread: number;
+  limit: number;
+  offset: number;
+}
+
+export interface NotificationMarkReadResult {
+  marked: number;
+  readAt: number;
+  unread: number;
+  total: number;
+}
+
 export type TaskState =
   | 'DISCOVERED'
   | 'BACKLOG'

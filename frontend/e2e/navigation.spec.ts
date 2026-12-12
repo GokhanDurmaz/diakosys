@@ -189,3 +189,193 @@ test.describe.serial('Global notifications', () => {
     await expect(page.getByTestId('notifications-count')).toHaveCount(0);
   });
 });
+
+/**
+ * Phase 2H: consistent dismissal of the header popovers.
+ *
+ * Search, notifications and theme all share one dismissal rule: a click
+ * anywhere outside the open panel closes it, Escape closes it, and opening one
+ * panel closes the other so two overlays never compete for the same space.
+ */
+test.describe.serial('Header popover dismissal', () => {
+  async function openNotifications(page: Page) {
+    await waitForHeader(page);
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notifications-panel')).toBeVisible();
+  }
+
+  /**
+   * A header element that is not part of any panel: clicking it is an outside
+   * click for the open popover but does not navigate or trigger anything else.
+   */
+  async function clickOutside(page: Page): Promise<void> {
+    await page.getByTestId('connection-status').click();
+  }
+
+  test('a click outside the notifications panel closes it', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+    await openNotifications(page);
+
+    await clickOutside(page);
+    await expect(page.getByTestId('notifications-panel')).toHaveCount(0);
+  });
+
+  test('Escape closes the notifications panel', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+    await openNotifications(page);
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('notifications-panel')).toHaveCount(0);
+  });
+
+  test('the notifications trigger closes the panel when clicked again', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+    await openNotifications(page);
+
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notifications-panel')).toHaveCount(0);
+  });
+
+  test('a click outside the theme panel and Escape both close it', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+    await waitForHeader(page);
+
+    await page.getByTestId('theme-trigger').click();
+    await expect(page.getByTestId('theme-panel')).toBeVisible();
+
+    await clickOutside(page);
+    await expect(page.getByTestId('theme-panel')).toHaveCount(0);
+
+    await page.getByTestId('theme-trigger').click();
+    await expect(page.getByTestId('theme-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('theme-panel')).toHaveCount(0);
+  });
+
+  test('opening one header panel closes the other', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+
+    const searchInput = await openSearch(page);
+    await page.getByTestId('theme-trigger').click();
+    await expect(page.getByTestId('theme-panel')).toBeVisible();
+    await expect(searchInput).toHaveCount(0);
+
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notifications-panel')).toBeVisible();
+    await expect(page.getByTestId('theme-panel')).toHaveCount(0);
+  });
+
+  test('Escape closes the search panel from the keyboard', async ({ page }) => {
+    await useFixtureApi(page);
+    await page.goto('/overview');
+
+    const input = await openSearch(page);
+    await input.fill('Phase 2F task 12');
+    await expect(page.getByTestId('search-results')).toBeVisible({ timeout: 10_000 });
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('search-results')).toHaveCount(0);
+    await expect(input).toHaveCount(0);
+  });
+});
+
+/**
+ * Phase 2H: notification read state is a column on the persisted event rows, so
+ * "mark all read" survives a reload and an SSE reconnect, and only events
+ * published afterwards come back as unread.
+ */
+test.describe.serial('Notification read state persistence', () => {
+  test('mark all read is stored server side and a reload keeps the badge clear', async ({ page }) => {
+    const base = await useFixtureApi(page);
+
+    const notificationRequests: string[] = [];
+    await page.route('http://localhost:5173/api/notifications*', (route) => {
+      const url = new URL(route.request().url());
+      notificationRequests.push(`${url.pathname}${url.search}`);
+      route.continue({ url: `${base}${url.pathname}${url.search}` });
+    });
+
+    await page.goto('/overview');
+    await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'connected', { timeout: 20_000 });
+
+    const created = await page.request.post(`${base}/api/tasks`, { data: { title: 'Read state persistence probe' } });
+    expect(created.ok()).toBeTruthy();
+
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notification-item').first()).toContainText('Read state persistence probe', { timeout: 15_000 });
+    await expect(page.getByTestId('notifications-count')).toBeVisible();
+
+    await page.getByTestId('notifications-mark-read').click();
+    await expect(page.getByTestId('notifications-count')).toHaveCount(0);
+
+    // The read state lives in the store, not in the browser.
+    const persisted = (await (await page.request.get(`${base}/api/notifications?limit=50`)).json()) as {
+      unread: number;
+      items: { readAt: number | null }[];
+    };
+    expect(persisted.unread).toBe(0);
+    expect(persisted.items.length).toBeGreaterThan(0);
+    expect(persisted.items.every((item) => item.readAt !== null)).toBe(true);
+
+    await page.reload();
+    await waitForHeader(page);
+    await expect(page.getByTestId('notifications-count')).toHaveCount(0);
+
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notifications-panel')).toBeVisible();
+    await expect(page.getByTestId('notifications-mark-read')).toHaveCount(0);
+    expect(await page.locator('[data-testid="notification-item"][data-unread="true"]').count()).toBe(0);
+
+    // The panel is rebuilt from the persisted list on every page load.
+    expect(notificationRequests.some((path) => path.startsWith('/api/notifications'))).toBe(true);
+  });
+
+  test('an event published after the mark-all-read transaction is unread again', async ({ page }) => {
+    const base = await useFixtureApi(page);
+
+    const marked = await page.request.post(`${base}/api/notifications/mark-read`, { data: {} });
+    expect(marked.ok()).toBeTruthy();
+    const markResult = (await marked.json()) as { unread: number };
+    expect(markResult.unread).toBe(0);
+
+    await page.goto('/overview');
+    await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'connected', { timeout: 20_000 });
+    await expect(page.getByTestId('notifications-count')).toHaveCount(0);
+
+    const created = await page.request.post(`${base}/api/tasks`, { data: { title: 'Published after read probe' } });
+    expect(created.ok()).toBeTruthy();
+
+    await page.getByTestId('notifications-button').click();
+    await expect(page.getByTestId('notification-item').first()).toContainText('Published after read probe', { timeout: 15_000 });
+    await expect(page.getByTestId('notifications-count')).toBeVisible();
+    await expect(page.locator('[data-testid="notification-item"][data-unread="true"]').first()).toBeVisible();
+
+    // Nothing that was read before turns unread again.
+    const readRows = await page.locator('[data-testid="notification-item"][data-unread="false"]').count();
+    expect(readRows).toBeGreaterThan(0);
+  });
+
+  test('the live stream skips the historical replay so read events are not re-added', async ({ page }) => {
+    const base = await useFixtureApi(page);
+
+    const streamRequests: string[] = [];
+    await page.route('http://localhost:5173/api/events*', (route) => {
+      streamRequests.push(route.request().url());
+      const url = new URL(route.request().url());
+      route.continue({ url: `${base}${url.pathname}${url.search}` });
+    });
+
+    await page.goto('/overview');
+    await expect(page.getByTestId('connection-status')).toHaveAttribute('data-status', 'connected', { timeout: 20_000 });
+
+    expect(streamRequests.length).toBeGreaterThan(0);
+    for (const url of streamRequests) {
+      expect(new URL(url).searchParams.get('live')).toBe('1');
+    }
+  });
+});
