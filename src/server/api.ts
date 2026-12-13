@@ -857,9 +857,25 @@ export async function createApiServer(
         });
       }
 
-      // Delete task and its events
+      // Delete task and its events. The row is gone from the store, but every
+      // connected client still has the card on the board, so the deletion has to
+      // reach the live stream the way a creation or a transition does.
       db.prepare("DELETE FROM task_events WHERE task_id = ?").run(id);
       db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+
+      eventBus.publish({
+        id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+        timestamp: Date.now(),
+        eventType: "task.deleted",
+        aggregateType: "task",
+        aggregateId: id,
+        payload: {
+          title: task.title,
+          previousState: task.status,
+          deletedAt: Date.now(),
+        },
+        schemaVersion: 1,
+      });
 
       return reply.status(204).send();
     } catch (err) {
