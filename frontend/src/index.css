@@ -18,6 +18,14 @@
 .kanban-column {
   display: flex;
   flex-direction: column;
+  /* A `1fr` grid track can never be narrower than the min-content width of its
+     items, and every task title is `truncate` (white-space: nowrap), so on the
+     stacked mobile board a column would grow to the width of the longest title
+     and push the board past its own container. `min-width: 0` lets the track
+     shrink to the board width; the title is then clipped by its own overflow,
+     exactly as `truncate` intends. The 768px query below still pins desktop
+     columns at 260px, so the desktop row is unchanged. */
+  min-width: 0;
 }
 
 @media (min-width: 768px) {
