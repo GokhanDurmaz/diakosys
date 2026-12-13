@@ -1,107 +1,74 @@
-# Work Checkpoint — Phase 2H drag auto-scroll, status strip, popover dismissal, persisted notification read state
+# Work Checkpoint — post-merge workstreams 3 and 4
 
-**Date:** December 12, 2026
-**Status:** COMPLETE — Phase 2H implemented and verified; commits pending staging.
-HEAD before this phase: `b1fd453` (= `origin/main`). Phase 2G commits: `746a62d`, `e7aa48f`, `6ed0f14`, `d69ef50`, `b1fd453`.
+**Date:** December 13, 2026
+**Status:** Workstream 3 merged. Workstream 4 (artifact classification) audited; the artifact-hygiene PR is in progress.
+
+`origin/main` tip: `e5badd8` (squash merge of PR #16, workstream 3). Workstream 3 branch `chore/static-analysis-ci` (commits `ecf4f0f`, `cd85088`, `2bc9e43`, `59c9b11`, `a513f89`), Issue #15, PR https://github.com/GokhanDurmaz/diakosys/pull/16.
 
 ## Objective
-Phase 2H: (1) the kanban board auto-scrolls horizontally while a card is dragged
-into an edge band, (2) a sticky status strip makes every column reachable without
-the board's bottom scrollbar and stays in sync with board scroll, (3) the header
-search/theme/notifications popovers all close on outside click and Escape, and
-(4) notification read state is persisted on the event rows so a refresh or SSE
-reconnect cannot resurrect a read notification.
 
-## Confirmed findings (implementation)
+Four ordered workstreams, one Issue + one PR each, PR merged before the next workstream starts, each PR under 2,000 changed code lines:
 
-### Notification read state (backend)
-- `src/notifications.ts` (new): `listNotifications(db, limit, offset)` (most recent
-  first by `sequence DESC`), `countUnreadNotifications`, `markAllNotificationsRead`
-  (one `withWriteTx` BEGIN IMMEDIATE transaction, idempotent). `NOTIFICATION_DEFAULT_LIMIT = 20`,
-  `NOTIFICATION_MAX_LIMIT = 100`.
-- Migration 12 `add-notification-read-state` in `src/db.ts`: adds `read_at INTEGER`
-  to `sse_events` when missing plus `idx_sse_events_read_at`. `ensureEventsTable` in
-  `src/event-storage.ts` now defines `read_at` in the base schema and adds it to
-  databases that predate the migration.
-- Endpoints in `src/server/api.ts`: `GET /api/notifications`
-  (`{items,total,unread,limit,offset}`, 400 on bad limit/offset) and
-  `POST /api/notifications/mark-read` (400 on non-object body or bad `readAt`).
-- Note: `withWriteTx(db, fn)` opens the transaction on the *same* connection — the
-  callback receives only `tx.now()`, so statements must be prepared on `db`.
+1. Dynamic breadcrumbs (done: Issue #5, PR #6, `ae7a7cc`).
+2. Disposition of all 30 legacy Playwright failures (done: Issues #7/#9/#11/#13, PRs #8/#10/#12/#14).
+3. Real static analysis + CI enforcement (Issue #15, PR #16).
+4. Classify build artifacts and finalize this checkpoint.
 
-### Notification lifecycle (frontend)
-- `frontend/src/api/client.ts` gained `api.notifications.list({limit,offset})` and
-  `api.notifications.markRead()`; types in `frontend/src/api/types.ts`
-  (`NotificationRecord`, `NotificationList`, `NotificationMarkReadResult`).
-- `frontend/src/components/layout/header.tsx`: the panel loads persisted rows on
-  mount, live SSE events are added only if their id is unknown, "Mark all read"
-  clears the badge only after the POST succeeds and then re-reads the server count,
-  and errors are surfaced in `notifications-error`.
-- `frontend/src/api/live-events.ts` now connects to `/api/events?live=1` so the
-  initial connection does not replay history into the panel. Consumers (header,
-  ConnectionStatus, Backlog) still receive live events.
+## Confirmed findings (workstream 3)
 
-### Shared popover dismissal
-- `frontend/src/components/layout/popover-registry.ts` (new): one module-level
-  registry, one document `click` + `keydown` listener pair attached only while at
-  least one panel is open. `useGlobalPopover(id, {open, setOpen, rootRef, triggerRef})`;
-  root wraps trigger + panel; opening one panel closes the others; Escape closes the
-  last opened panel and returns focus to its trigger.
-- Applied to search, theme and notifications in `header.tsx` (Cmd/Ctrl+K still opens).
+- No linter and no CI workflow existed; `tsc --noEmit` was the only automated check.
+- First type-checked ESLint run: 2,092 backend findings, 150 frontend findings. After `--fix` plus manual work: 0 errors.
+- `tsconfig.json` now includes `scripts/**`; that exposed 7 real type errors in `scripts/seed-phase2f-e2e.ts` (fixed by pairing durations with notes and guarding the fixture length).
+- Semantic defects found and fixed by lint, not style:
+  - `src/runner.ts`, `src/verify.ts`: `setInterval(async () => ...)` and `await adapter.activeSessionId()` (sync method).
+  - `src/cli.ts`: `retryTask(...)` unawaited; `await acquireCoordinator(...)` on a sync function; `finally { throw err }` hid the real run error.
+  - `src/defaults.ts`: endpoint read in an unawaited async IIFE, so the first call always returned the fallback.
+  - `src/workflow.ts`: `discoverAvailableAgents` never awaited `resolveConfig` and always returned `success: false`.
+  - Dead code removed: `mapAgentInfo`, `mapV1Agent` (agent-catalog), `findCoveredBehaviour`, `valuePresent`, `PROTOCOL_ENV*`, three interfaces in `src/server/api.ts`, several unused test helpers.
+- Rules kept as warnings (documented debt): `no-unsafe-*`, `no-base-to-string`, `restrict-template-expressions`, `prefer-nullish-coalescing`, `prefer-optional-chain`, `require-await`, and `no-floating-promises` in `tests/**` (746 sites). Follow-up: issue #18.
+- Only `frontend/e2e/kanban-sse.spec.ts` needs a live backend; every other suite either seeds its own fixture DB or mocks `/api` with `page.route`.
+- CI architecture (`origin/main`): four jobs — Repository hygiene, Backend lint/typecheck/tests, Frontend lint/typecheck/build, Playwright e2e (two Chromium projects against a seeded API on port 3001 with `.ci-e2e.db`). The WebKit `mobile` project is not run in CI because of the layout bug in issue #17; the live OpenCode catalog suite in `frontend/e2e/agents.spec.ts` skips itself when no `opencode` binary is on PATH.
 
-### Kanban status strip + drag auto-scroll (`frontend/src/pages/Backlog.tsx`)
-- `AUTO_SCROLL_EDGE = 90`, `AUTO_SCROLL_MIN_SPEED = 140`, `AUTO_SCROLL_MAX_SPEED = 620` px/s,
-  linear with pointer depth into the band. Driven by the existing HTML5
-  `dragover` stream (no second drag system), one rAF loop, frame-time based delta,
-  clamped to `[0, scrollWidth - clientWidth]`. Stops on out-of-zone pointer, `drop`,
-  `dragend`, and page unmount. `data-auto-scroll="left|right"` marks the active band.
-- `<nav data-testid="kanban-nav">` is `position: sticky; top: 0` and lists every
-  `BOARD_STATES` status with its live count (`kanban-nav__count`).
-- `focusColumn(state)` moves the board's own `scrollLeft` (or `scrollIntoView` under
-  768px), so the strip and the board never hold two different scroll positions.
-- `syncActiveColumn()` active rule: the strip-navigated column while it is still
-  fully visible → otherwise the first fully visible column → otherwise the widest
-  visible slice. Axis-aware (horizontal board vs. stacked mobile columns).
-- `.kanban-board` has `overscroll-behavior-x: none` at all widths.
+## Verification results
 
-## Test evidence
-- Backend: `node --test tests/api.test.ts tests/state.test.ts tests/persistence.test.ts` → 65 passed.
-  New notification cases: unread exposure, mark-read persistence (verified with a second
-  `DatabaseSync` connection), idempotent repeat, new event stays unread, SSE replay does not
-  change read state, invalid pagination/body → 400.
-  Migration cases updated for v12 (max version 12, `add-notification-read-state` recorded,
-  `read_at` added to a pre-existing table without losing rows, `idx_sse_events_read_at` index).
-- `npm run typecheck` exit 0; frontend `npx tsc --noEmit` exit 0; frontend `npm run build` exit 0.
-- Playwright `e2e/backlog.spec.ts e2e/overview.spec.ts e2e/navigation.spec.ts
-  e2e/kanban-sse.spec.ts e2e/completion.spec.ts --workers=2` → **213 passed, 3 runs**
-  (added: strip counts, strip reaches an off-screen column, strip follows board scroll,
-  no second scroll region, strip usable after page scroll, right/left band auto-scroll,
-  drop re-aimed after auto-scroll, popover outside click/Escape/toggle/cross-panel,
-  read-state persistence across reload, unread after mark-read, `live=1` stream).
-- Playwright `e2e/analytics.spec.ts e2e/executions.spec.ts e2e/agents.spec.ts --workers=2`
-  → 131 passed, 1 pre-existing flake: `analytics.spec.ts:265` "range presets and custom
-  dates" (`metrics.interval` expected `hour`, got `day`) — that test's
-  `waitForResponse` can catch the initial 30d request. `e2e/analytics.spec.ts --workers=1`
-  → 48 passed. Not caused by Phase 2H code.
-- Full backend suite `node --test tests/*.test.ts` → 700 passed, 0 failed.
+| Command | Result |
+|---|---|
+| CI run 49139054997 (push to `main`, commit `e5badd8`) | Backend lint 0 errors / 1680 warnings, typecheck 0 errors, `npm test` 719 passed / 0 failed; Frontend lint 0 errors / 120 warnings, typecheck 0 errors, build ok; Playwright 353 passed, 13 skipped, 0 failed — all jobs green |
+| `npm run lint` (local, HEAD) | 0 errors, 1688 warnings, exit 0. The 8 extra warnings come from the untracked stale copy `src/stages-cleaned.ts`; CI (clean checkout) reports 1680 |
+| `cd frontend && npm run lint` | 0 errors, 120 warnings, exit 0 |
+| `npm run typecheck` | 0 errors, exit 0 |
+| `cd frontend && npm run typecheck` | 0 errors, exit 0 |
+| `cd frontend && npm run build` | built, exit 0 |
+| `npm test` (local) | 722 passed, 0 failed, exit 0 |
+| `npx playwright test --workers=2` (3 projects, API seeded on 3001) | 546 passed, 9 skipped, 1 failed, exit 1. The failure is `e2e/navigation.spec.ts:407` (fixture ordering flake under parallel workers). Re-run with `--workers=1`: `e2e/navigation.spec.ts` 21 passed, exit 0 |
+| `npx playwright test e2e/agents.spec.ts --project="chromium desktop"` with no `opencode` on PATH | 5 skipped, 6 passed, exit 0 — the runtime guard works |
 
-## Rules to keep
-- `dragCard` in `backlog.spec.ts` re-aims the drop point and hit-tests with
-  `document.elementFromPoint` because Chromium's synthetic `dragover` stream lags the
-  pointer by a few mouse steps; the aim also avoids the 90px band and the sticky strip.
-- Fixture ports/DBs unchanged: analytics 3100, executions 3101, overview/backlog 3103,
-  navigation 3104/3105/3106, completion 3107/3108/3109.
-- Before a manual Playwright run: `pkill -f analytics-e2e-server`.
-- Known out-of-scope failure: `e2e/kanban-multi-client.spec.ts` (shared-DB contention).
-- Under `--workers=2` the backlog suite shares `.phase2f-e2e.db` across the three
-  viewport projects; one transient "0 task cards" read failure was observed once and
-  passed on every re-run.
+Log files: `/private/var/folders/vz/.../opencode/ci-e2e-a513f89.log`, `ci-backend-a513f89.log`, `full-suite-head.log`, `nav-rerun.log`, `lint-debt-backend.json`, `lint-debt-frontend.json`.
 
-## Deliberately excluded from commits
-- `frontend/tsconfig.tsbuildinfo` (modified build artifact), untracked reports, backups,
-  fixture `.db` files, `frontend/test-results/`, `frontend/playwright-report/`.
+## Artifact classification (workstream 4)
 
-## Next action
-Nothing outstanding for Phase 2H. If a later phase adds notification filtering or per-event
-read state, extend `src/notifications.ts` and keep `read_at` authoritative; update
-`frontend/src/api/task-groups.ts` and `src/state.ts` together if lifecycle states change.
+Tracked generated files that must be untracked: `frontend/tsconfig.tsbuildinfo`, `frontend/tsconfig.node.tsbuildinfo` (TypeScript incremental caches; `.gitignore` already had `*.tsbuildinfo`, but ignore rules do not untrack committed files).
+
+Ignored, generated, safe to leave on disk: `node_modules/`, `frontend/node_modules/`, `dist/`, `frontend/dist/`, `frontend/.tsc-build/` (the fix from PR #4 that keeps emitted `vite.config.js` out of the frontend root), `test-db/` (3,398 generated SQLite files, 91 MB), fixture databases matching `*.db`, `.DS_Store`, `undefined/`.
+
+Newly added ignore rules (issue #19): `frontend/playwright-report/`, `frontend/test-results/`, `.analytics-e2e-seed.ts`, `.analytics-e2e-server.log`, `*.bak`, `*.bak.*`, `*.backup*`, `*.corrupt-*`, `*.gateway.bak`, `*.gateway.bak.*`, `Users/`, `opencode-session/`. Playwright output and the fixture-server scratch files were previously untracked-but-not-ignored; the recovery backups were only excluded locally through `.git/info/exclude`.
+
+Authored files that are untracked and must not be treated as artifacts (kept, not deleted):
+- Root investigation reports from December 6: `DEBUG_ANALYSIS.md`, `FINAL_FIX_REPORT.md`, `FINAL_REPORT.md`, `FINAL_VERIFICATION_REPORT.md`, `FIX_REPORT.md`, `IMPLEMENTATION_PROGRESS.md`, `INVESTIGATION.md`, `LEASE_INVESTIGATION_REPORT.md`, `LOCK_LIFECYCLE_FIX_REPORT.md`, `RETRY_FIX_REPORT.md`, `TESTING_INSTRUCTIONS.md`, `VERIFICATION_REPORT.md`.
+- `docs/archive/checkpoints/`, `docs/checkpoints/WORK_CHECKPOINT_PHASE10_*.md`, `docs/reports/audits/`, `docs/reports/recovery/FIXES_REMEDIATION_REPORT.md`, `docs/reports/recovery/RECOVERY_REPORT.md`, `docs/reports/testing/`, `frontend-plan/`.
+- Test code that exists only locally: `frontend/e2e/workflow-agent-assignment.spec.ts` (9 tests, lint-clean), `tests/debug-budget.test.ts`, `tests/debug-budget2.test.ts`, `tests/debug-duration.test.ts`.
+- Source copies from incident recovery: `src/event-storage.ts.backup-keep`, `src/events_restored.ts`, `src/stages-cleaned.ts`, `src/stages.ts.backup`. No import references them; `src/stages-cleaned.ts` is linted locally and adds 8 warnings.
+- Others: `.tsc.json` (unused alternate tsconfig, no script references it), `test-elapsed-fix.js`, `run-build.ts`, `run-typecheck.ts` (already matched by `run-*.ts`), `opencode-session/bash`, `Users/gokhandurmaz/Desktop/diakosys/WORK_CHECKPOINT.md` (575-byte stray copy), `frontend/probe-kanban-overflow.mjs` (layout probe written during the #17 investigation).
+
+## Decisions / rejected approaches
+
+- Lint is a hard gate on errors; the unknown-boundary and style rules are warnings so the gate is usable today. Issue #18 tracks making them errors rule by rule.
+- `scripts/` was added to `tsconfig.json` rather than linting scripts without type information; the exposed type errors were fixed instead of hidden.
+- CI runs Playwright against a seeded API on port 3001 (`PHASE2F_E2E_DB=.ci-e2e.db`) instead of assuming a developer's backend on 3000.
+- Nothing was deleted in workstream 4. Untracked authored files stay in place; deleting them requires the owner's authorization. Only the two `*.tsbuildinfo` files were untracked (`git rm --cached`), their contents on disk are untouched.
+
+## Open items and next action
+
+- Issue #17: mobile Kanban board overflow. Confirmed root cause below 768px: the stacked `1fr` grid track cannot shrink below the min-content width of a task title (`truncate` → `white-space: nowrap`) while `.kanban-column` has `min-width: auto`. Local WebKit measurements: 390px viewport → board client 334, scroll 334, column min-content 330; 340px → 284 vs 330; 320px → 264 vs 330; CI runner 390px → 334 vs 348. Candidate fix `.kanban-column { min-width: 0; }` made scrollWidth equal clientWidth at 340px and 320px. Not implemented; needs its own PR with a regression test.
+- Issue #18: 1,808 lint warnings (1,680 backend + 120 frontend in a clean checkout), staged remediation plan.
+- Untracked authored files listed above should be committed or archived in a separate decision.
