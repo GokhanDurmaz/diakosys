@@ -139,13 +139,13 @@ export function getEventsSince(
       aggregateId: row.aggregateId,
       payload: JSON.parse(row.payload),
       schemaVersion: row.schemaVersion
-    })) as PersistedEvent[];
+    }));
   }
 
   // Find the sequence number for the given event ID
   const result = db.prepare(`SELECT sequence FROM ${TABLE_NAME} WHERE id = ?`).get(sinceEventId) as Record<string, number> | undefined;
 
-  if (!result || !result.sequence) {
+  if (!result?.sequence) {
     // Event not found - return all events (replay from beginning)
     const rows = db.prepare(`SELECT id, timestamp, event_type as eventType, aggregate_type as aggregateType, aggregate_id as aggregateId, payload, schema_version as schemaVersion FROM ${TABLE_NAME} ORDER BY sequence ASC`).all() as unknown as EventRow[];
     return rows.map(row => ({
@@ -156,7 +156,7 @@ export function getEventsSince(
       aggregateId: row.aggregateId,
       payload: JSON.parse(row.payload),
       schemaVersion: row.schemaVersion
-    })) as PersistedEvent[];
+    }));
   }
 
   // Use sequence for filtering and ordering - this is the stable, monotonic ordering
@@ -169,7 +169,7 @@ export function getEventsSince(
     aggregateId: row.aggregateId,
     payload: JSON.parse(row.payload),
     schemaVersion: row.schemaVersion
-  })) as PersistedEvent[];
+  }));
 }
 
 export function getLastEventId(db: DatabaseSync | null): string | undefined {

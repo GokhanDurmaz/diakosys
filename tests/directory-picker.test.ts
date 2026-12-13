@@ -6,7 +6,6 @@ import {
   createDirectoryPicker,
 } from "../src/server/directory-picker.ts";
 import type {
-  OsaScriptCallback,
   OsaScriptExecFile,
   OsaScriptProcessOptions,
 } from "../src/server/directory-picker.ts";
@@ -221,10 +220,6 @@ describe("MacOsDirectoryPicker", () => {
   it("fails fast in an SSH session without invoking osascript", async () => {
     let invoked = false;
     const execFileImpl: OsaScriptExecFile = (
-      _file,
-      _args,
-      _options,
-      _callback: OsaScriptCallback,
     ) => {
       invoked = true;
       return {};

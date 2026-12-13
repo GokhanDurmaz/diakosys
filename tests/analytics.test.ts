@@ -289,7 +289,7 @@ test("analytics: empty dataset yields zeros and null rates, zero-filled trend", 
     const to = new Date(EPOCH + 3 * DAY).toISOString();
     const { status, body } = await getJson(`${harness.baseUrl}/api/analytics/executions?from=${from}&to=${to}&interval=day`);
     assert.equal(status, 200);
-    const metrics = body as { totals: Record<string, number | null>; trend: Array<Record<string, number | null>> };
+    const metrics = body as { totals: Record<string, number | null>; trend: Record<string, number | null>[] };
     assert.equal(metrics.totals.total, 0);
     assert.equal(metrics.totals.successRate, null);
     assert.equal(metrics.totals.failureRate, null);
@@ -339,7 +339,7 @@ test("analytics: task throughput counts completions from event history, not curr
     assert.equal(status, 200);
     const throughput = body as {
       totals: { allTasks: number; createdInRange: number; completedInRange: number; averageCompletionDurationMs: number | null; backlogNow: number };
-      trend: Array<{ created: number; completed: number; backlogAtBucketEnd: number }>;
+      trend: { created: number; completed: number; backlogAtBucketEnd: number }[];
       limitations: string[];
     };
 
@@ -370,7 +370,7 @@ test("analytics: backlog trend never goes negative and uses cumulative history",
     const from = new Date(EPOCH + 1 * DAY).toISOString();
     const to = new Date(EPOCH + 6 * DAY).toISOString();
     const body = (await getJson(`${harness.baseUrl}/api/analytics/tasks?from=${from}&to=${to}&interval=day`).then((r) => r.body)) as {
-      trend: Array<{ backlogAtBucketEnd: number }>;
+      trend: { backlogAtBucketEnd: number }[];
     };
     for (const point of body.trend) {
       assert.ok(point.backlogAtBucketEnd >= 0, `backlog must never be negative, got ${point.backlogAtBucketEnd}`);
@@ -393,7 +393,7 @@ test("analytics: agent performance attributes stages, redacts errors, and isolat
     const from = new Date(EPOCH).toISOString();
     const to = new Date(EPOCH + 6 * DAY).toISOString();
     const body = (await getJson(`${harness.baseUrl}/api/analytics/agents?from=${from}&to=${to}`).then((r) => r.body)) as {
-      agents: Array<{ agentId: string; stageCount: number; successCount: number; failedCount: number; pendingCount: number; successRate: number | null; averageDurationMs: number | null; errorDistribution: Array<{ error: string; count: number }> }>;
+      agents: { agentId: string; stageCount: number; successCount: number; failedCount: number; pendingCount: number; successRate: number | null; averageDurationMs: number | null; errorDistribution: { error: string; count: number }[] }[];
       totals: { stagesInRange: number; stagesWithoutAgentAssignment: number };
     };
 
@@ -434,11 +434,11 @@ test("analytics: event explorer filtering, search, and detail endpoint", { timeo
     const to = new Date(EPOCH + 13 * 1000).toISOString();
     const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
 
-    const all = (await getJson(base).then((r) => r.body)) as { total: number; events: Array<{ eventType: string }> };
+    const all = (await getJson(base).then((r) => r.body)) as { total: number; events: { eventType: string }[] };
     assert.equal(all.total, 12);
     assert.equal(all.events.length, 12);
 
-    const createdOnly = (await getJson(`${base}&eventType=task.created`).then((r) => r.body)) as { total: number; events: Array<{ eventType: string; id: string }> };
+    const createdOnly = (await getJson(`${base}&eventType=task.created`).then((r) => r.body)) as { total: number; events: { eventType: string; id: string }[] };
     assert.equal(createdOnly.total, 5);
     for (const event of createdOnly.events) {
       assert.equal(event.eventType, "task.created");
@@ -486,7 +486,7 @@ test("analytics: cursor pagination is stable when new events arrive between page
     const to = new Date(EPOCH + 13 * 1000).toISOString();
     const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
 
-    const page1 = (await getJson(`${base}&limit=3`).then((r) => r.body)) as { total: number; nextCursor: number | null; events: Array<{ id: string; sequence: number }> };
+    const page1 = (await getJson(`${base}&limit=3`).then((r) => r.body)) as { total: number; nextCursor: number | null; events: { id: string; sequence: number }[] };
     assert.equal(page1.total, 12);
     assert.equal(page1.events.length, 3);
     assert.ok(page1.nextCursor !== null);
@@ -501,7 +501,7 @@ test("analytics: cursor pagination is stable when new events arrive between page
       .run("evt_late_arrival", EPOCH + 12_500, "task.created", "task", "task_late", "{}");
     closeDatabase(db);
 
-    const page2 = (await getJson(`${base}&limit=3&cursor=${page1.nextCursor}`).then((r) => r.body)) as { events: Array<{ id: string; sequence: number }> };
+    const page2 = (await getJson(`${base}&limit=3&cursor=${page1.nextCursor}`).then((r) => r.body)) as { events: { id: string; sequence: number }[] };
     // The late event must NOT appear on page 2: the cursor defines the snapshot.
     assert.ok(!page2.events.some((event) => event.id === "evt_late_arrival"));
     assert.ok(page1.events.every((first) => page2.events.every((second) => second.sequence < first.sequence)));
@@ -514,7 +514,7 @@ test("analytics: cursor pagination is stable when new events arrive between page
     seen.push(...page1.events.map((event) => event.id));
     while (cursor !== null) {
       const page = (await getJson(`${base}&limit=3&cursor=${cursor}`).then((r) => r.body)) as {
-        events: Array<{ id: string; sequence: number }>;
+        events: { id: string; sequence: number }[];
         nextCursor: number | null;
       };
       seen.push(...page.events.map((event) => event.id));
@@ -552,7 +552,7 @@ test("analytics: agent activity is a bucketed time series consistent with the to
     const to = new Date(EPOCH + 6 * DAY).toISOString();
     const body = (await getJson(`${harness.baseUrl}/api/analytics/agents?from=${from}&to=${to}&interval=day`).then((r) => r.body)) as {
       interval: string;
-      agents: Array<{ agentId: string; stageCount: number; activity: Array<{ bucketStartMs: number; stages: number; successes: number; failures: number; pending: number; averageDurationMs: number | null }> }>;
+      agents: { agentId: string; stageCount: number; activity: { bucketStartMs: number; stages: number; successes: number; failures: number; pending: number; averageDurationMs: number | null }[] }[];
     };
 
     assert.equal(body.interval, "day");
@@ -598,7 +598,7 @@ test("analytics: agent activity is a bucketed time series consistent with the to
     // Hourly buckets over a one-day window produce 24 points.
     const hourly = (await getJson(`${harness.baseUrl}/api/analytics/agents?from=${from}&to=${new Date(EPOCH + 1 * DAY).toISOString()}&interval=hour`).then((r) => r.body)) as {
       interval: string;
-      agents: Array<{ activity: unknown[] }>;
+      agents: { activity: unknown[] }[];
     };
     assert.equal(hourly.interval, "hour");
     for (const agent of hourly.agents) {
@@ -630,7 +630,7 @@ test("analytics: execution trend durations use finished executions per bucket", 
     const from = new Date(EPOCH).toISOString();
     const to = new Date(EPOCH + 6 * DAY).toISOString();
     const body = (await getJson(`${harness.baseUrl}/api/analytics/executions?from=${from}&to=${to}&interval=day`).then((r) => r.body)) as {
-      trend: Array<{ bucketStartMs: number; executions: number; averageDurationMs: number | null }>;
+      trend: { bucketStartMs: number; executions: number; averageDurationMs: number | null }[];
     };
 
     assert.equal(body.trend.length, 6);
@@ -672,7 +672,7 @@ test("analytics: the event explorer filters by aggregate type (task vs execution
     const to = new Date(EPOCH + 13 * 1000).toISOString();
     const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
 
-    const tasks = (await getJson(`${base}&aggregateType=task`).then((r) => r.body)) as { total: number; events: Array<{ aggregateType: string }> };
+    const tasks = (await getJson(`${base}&aggregateType=task`).then((r) => r.body)) as { total: number; events: { aggregateType: string }[] };
     assert.equal(tasks.total, 10);
     for (const event of tasks.events) {
       assert.equal(event.aggregateType, "task");
@@ -685,7 +685,7 @@ test("analytics: the event explorer filters by aggregate type (task vs execution
     const combined = (await getJson(`${base}&aggregateType=task&eventType=task.created&limit=2`).then((r) => r.body)) as {
       total: number;
       nextCursor: number | null;
-      events: Array<{ sequence: number }>;
+      events: { sequence: number }[];
     };
     assert.equal(combined.total, 5);
     assert.equal(combined.events.length, 2);

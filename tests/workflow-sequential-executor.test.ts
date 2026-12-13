@@ -54,7 +54,7 @@ function makeWorkflow(
   opts: {
     id: string;
     name: string;
-    stages: Array<{ id: string; name: string; instructions?: string; agent?: string }>;
+    stages: { id: string; name: string; instructions?: string; agent?: string }[];
     projectDirectory?: string;
   },
 ) {
@@ -125,7 +125,7 @@ test("sequential executor: single-stage success persists actual output", async (
 
     const taskId = getWorkflowStageTaskId(h.db, execution.id, 0);
     assert.ok(taskId);
-    const task = taskRow(h.db, taskId!);
+    const task = taskRow(h.db, taskId);
     assert.equal(task.status, "VERIFYING");
     assert.equal(task.execution_metadata.output, "built ok");
   } finally {
@@ -191,9 +191,9 @@ test("sequential executor: two stages run in order and both outputs persist", as
     const task2 = getWorkflowStageTaskId(h.db, execution.id, 1);
     assert.ok(task1 && task2);
     assert.notEqual(task1, task2);
-    assert.equal(taskRow(h.db, task1!).execution_metadata.output, firstOutput);
-    assert.equal(taskRow(h.db, task2!).execution_metadata.output, "second-output");
-    assert.equal(taskRow(h.db, task2!).description, secondDescription);
+    assert.equal(taskRow(h.db, task1).execution_metadata.output, firstOutput);
+    assert.equal(taskRow(h.db, task2).execution_metadata.output, "second-output");
+    assert.equal(taskRow(h.db, task2).description, secondDescription);
   } finally {
     h.close();
   }
@@ -212,7 +212,7 @@ test("sequential executor: stage 2 cannot start before stage 1 result is persist
     });
     const execution = createExecution(h.db, workflow);
 
-    const observedAtSecondCall: Array<{ status: string; output: string | null }> = [];
+    const observedAtSecondCall: { status: string; output: string | null }[] = [];
     const adapter = new MockOpenCodeAdapter((input) => {
       if (input.title.endsWith("Beta")) {
         const row = h.db
@@ -311,7 +311,7 @@ test("sequential executor: unrelated higher-priority READY task is never execute
 
     const workflowTaskId = getWorkflowStageTaskId(h.db, execution.id, 0);
     assert.ok(workflowTaskId);
-    const workflowTask = taskRow(h.db, workflowTaskId!);
+    const workflowTask = taskRow(h.db, workflowTaskId);
     assert.equal(workflowTask.title, "Identity Workflow: Only");
     assert.equal(workflowTask.status, "VERIFYING");
     assert.equal(workflowTask.execution_metadata.output, "workflow output");
@@ -348,7 +348,7 @@ test("task identity: a BACKLOG stage task is invisible to the queue-wide claimer
         `SELECT event_type, from_state, to_state FROM task_events
          WHERE task_id = ? AND from_state IN ('BACKLOG', 'READY') ORDER BY rowid`,
       )
-      .all(task.id) as Array<{ event_type: string; from_state: string; to_state: string }>;
+      .all(task.id) as { event_type: string; from_state: string; to_state: string }[];
     assert.deepEqual(events.map((e) => [e.event_type, e.from_state, e.to_state]), [
       ["transition", "BACKLOG", "READY"],
       ["declared", "READY", "IN_PROGRESS"],
@@ -823,11 +823,11 @@ test("schema: legacy execution tables are upgraded in place without losing rows"
 
     createExecutionTables(db);
 
-    const execColumns = db.prepare(`PRAGMA table_info(workflow_executions)`).all() as Array<{ name: string }>;
+    const execColumns = db.prepare(`PRAGMA table_info(workflow_executions)`).all() as { name: string }[];
     for (const column of ["error", "executor_owner", "executor_lease_expires_at", "exec_gen"]) {
       assert.ok(execColumns.some((c) => c.name === column), `workflow_executions.${column} missing`);
     }
-    const stageColumns = db.prepare(`PRAGMA table_info(execution_stages)`).all() as Array<{ name: string }>;
+    const stageColumns = db.prepare(`PRAGMA table_info(execution_stages)`).all() as { name: string }[];
     for (const column of ["output", "error"]) {
       assert.ok(stageColumns.some((c) => c.name === column), `execution_stages.${column} missing`);
     }

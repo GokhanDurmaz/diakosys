@@ -93,7 +93,7 @@ db.prepare(
    WHERE id IN ('exec_running', 'exec_cancel_running')`,
 ).run(NOW + 12 * HOUR);
 
-type StageSeed = {
+interface StageSeed {
   id: string;
   executionId: string;
   stageIndex: number;
@@ -103,7 +103,7 @@ type StageSeed = {
   completedAt: number | null;
   error: string | null;
   retryHistory: unknown[];
-};
+}
 
 const insStageRow = db.prepare(
   `INSERT INTO execution_stages

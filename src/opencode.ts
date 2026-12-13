@@ -16,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { DEFAULT_HOSTNAME, DEFAULT_PORT } from "./defaults.ts";
+import {DEFAULT_HOSTNAME} from "./defaults.ts";
 import { spawnOpenCodeServer, type ServerHandle } from "./opencode-server.ts";
 import { createV1Client, type V1Client } from "./opencode-v1.ts";
 import { createV2Client, type V2Client } from "./opencode-v2.ts";
@@ -210,15 +210,12 @@ export interface OpenCodeAdapterOptions {
 export function parseModelString(model: string): { providerID: string; modelID: string } {
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) {
-    throw new Error(`invalid model string "${model}"; expected "<providerID>/<modelID>\"`);
+    throw new Error(`invalid model string "${model}"; expected "<providerID>/<modelID>"`);
   }
   return { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) };
 }
 
 const DEFAULT_STARTUP_MS = 20_000;
-
-const PROTOCOL_ENV = "DIAKOSYS_ORCHESTRATOR_OPENCODE_PROTOCOL";
-const PROTOCOL_ENV_VALUE = "v1";
 
 /**
  * Read the global OpenCode config and inject an explicit endpoint into the
@@ -294,11 +291,6 @@ export function configWithEndpoint(
 /** True when the value is a non-null, non-array plain object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/** True when the value is present (not undefined) and not `null`. */
-function valuePresent(value: unknown): boolean {
-  return value !== undefined && value !== null;
 }
 
 /** True when a block declares `options`/`settings` but they are not objects
@@ -715,15 +707,15 @@ function mapV1Agent(v1Agent: { name: string; description?: string; mode: string 
 export class MockOpenCodeAdapter implements OpenCodeAdapter {
   readonly kind = "mock" as const;
   readonly options: OpenCodeAdapterOptions;
-  readonly calls: Array<{ title: string; description: string; directory: string; agent?: string }> = [];
-  readonly aborted: Array<string | undefined> = [];
+  readonly calls: { title: string; description: string; directory: string; agent?: string }[] = [];
+  readonly aborted: (string | undefined)[] = [];
   /** Session ids handed out by beginSession(), in call order — lets tests
    *  assert one distinct session per discovery area. */
   readonly createdSessions: string[] = [];
   /** Track agents used for each session creation (for testing). */
-  readonly sessionAgents: Array<string | undefined> = [];
+  readonly sessionAgents: (string | undefined)[] = [];
   /** Track the working directory each mock session was created with. */
-  readonly sessionDirectories: Array<string | undefined> = [];
+  readonly sessionDirectories: (string | undefined)[] = [];
   /** Tests can flip this to model an adapter whose readiness probe fails. */
   ready = true;
   /**

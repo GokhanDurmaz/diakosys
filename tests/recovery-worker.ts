@@ -24,7 +24,7 @@ interface WorkerMessage {
   phase: "done" | "error";
   recovered?: number;
   recoveredExecutionIds?: string[];
-  skipped?: Array<{ executionId: string; cause?: string }>;
+  skipped?: { executionId: string; cause?: string }[];
   failedEvents: number;
   error?: string;
 }

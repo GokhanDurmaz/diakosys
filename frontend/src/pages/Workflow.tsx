@@ -86,9 +86,9 @@ export function WorkflowPage() {
   );
 
   useEffect(() => {
-    loadWorkflows();
-    loadAgents();
-    loadProjects();
+    void loadWorkflows();
+    void loadAgents();
+    void loadProjects();
   }, []);
 
   const loadWorkflows = async () => {
@@ -113,7 +113,7 @@ export function WorkflowPage() {
       } else {
         setError('No agents available from backend. Please ensure OpenCode is configured.');
       }
-    } catch (err) {
+    } catch {
       console.log('Could not load agents from API');
       setAgents([]);
       setError('Could not connect to agent service');
@@ -256,7 +256,7 @@ export function WorkflowPage() {
       setNewWorkflowName('');
       setNewWorkflowDescription('');
       setSelectedProjectId(null);
-      loadWorkflows();
+      void loadWorkflows();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create workflow');
     } finally {
@@ -357,7 +357,7 @@ export function WorkflowPage() {
     
     // Validate all stage names are present and non-empty
     for (const stage of editingWorkflow.stages) {
-      if (!stage.name || !stage.name.trim()) {
+      if (!stage.name?.trim()) {
         alert('All stage names are required');
         return;
       }
@@ -407,7 +407,7 @@ export function WorkflowPage() {
   const handleDeleteWorkflow = async (id: string) => {
     try {
       await api.workflows.delete(id);
-      loadWorkflows();
+      void loadWorkflows();
       if (deleteConfirmId === id) {
         setDeleteConfirmId(null);
       }
@@ -444,7 +444,7 @@ export function WorkflowPage() {
       };
 
       await api.workflows.create(duplicatedWorkflow);
-      loadWorkflows();
+      void loadWorkflows();
       setDuplicateConfirmId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to duplicate workflow');
@@ -704,7 +704,7 @@ export function WorkflowPage() {
                       <Button
                         variant={isRunning ? "secondary" : "default"}
                         size="sm"
-                        onClick={() => handleStartExecution(workflow)}
+                        onClick={() => { void handleStartExecution(workflow); }}
                         disabled={isRunning || isStarting}
                       >
                         {isStarting ? (
@@ -729,7 +729,7 @@ export function WorkflowPage() {
                         <Button
                           variant="destructive"
                           size="sm"
-                          onClick={() => handleCancelExecution(workflow)}
+                          onClick={() => { void handleCancelExecution(workflow); }}
                         >
                           <RotateCcw className="mr-2 h-4 w-4" />
                           Cancel
@@ -809,7 +809,7 @@ export function WorkflowPage() {
                   )}
                 </Button>
                 <p className="text-xs text-muted-foreground">
-                  Optional: Choose a registered project for this workflow's execution context.
+                  Optional: Choose a registered project for this workflow&#39;s execution context.
                   If not specified, stages will run in the current working directory.
                 </p>
               </div>
@@ -822,7 +822,7 @@ export function WorkflowPage() {
                 }}>
                   Cancel
                 </Button>
-                <Button onClick={handleCreateWorkflow} disabled={saving || !newWorkflowName.trim()}>
+                <Button onClick={() => { void handleCreateWorkflow(); }} disabled={saving || !newWorkflowName.trim()}>
                   {saving ? 'Creating...' : 'Create Workflow'}
                 </Button>
               </div>
@@ -894,7 +894,7 @@ export function WorkflowPage() {
                       )}
                     </Button>
                     <p className="text-xs text-muted-foreground">
-                      Optional: Choose a registered project for this workflow's execution context.
+                      Optional: Choose a registered project for this workflow&#39;s execution context.
                       If not specified, stages will run in the current working directory.
                     </p>
                   </div>
@@ -1004,7 +1004,7 @@ export function WorkflowPage() {
                 }}>
                   Cancel
                 </Button>
-                <Button onClick={handleSaveWorkflow} disabled={saving}>
+                <Button onClick={() => { void handleSaveWorkflow(); }} disabled={saving}>
                   <Save className="mr-2 h-4 w-4" />
                   {saving ? 'Saving...' : 'Save Changes'}
                 </Button>
@@ -1030,7 +1030,7 @@ export function WorkflowPage() {
                 <Button variant="outline" onClick={() => setDeleteConfirmId(null)}>
                   Cancel
                 </Button>
-                <Button variant="destructive" onClick={() => handleDeleteWorkflow(deleteConfirmId)}>
+                <Button variant="destructive" onClick={() => { void handleDeleteWorkflow(deleteConfirmId); }}>
                   Delete Workflow
                 </Button>
               </div>
@@ -1059,13 +1059,13 @@ export function WorkflowPage() {
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground mb-4">
-                The duplicate will have "(Copy)" appended to the name and can be edited independently.
+                The duplicate will have &quot;(Copy)&quot; appended to the name and can be edited independently.
               </p>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setDuplicateConfirmId(null)}>
                   Cancel
                 </Button>
-                <Button onClick={() => handleDuplicateWorkflow({ id: duplicateConfirmId, name: '' } as Workflow)}>
+                <Button onClick={() => { void handleDuplicateWorkflow({ id: duplicateConfirmId, name: '' } as Workflow); }}>
                   Duplicate Workflow
                 </Button>
               </div>

@@ -47,7 +47,7 @@ export function ProjectRegistryDialog({
 
   useEffect(() => {
     if (open) {
-      loadProjects();
+      void loadProjects();
     }
   }, [open]);
 
@@ -235,7 +235,7 @@ export function ProjectRegistryDialog({
               <Card className="border-muted/50 bg-muted/30 text-center p-6">
                 <CardContent className="pt-6">
                   <p className="text-sm text-muted-foreground">
-                    No registered projects yet. Click "Register New Project" to add one.
+                    No registered projects yet. Click &quot;Register New Project&quot; to add one.
                   </p>
                 </CardContent>
               </Card>
@@ -356,7 +356,7 @@ export function ProjectRegistryDialog({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={handleBrowseDirectory}
+                  onClick={() => { void handleBrowseDirectory(); }}
                   disabled={registering || selectingDirectory}
                   data-testid="browse-directory-button"
                 >
@@ -399,7 +399,7 @@ export function ProjectRegistryDialog({
               Cancel
             </Button>
             <Button 
-              onClick={handleRegisterProject}
+              onClick={() => { void handleRegisterProject(); }}
               disabled={
                 registering ||
                 selectingDirectory ||
@@ -476,7 +476,7 @@ export function ProjectRegistryDialog({
                 Cancel
               </Button>
               <Button 
-                onClick={handleUpdateProject}
+                onClick={() => { void handleUpdateProject(); }}
                 disabled={updating}
               >
                 {updating ? (
@@ -526,7 +526,7 @@ export function ProjectRegistryDialog({
               </Button>
               <Button 
                 variant="destructive" 
-                onClick={handleDeleteProject}
+                onClick={() => { void handleDeleteProject(); }}
               >
                 <Trash2 className="h-4 w-4 mr-2" />
                 Delete Project

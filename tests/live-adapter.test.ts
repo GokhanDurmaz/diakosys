@@ -93,14 +93,14 @@ interface StubOptions {
   /** For end-without-idle: how long the stream stays open before ending. */
   sseEndAfterMs?: number;
   /** Queued responses for GET /session/{id}/message (default: success). */
-  messagesResponses?: Array<{ status: number; body?: unknown }>;
+  messagesResponses?: { status: number; body?: unknown }[];
 }
 
 interface StubHandle {
   url: string;
   port: number;
   requests: CapturedRequest[];
-  serverOptionPosts: Array<Record<string, unknown>>;
+  serverOptionPosts: Record<string, unknown>[];
   close(): Promise<void>;
 }
 
@@ -124,7 +124,7 @@ const defaultMessages = (): unknown => [
 
 async function startStub(options: StubOptions): Promise<StubHandle> {
   const requests: CapturedRequest[] = [];
-  const serverOptionPosts: Array<Record<string, unknown>> = [];
+  const serverOptionPosts: Record<string, unknown>[] = [];
   const sseTimers: NodeJS.Timeout[] = [];
   let sessionCounter = 0;
   let lastSessionId = "";
@@ -296,10 +296,10 @@ const findRequest = (stub: StubHandle, pred: (r: CapturedRequest) => boolean): C
   stub.requests.find(pred);
 
 const findPromptAsync = (stub: StubHandle): CapturedRequest | undefined =>
-  findRequest(stub, (r) => r.method === "POST" && /\/prompt_async$/.test(r.pathname));
+  findRequest(stub, (r) => r.method === "POST" && r.pathname.endsWith("/prompt_async"));
 
 const messageReads = (stub: StubHandle): CapturedRequest[] =>
-  stub.requests.filter((r) => r.method === "GET" && /\/message$/.test(r.pathname));
+  stub.requests.filter((r) => r.method === "GET" && r.pathname.endsWith("/message"));
 
 /** Guard against hangs: the adapter's timeout semantics rely on the SSE
  *  iterator ending, so a stuck stream must fail the test, not the suite. */
@@ -427,7 +427,7 @@ test("prompt: session create, promptAsync request shape, SSE idle, final assista
     assert.deepEqual(promptBody.model, { providerID: "Qwen-Mimo", modelID: "model.gguf" });
     assert.equal(promptBody.agent, "build");
     assert.deepEqual(promptBody.tools, { write: true, bash: false });
-    const parts = promptBody.parts as Array<{ type: string; text: string }>;
+    const parts = promptBody.parts as { type: string; text: string }[];
     assert.equal(parts.length, 1);
     assert.equal(parts[0]?.type, "text");
     assert.equal(parts[0]?.text, "Task: stub task\n\nDescription:\ndoes stub things");
@@ -446,7 +446,7 @@ test("prompt: session create, promptAsync request shape, SSE idle, final assista
     assert.equal(result.finish, "stop");
     assert.equal(result.role, "assistant");
     assert.equal(result.text, "stub reply part one part two");
-    const rawParts = result.raw.parts as Array<Record<string, unknown>>;
+    const rawParts = result.raw.parts as Record<string, unknown>[];
     assert.equal(rawParts.length, 3, "raw.parts must include tool parts");
     assert.equal(rawParts[1]?.type, "tool");
     assert.equal(result.raw.info?.finish, "stop");
@@ -517,7 +517,7 @@ test("prompt: an SSE stream that ends without session.idle fails with a no-termi
     );
     assert.ok(rejection instanceof Error, "the prompt must reject when the stream ends without session.idle");
     assert.match(
-      (rejection as Error).message,
+      (rejection).message,
       /opencode prompt returned no terminal event \(session ses_stub_001\)/,
       "the diagnostic names the terminal-event failure and the session",
     );
@@ -538,7 +538,7 @@ test("abort: posts to /session/{id}/abort, supports explicit ids, ignores HTTP e
     await adapter.abort();
     // explicit session id
     await adapter.abort("ses_explicit_9");
-    const aborts = stub.requests.filter((r) => r.method === "POST" && /\/abort$/.test(r.pathname));
+    const aborts = stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/abort"));
     assert.equal(aborts.length, 2);
     assert.match(aborts[0]?.pathname ?? "", /ses_stub_001/);
     assert.match(aborts[1]?.pathname ?? "", /ses_explicit_9/);
@@ -554,15 +554,15 @@ test("abort: no request without a session, and close() resets the active session
   const adapter = makeAdapter();
   try {
     await adapter.abort(); // no session yet: no request
-    assert.equal(stub.requests.filter((r) => r.method === "POST" && /\/abort$/.test(r.pathname)).length, 0);
+    assert.equal(stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/abort")).length, 0);
 
     await withDeadline(adapter.prompt({ ...PROMPT_INPUT }), "no-op-abort prompt");
     assert.equal(adapter.activeSessionId(), "ses_stub_001");
     await adapter.close();
     assert.equal(adapter.activeSessionId(), undefined);
-    const before = stub.requests.filter((r) => r.method === "POST" && /\/abort$/.test(r.pathname)).length;
+    const before = stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/abort")).length;
     await adapter.abort(); // session cleared: still no request
-    assert.equal(stub.requests.filter((r) => r.method === "POST" && /\/abort$/.test(r.pathname)).length, before);
+    assert.equal(stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/abort")).length, before);
   } finally {
     await stub.close();
     clearHolder();
@@ -585,7 +585,7 @@ test("abort while a prompt is in flight names the in-flight session; the result 
     // results after lease loss is the RUNNER's responsibility (documented)
     assert.equal(result.sessionId, inflight);
     assert.ok(
-      stub.requests.some((r) => r.method === "POST" && /\/abort$/.test(r.pathname) && r.pathname.includes(inflight)),
+      stub.requests.some((r) => r.method === "POST" && r.pathname.endsWith("/abort") && r.pathname.includes(inflight)),
       "the abort must name the in-flight session",
     );
   } finally {
@@ -673,7 +673,7 @@ test(
         | { model?: unknown; provider?: Record<string, Record<string, unknown>> }
         | undefined;
       assert.ok(config?.provider?.["Qwen-Mimo"], "the provider config must reach createOpencodeServer");
-      const providerBlock = config.provider?.["Qwen-Mimo"] as Record<string, unknown>;
+      const providerBlock = config.provider?.["Qwen-Mimo"];
       const providerOptions = providerBlock.options as Record<string, unknown> | undefined;
       assert.equal(providerOptions?.baseURL, `${stub.url}/v1`, "endpoint must override the user's baseURL");
       assert.equal(providerOptions?.timeout, false, "provider request cap must be disabled for agentic runs");

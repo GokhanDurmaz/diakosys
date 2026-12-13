@@ -5,8 +5,6 @@
  * for both v1 and v2 OpenCode adapters.
  */
 
-import type { AgentInfo } from "@opencode/client";
-
 import type { OpenCodeAdapter } from "./opencode.ts";
 import { CatalogUnavailableError, UnknownAgentError } from "./errors.ts";
 
@@ -89,7 +87,7 @@ export async function loadAgentCatalog(
  * Returns an array of validation errors, or empty array if valid.
  */
 export function validateAssignments(
-  workflowStages: Array<{ name: string; agentAssignments: string[] }>,
+  workflowStages: { name: string; agentAssignments: string[] }[],
   catalog?: ReadonlyMap<string, AgentDescriptor>,
   dispatch: "primary" | "subagent" = "primary",
 ): string[] {
@@ -186,31 +184,4 @@ export async function assertAgentUsable(
     }
     throw err;
   }
-}
-
-/**
- * Map v2 AgentInfo to AgentDescriptor.
- */
-function mapAgentInfo(info: AgentInfo): AgentDescriptor {
-  return {
-    id: info.id,
-    name: info.name,
-    description: info.description,
-    mode: info.mode,
-    hidden: info.hidden,
-  };
-}
-
-/**
- * Map v1 SDK Agent to AgentDescriptor.
- * Uses name as the ID for v1 compatibility.
- */
-function mapV1Agent(v1Agent: { name: string; description?: string; mode: string }): AgentDescriptor {
-  return {
-    id: v1Agent.name,
-    name: v1Agent.name,
-    description: v1Agent.description,
-    mode: v1Agent.mode as "primary" | "subagent" | "all",
-    hidden: false, // v1 doesn't have hidden metadata; assume public
-  };
 }

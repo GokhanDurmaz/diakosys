@@ -156,7 +156,7 @@ export function BacklogPage() {
     if (tasksData) {
       setLocalTasks(tasksData.items.map((task: Task) => ({
         ...task,
-        state: task.state as TaskState,
+        state: task.state,
       })));
     }
   }, [tasksData]);
@@ -670,7 +670,7 @@ export function BacklogPage() {
               data-testid="kanban-column"
               data-state={status}
               aria-label={`${COLUMN_LABELS[status]} column, ${columnTasks.length} tasks`}
-              onDrop={(e) => handleDrop(e, status)}
+              onDrop={(e) => { void handleDrop(e, status); }}
               className={cn(
                 'kanban-column rounded-lg border p-3 min-h-[200px] bg-card/50',
                 isDragging && 'border-primary/50 bg-primary/5',

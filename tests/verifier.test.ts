@@ -68,9 +68,9 @@ test("a PASS verdict transitions VERIFYING → DONE and records the evidence", a
 
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "DONE");
-    assert.equal(stored?.executionMetadata["verification"], "pass");
-    assert.match(String(stored?.executionMetadata["verificationNote"]), /verifier pass/);
-    assert.equal(stored?.executionMetadata["verifierSessionId"], "ses_mock");
+    assert.equal(stored?.executionMetadata.verification, "pass");
+    assert.match(String(stored?.executionMetadata.verificationNote), /verifier pass/);
+    assert.equal(stored?.executionMetadata.verifierSessionId, "ses_mock");
     const history = s.store.eventsFor(id).map((e) => e.toState);
     assert.equal(history[history.length - 1], "DONE");
     const lastEvent = s.store.eventsFor(id)[history.length - 1]!;
@@ -93,8 +93,8 @@ test("a FAIL verdict transitions VERIFYING → FAILED with the recorded reason",
 
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "FAILED");
-    assert.equal(stored?.executionMetadata["verification"], "fail");
-    assert.match(String(stored?.executionMetadata["verificationNote"]), /verifier fail/);
+    assert.equal(stored?.executionMetadata.verification, "fail");
+    assert.match(String(stored?.executionMetadata.verificationNote), /verifier fail/);
   } finally {
     s.close();
   }
@@ -111,7 +111,7 @@ test("a malformed response without a verdict fails and never passes", async () =
     assert.equal(outcome.verdict, "fail");
     assert.match(outcome.detail, /no explicit VERDICT/);
     assert.equal(s.store.getTask(id)?.status, "FAILED");
-    assert.equal(s.store.getTask(id)?.executionMetadata["verification"], "fail");
+    assert.equal(s.store.getTask(id)?.executionMetadata.verification, "fail");
   } finally {
     s.close();
   }
@@ -144,7 +144,7 @@ test("a verifier timeout or error is a verification failure, never DONE", async 
     assert.match(outcome.detail, /verifier error: opencode prompt timed out/);
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "FAILED");
-    assert.notEqual(stored?.executionMetadata["verification"], "pass");
+    assert.notEqual(stored?.executionMetadata.verification, "pass");
   } finally {
     s.close();
   }

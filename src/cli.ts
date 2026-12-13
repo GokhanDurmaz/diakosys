@@ -19,7 +19,6 @@ import {
   DiscoveryEngine,
   DiscoveryRunStore,
   DISCOVERY_SERVER_CONFIG,
-  defaultCacheDir,
   selectAreas,
   validateRequestedAreas,
   type AreaResult,
@@ -232,7 +231,7 @@ function usage(code: number): void {
   if (code !== 0) process.exitCode = code;
 }
 
-async function status(args: string[]): Promise<void> {
+async function status(_args: string[]): Promise<void> {
   const settings = openStore(defaultDbPath());
   try {
     const counts = new Map<TaskState, number>(TASK_STATES.map((s) => [s, 0]));
@@ -300,7 +299,7 @@ async function task(args: string[]): Promise<void> {
         process.stdout.write("(no tasks)\n");
       }
       for (const t of tasks) {
-        const lastErr = typeof t.executionMetadata["error"] === "string" ? ` err="${String(t.executionMetadata["error"]).slice(0, 80)}"` : "";
+        const lastErr = typeof t.executionMetadata.error === "string" ? ` err="${String(t.executionMetadata.error).slice(0, 80)}"` : "";
         process.stdout.write(`${t.id}  ${t.status.padEnd(12)} p=${t.priority} ${t.title}${lastErr}\n`);
       }
     } finally {
@@ -369,7 +368,7 @@ async function task(args: string[]): Promise<void> {
     return;
   }
   if (sub === "retry") {
-    retryTask(args.slice(1));
+    await retryTask(args.slice(1));
     return;
   }
   process.stderr.write(`unknown task subcommand: ${String(sub)}\n`);
@@ -403,7 +402,7 @@ async function retryTask(args: string[]): Promise<void> {
   let authority: CoordinatorAuthority | undefined;
   try {
     try {
-      authority = await acquireCoordinator(settings.db, config, "retry");
+      authority = acquireCoordinator(settings.db, config, "retry");
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;
@@ -492,12 +491,12 @@ async function retryTask(args: string[]): Promise<void> {
 }
 
 function isFailureRecorded(task: { executionMetadata: Record<string, unknown> }): boolean {
-  const failure = task.executionMetadata["failure"];
+  const failure = task.executionMetadata.failure;
   return failure !== null && typeof failure === "object";
 }
 
 async function doctor(args: string[]): Promise<void> {
-  const checks: Array<{ name: string; state: "ok" | "fail" | "skip"; note?: string }> = [];
+  const checks: { name: string; state: "ok" | "fail" | "skip"; note?: string }[] = [];
 
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   checks.push({
@@ -831,15 +830,22 @@ export async function discover(args: string[], adapter?: OpenCodeAdapter): Promi
       ...(eventBus ? { eventBus } : {}),
     });
 
-    try {
-      result = await engine.run();
-    } finally {
+    // The adapter is always closed. A teardown failure is reported on stderr
+    // rather than thrown: throwing from `finally` replaces the run's own error
+    // (or result) with the teardown failure, so the CLI used to exit with a
+    // misleading "adapter teardown error" instead of the real discovery error.
+    const closeDiscoveryAdapter = async (): Promise<void> => {
       try {
         await discoveryAdapter.close();
       } catch (err) {
         process.stderr.write(`adapter teardown error: ${err instanceof Error ? err.message : String(err)}\n`);
-        throw err;
       }
+    };
+
+    try {
+      result = await engine.run();
+    } finally {
+      await closeDiscoveryAdapter();
     }
 
     // The auditor runs exactly once on the globally deduplicated proposal
@@ -879,7 +885,7 @@ export async function discover(args: string[], adapter?: OpenCodeAdapter): Promi
       // (cross-area dedupe keeps the first occurrence). Only that area's
       // accepted channel is drained, so a rejected proposal is never counted
       // twice across areas.
-      const ownedBy: Map<Proposal, string> = new Map();
+      const ownedBy = new Map<Proposal, string>();
       for (const area of result.areas) {
         for (const proposal of area.proposals) {
           if (!ownedBy.has(proposal)) ownedBy.set(proposal, area.area);
@@ -1178,8 +1184,8 @@ async function tasks(args: string[]): Promise<void> {
     }
     process.stdout.write(`database: ${settings.dbPath}\n`);
     for (const t of all) {
-      const plan = t.executionMetadata["plan"] as PlanMeta | undefined;
-      const complexity = plan?.complexity ?? (typeof t.executionMetadata["complexity"] === "string" ? String(t.executionMetadata["complexity"]) : "-");
+      const plan = t.executionMetadata.plan as PlanMeta | undefined;
+      const complexity = plan?.complexity ?? (typeof t.executionMetadata.complexity === "string" ? String(t.executionMetadata.complexity) : "-");
       const deps =
         plan?.unmetDependencies !== undefined && plan.unmetDependencies.length > 0
           ? ` deps⁉=${plan.unmetDependencies.length}`
@@ -1371,7 +1377,7 @@ async function recoverTaskQueue(args: string[]): Promise<void> {
   let authority: CoordinatorAuthority | undefined;
   try {
     try {
-      authority = await acquireCoordinator(settings.db, config, "recover");
+      authority = acquireCoordinator(settings.db, config, "recover");
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;

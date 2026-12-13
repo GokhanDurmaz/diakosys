@@ -1,4 +1,7 @@
 /** MiMo model served through the M5 llama.cpp server (defaults; all overridable via env). */
+import fs from "node:fs";
+import path from "node:path";
+
 export const DEFAULT_PROVIDER = "mimo-llama-m5";
 export const DEFAULT_MODEL_ID = "mimo-2.6-9b-q6";
 
@@ -10,40 +13,40 @@ export const DEFAULT_MODEL_PORT = 8082;
 
 /** Default endpoint template — populated from global OpenCode config if available. */
 let _DEFAULT_ENDPOINT: string | undefined;
+
+/**
+ * Read the first provider's baseURL from the global OpenCode config.
+ *
+ * The read is synchronous so the value is available on the first call. The
+ * previous version started an unawaited async read, which could only change the
+ * value for a later call — the first call always returned the fallback.
+ */
+function endpointFromGlobalConfig(): string | undefined {
+  const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
+  if (!fs.existsSync(configPath)) return undefined;
+
+  try {
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as { providers?: Record<string, unknown> };
+    for (const block of Object.values(config.providers ?? {})) {
+      if (typeof block !== "object" || block === null) continue;
+      const fields = block as Record<string, unknown>;
+      const settings = fields.settings;
+      const options = fields.options;
+      const baseURL = typeof settings === "object" && settings !== null ? (settings as Record<string, unknown>).baseURL : undefined;
+      const configured = typeof options === "object" && options !== null ? (options as Record<string, unknown>).baseURL : undefined;
+      const value = baseURL ?? configured;
+      if (typeof value === "string" && value.length > 0) return value;
+    }
+  } catch {
+    // Malformed or unreadable config: fall back to the documented default.
+  }
+
+  return undefined;
+}
+
 export function getDefaultEndpoint(): string {
   if (_DEFAULT_ENDPOINT !== undefined) return _DEFAULT_ENDPOINT;
-  // Try to read the global OpenCode config and extract the first provider's baseURL
-  (async () => {
-    try {
-      const pathMod = await import("node:path");
-      const fsMod = await import("node:fs");
-      const path = pathMod.default || pathMod;
-      const fs = fsMod.default || fsMod;
-      const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
-      if (fs.existsSync(configPath)) {
-        const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-        const providers = config.providers || {};
-        for (const [providerId, block] of Object.entries(providers)) {
-          if (typeof block === "object" && block !== null) {
-            const blockTyped = block as Record<string, unknown>;
-            const settings: any = blockTyped.settings || {};
-            const options: any = blockTyped.options || {};
-            const baseURL = settings.baseURL || options.baseURL;
-            if (baseURL) {
-              _DEFAULT_ENDPOINT = String(baseURL);
-              break;
-            }
-          }
-        }
-      }
-    } catch {
-      // Fall through to the documented safe default
-    }
-  })().finally(() => {});
-
-  if (_DEFAULT_ENDPOINT === undefined) {
-    _DEFAULT_ENDPOINT = `http://${DEFAULT_HOSTNAME}:${DEFAULT_MODEL_PORT}/v1`;
-  }
+  _DEFAULT_ENDPOINT = endpointFromGlobalConfig() ?? `http://${DEFAULT_HOSTNAME}:${DEFAULT_MODEL_PORT}/v1`;
   return _DEFAULT_ENDPOINT;
 }
 

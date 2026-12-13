@@ -3,7 +3,6 @@ import { describe, it, afterEach } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import { EventBus } from "../src/events.ts";
-import type { SupportedEventType } from "../src/events.ts";
 
 const __dirname = import.meta.dirname;
 
@@ -24,7 +23,7 @@ const createTestDbWithBus = (): { db: DatabaseSync; bus: EventBus } => {
 };
 
 describe("Event Ordering Regression Tests", () => {
-  let testFiles: Array<{ db: DatabaseSync; bus: EventBus }> = [];
+  let testFiles: { db: DatabaseSync; bus: EventBus }[] = [];
 
   afterEach(() => {
     for (const { db } of testFiles) {
@@ -63,7 +62,7 @@ describe("Event Ordering Regression Tests", () => {
     // Subscribe - should get both events in order by timestamp, then by id
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -99,7 +98,7 @@ describe("Event Ordering Regression Tests", () => {
     // Subscribe - should get all events in order
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -108,7 +107,7 @@ describe("Event Ordering Regression Tests", () => {
 
     // Verify the order is stable (by checking timestamps and IDs)
     const expectedOrder = receivedEvents.sort((a, b) => {
-      const allEvents = bus.getEventsSince(undefined!);
+      const allEvents = bus.getEventsSince(undefined);
       const eventA = allEvents.find(e => e.id === a);
       const eventB = allEvents.find(e => e.id === b);
       if (!eventA || !eventB) return 0;
@@ -196,7 +195,7 @@ describe("Event Ordering Regression Tests", () => {
     // Subscribe - should get events in order by timestamp (which is essentially insert order here)
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -205,7 +204,7 @@ describe("Event Ordering Regression Tests", () => {
 
     // The key requirement: ordering must be DETERMINISTIC and CONSISTENT
     // We verify this by checking that the order doesn't change on subsequent queries
-    const allEvents = bus.getEventsSince(undefined!);
+    const allEvents = bus.getEventsSince(undefined);
     const eventMap = new Map(allEvents.map(e => [e.id, e]));
 
     const sortedById = [...eventMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map(e => e.id);
@@ -289,14 +288,14 @@ describe("Event Ordering Regression Tests", () => {
     // Subscribe - should get all events in a consistent order
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     assert.ok(receivedEvents.length === 3, "Should receive all 3 events");
 
     // Verify deterministic ordering by checking we can reconstruct the same order
-    const allEvents = bus.getEventsSince(undefined!);
+    const allEvents = bus.getEventsSince(undefined);
     const eventMap = new Map(allEvents.map(e => [e.id, e]));
 
     // Sort by timestamp (primary), then by ID (secondary for tie-breaking)

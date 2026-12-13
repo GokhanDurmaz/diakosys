@@ -4,7 +4,7 @@ import { Badge } from '../ui/badge';
 import { cn } from '../../theme/hooks';
 import { liveEvents, type LiveConnectionState } from '../../api/live-events';
 
-export interface ConnectionState extends LiveConnectionState {}
+export type ConnectionState = LiveConnectionState;
 
 interface ConnectionStatusProps {
   onStatusChange?: (status: ConnectionState) => void;

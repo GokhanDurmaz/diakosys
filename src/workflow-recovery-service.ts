@@ -57,7 +57,7 @@ export class WorkflowRecoveryService {
     this.adapterFactory = options.adapterFactory;
     this.executionLeaseTtlMs = options.executionLeaseTtlMs;
     this.checkIntervalMs = interval;
-    this.onRecovery = options.onRecovery ?? (() => {});
+    this.onRecovery = options.onRecovery ?? (() => { /* no-op */ });
     this.owner =
       options.ownerPrefix !== undefined
         ? `${options.ownerPrefix}_${process.pid}_${Math.random().toString(36).slice(2, 9)}`

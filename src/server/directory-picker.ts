@@ -97,7 +97,7 @@ type OsaRunResult =
 
 function isCancellation(error: OsaScriptProcessError, stderr: string): boolean {
   const detail = `${error.message}\n${stderr}`;
-  return /User cancel+ed/i.test(detail) || /\(-128\)/.test(detail);
+  return /User cancel+ed/i.test(detail) || detail.includes('(-128)');
 }
 
 function isTimeout(error: OsaScriptProcessError): boolean {

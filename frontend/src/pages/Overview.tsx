@@ -611,7 +611,7 @@ function StatCard({ title, value, icon, caption, variant = 'default' }: StatCard
 }
 
 function TaskRow({ task }: { task: Task }) {
-  const state = task.state as TaskState;
+  const state = task.state;
 
   return (
     <div

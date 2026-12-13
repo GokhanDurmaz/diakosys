@@ -114,15 +114,6 @@ function isolateEnv(): Record<string, string | undefined> {
   return saved;
 }
 
-function withIsolatedEnv<T>(fn: () => T): T {
-  const saved = isolateEnv();
-  try {
-    return fn();
-  } finally {
-    restoreEnv(saved);
-  }
-}
-
 /** Async variant for tests that await promises (e.g. the interactive hook). */
 async function withIsolatedEnvAsync<T>(fn: () => Promise<T>): Promise<T> {
   const saved = isolateEnv();
@@ -571,7 +562,7 @@ test("without a user config, resolveConfig falls back to the documented defaults
   assert.equal(config.endpoint, "http://localhost:8082/v1");
   process.env.HOME = "";
   delete process.env.DIAKOSYS_AUTO_DISCOVERY;
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 test("a saved first-run config supplies provider, model, agent and the remote endpoint", async () => {
@@ -594,7 +585,7 @@ test("a saved first-run config supplies provider, model, agent and the remote en
   assert.equal(config.endpoint, REMOTE_ENDPOINT);
   assert.equal(resolveEndpoint(), REMOTE_ENDPOINT);
   process.env.HOME = "";
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 test("environment variables win over the saved first-run config", async () => {
@@ -622,7 +613,7 @@ test("environment variables win over the saved first-run config", async () => {
   process.env.DIAKOSYS_ORCHESTRATOR_PROVIDER = "";
   process.env.DIAKOSYS_ORCHESTRATOR_MODEL_ID = "";
   process.env.DIAKOSYS_ORCHESTRATOR_AGENT = "";
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 test("DIAKOSYS_ORCHESTRATOR_MODEL replaces provider/model entirely, the saved agent still applies", async () => {
@@ -646,7 +637,7 @@ test("DIAKOSYS_ORCHESTRATOR_MODEL replaces provider/model entirely, the saved ag
   process.env.HOME = "";
   delete process.env.DIAKOSYS_AUTO_DISCOVERY;
   process.env.DIAKOSYS_ORCHESTRATOR_MODEL = "";
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 test("a partially saved config fills the missing side from the defaults", async () => {
@@ -661,7 +652,7 @@ test("a partially saved config fills the missing side from the defaults", async 
   assert.equal(config.agent, undefined);
   process.env.HOME = "";
   delete process.env.DIAKOSYS_AUTO_DISCOVERY;
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 test("junk saved values are ignored: defaults win and nothing crashes", async () => {
@@ -683,7 +674,7 @@ test("junk saved values are ignored: defaults win and nothing crashes", async ()
   assert.equal(config.endpoint, REMOTE_ENDPOINT);
   process.env.HOME = "";
   delete process.env.DIAKOSYS_AUTO_DISCOVERY;
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
 // ——— shouldRunFirstRunSetup: the interactive gate ———
@@ -1036,7 +1027,7 @@ test("non-interactive `doctor --mock` with a global opencode config present does
   const r = await runCli(["doctor", "--mock"], home);
   assert.equal(r.code, 0, `doctor --mock must exit 0, stderr: ${r.stderr}`);
   assert.equal(r.stderr, "");
-  assert.match(r.stdout, /skip  opencode — --mock requested/);
+  assert.match(r.stdout, /skip {2}opencode — --mock requested/);
   assert.equal(fs.existsSync(diakosysConfigPath(home)), false);
 });
 
@@ -1196,7 +1187,7 @@ test("v1: the configured agent reaches prompt_async when the caller passes none"
       directory: PROJECT_DIR,
     });
     assert.ok(result.sessionId.length > 0);
-    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && /\/prompt_async$/.test(r.pathname));
+    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && r.pathname.endsWith("/prompt_async"));
     assert.ok(prompt !== undefined, "prompt_async must be called");
     const body = JSON.parse(prompt.body) as Record<string, unknown>;
     assert.equal(body.agent, "plan");
@@ -1222,7 +1213,7 @@ test("v1: without a configured agent the prompt body carries no agent field (ser
       description: "no agent anywhere",
       directory: PROJECT_DIR,
     });
-    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && /\/prompt_async$/.test(r.pathname));
+    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && r.pathname.endsWith("/prompt_async"));
     assert.ok(prompt !== undefined);
     const body = JSON.parse(prompt.body) as Record<string, unknown>;
     assert.equal("agent" in body, false);
@@ -1249,7 +1240,7 @@ test("v1: an explicit per-call agent wins over the configured one", async () => 
       directory: PROJECT_DIR,
       agent: "build",
     });
-    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && /\/prompt_async$/.test(r.pathname));
+    const prompt = findRequest(stub.requests, (r) => r.method === "POST" && r.pathname.endsWith("/prompt_async"));
     assert.ok(prompt !== undefined);
     const body = JSON.parse(prompt.body) as Record<string, unknown>;
     assert.equal(body.agent, "build");
@@ -1263,8 +1254,8 @@ test("v1: an explicit per-call agent wins over the configured one", async () => 
 // ——— v2: the agent is bound at session creation ———
 
 /** v2-wire stub: only what createV2Client().create() needs (POST /api/session). */
-async function startV2SessionStub(): Promise<{ url: string; bodies: Array<Record<string, unknown>>; close(): Promise<void> }> {
-  const bodies: Array<Record<string, unknown>> = [];
+async function startV2SessionStub(): Promise<{ url: string; bodies: Record<string, unknown>[]; close(): Promise<void> }> {
+  const bodies: Record<string, unknown>[] = [];
   const server = http.createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -1304,7 +1295,7 @@ async function startV2SessionStub(): Promise<{ url: string; bodies: Array<Record
 
 test("v2: session.create carries the configured agent", async () => {
   const stub = await startV2SessionStub();
-  const client = createV2Client({ url: stub.url, close() {} }, {
+  const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,
     model: { providerID: "mimo-q8-m5", modelID: "mimo-q8" },
     agent: "plan",
@@ -1326,7 +1317,7 @@ test("v2: session.create carries the configured agent", async () => {
 
 test("v2: without an agent the session.create body is unchanged (no agent key at all)", async () => {
   const stub = await startV2SessionStub();
-  const client = createV2Client({ url: stub.url, close() {} }, {
+  const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,
     model: { providerID: "mimo-q8-m5", modelID: "mimo-q8" },
     location: { directory: PROJECT_DIR },
@@ -1345,7 +1336,7 @@ test("v2: without an agent the session.create body is unchanged (no agent key at
 
 test("v2: an explicit create directory overrides the adapter location", async () => {
   const stub = await startV2SessionStub();
-  const client = createV2Client({ url: stub.url, close() {} }, {
+  const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,
     model: { providerID: "mimo-q8-m5", modelID: "mimo-q8" },
     agent: "plan",

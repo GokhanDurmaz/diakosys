@@ -45,8 +45,8 @@ class ToolPartAdapter implements OpenCodeAdapter {
     workDirectory: undefined,
     endpoint: undefined,
   };
-  readonly calls: Array<{ title: string; description: string; directory: string; agent?: string }> = [];
-  readonly aborted: Array<string | undefined> = [];
+  readonly calls: { title: string; description: string; directory: string; agent?: string }[] = [];
+  readonly aborted: (string | undefined)[] = [];
   private readonly result: OpenCodePromptResult;
 
   constructor(result: OpenCodePromptResult) {
@@ -133,9 +133,9 @@ test("execution captures tool-call count and distinct tool names", async () => {
   try {
     const id = await toVerifying(s);
     const task = s.store.getTask(id);
-    assert.equal(task?.executionMetadata["toolCalls"], 4);
-    assert.equal(task?.executionMetadata["tools"], "read,edit,bash");
-    assert.equal(task?.executionMetadata["sessionId"], "ses_mock_tools");
+    assert.equal(task?.executionMetadata.toolCalls, 4);
+    assert.equal(task?.executionMetadata.tools, "read,edit,bash");
+    assert.equal(task?.executionMetadata.sessionId, "ses_mock_tools");
   } finally {
     s.close();
   }
@@ -150,7 +150,7 @@ test("verification pass moves VERIFYING → DONE and records the verdict", async
     assert.ok(done);
     assert.equal(done?.status, "DONE");
     const stored = s.store.getTask(id);
-    assert.equal(stored?.executionMetadata["verification"], "pass");
+    assert.equal(stored?.executionMetadata.verification, "pass");
     const history = s.store.eventsFor(id).map((e) => e.toState);
     assert.deepEqual(history, [
       "DISCOVERED",
@@ -176,7 +176,7 @@ test("verification failure moves VERIFYING → FAILED, rejecting direct DONE", a
     assert.ok(failed);
     assert.equal(failed.status, "FAILED");
     const stored = s.store.getTask(id);
-    assert.equal(stored?.executionMetadata["verification"], "fail");
+    assert.equal(stored?.executionMetadata.verification, "fail");
     // the verdict write clears the lease; failed tasks are retryable from BACKLOG
     const retried = s.store.transition(id, "BACKLOG");
     assert.equal(retried.status, "BACKLOG");
@@ -214,7 +214,7 @@ class DelayedAdapter implements OpenCodeAdapter {
     workDirectory: undefined,
     endpoint: undefined,
   };
-  readonly aborted: Array<string | undefined> = [];
+  readonly aborted: (string | undefined)[] = [];
   private readonly result: OpenCodePromptResult;
   readonly delayMs: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -249,7 +249,7 @@ class DelayedAdapter implements OpenCodeAdapter {
     if (this.timer === undefined) return;
     const timer = this.timer;
     this.timer = undefined;
-    clearTimeout(timer as unknown as NodeJS.Timeout);
+    clearTimeout(timer);
     return;
   }
 
@@ -274,7 +274,6 @@ async function toVerifyingWithTtl(s: ReturnType<typeof setup>, ttlMs = 1000): Pr
   s.store.transition(t.id, "IN_PROGRESS");
   s.store.transition(t.id, "REVIEW");
   s.store.transition(t.id, "VERIFYING");
-  const task = s.store.getTask(t.id)!;
   const now = Date.now();
   s.db
     .prepare("UPDATE tasks SET lease_owner = ?, lease_expires_at = ?, updated_at = ? WHERE id = ?")
@@ -333,7 +332,7 @@ test("expired lease: verification is skipped, nothing is written", async () => {
     });
     assert.equal(outcome.verdict, "skipped");
     assert.equal(s.store.getTask(id)?.status, "VERIFYING", "status must not change");
-    assert.equal(s.store.getTask(id)?.executionMetadata["verification"], undefined, "no verdict metadata");
+    assert.equal(s.store.getTask(id)?.executionMetadata.verification, undefined, "no verdict metadata");
   } finally {
     s.close();
   }
@@ -359,7 +358,7 @@ test("wrong owner: verification is skipped, nothing is written", async () => {
     });
     assert.equal(outcome.verdict, "skipped");
     assert.equal(s.store.getTask(id)?.status, "VERIFYING", "status must not change");
-    assert.equal(s.store.getTask(id)?.executionMetadata["verification"], undefined, "no verdict metadata");
+    assert.equal(s.store.getTask(id)?.executionMetadata.verification, undefined, "no verdict metadata");
   } finally {
     s.close();
   }
@@ -385,7 +384,7 @@ test("wrong generation: verification is skipped, stale exec_gen rejected", async
     });
     assert.equal(outcome.verdict, "skipped");
     assert.equal(s.store.getTask(id)?.status, "VERIFYING", "status must not change");
-    assert.equal(s.store.getTask(id)?.executionMetadata["verification"], undefined, "no verdict metadata");
+    assert.equal(s.store.getTask(id)?.executionMetadata.verification, undefined, "no verdict metadata");
   } finally {
     s.close();
   }
@@ -435,7 +434,7 @@ test("lease loss during verification: the prompt is aborted and its result disca
     });
     assert.equal(outcome.verdict, "skipped");
     assert.equal(s.store.getTask(id)?.status, "VERIFYING", "status must not change");
-    assert.equal(s.store.getTask(id)?.executionMetadata["verification"], undefined, "no verdict metadata");
+    assert.equal(s.store.getTask(id)?.executionMetadata.verification, undefined, "no verdict metadata");
     assert.equal(adapter.aborted.length, 1, "abort was requested");
   } finally {
     s.close();
@@ -463,16 +462,16 @@ test("atomic verdict and event persistence: one write, one transition event", as
     assert.equal(outcome.verdict, "fail");
     assert.equal(s.store.getTask(id)?.status, "FAILED");
     const stored = s.store.getTask(id);
-    assert.equal(stored?.executionMetadata["verification"], "fail");
-    assert.equal(stored?.executionMetadata["verificationNote"], "verifier fail: — gradle build failed");
+    assert.equal(stored?.executionMetadata.verification, "fail");
+    assert.equal(stored?.executionMetadata.verificationNote, "verifier fail: — gradle build failed");
     // the verdict write cleared the lease and bumped exec_gen in the same
     // statement as the transition event, so exactly one terminal event exists
     const events = s.store.eventsFor(id);
     assert.equal(events.length, 7, "one transition per state change");
     const terminal = events.find((e) => e.toState === "FAILED");
     assert.ok(terminal, "expected a FAILED transition event");
-    assert.equal(terminal!.eventType, "transition");
-    assert.equal(terminal!.detail, "verifier fail: — gradle build failed");
+    assert.equal(terminal.eventType, "transition");
+    assert.equal(terminal.detail, "verifier fail: — gradle build failed");
     // and the lease is gone, so no further lease-guarded write can land
     assert.equal(s.store.getTask(id)?.leaseOwner, null);
     assert.equal(s.store.heartbeatTaskLease(id, { owner: t.leaseOwner ?? "", execGen: t.execGen }, 120_000), false);

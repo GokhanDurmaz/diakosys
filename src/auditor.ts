@@ -195,16 +195,6 @@ function behaviourTerms(proposal: Proposal): string[] {
   return [...terms].slice(0, 12);
 }
 
-/** Does the test file exercise any of the claimed behaviour terms? */
-function findCoveredBehaviour(text: string, problem: string): string | undefined {
-  const terms = behaviourTerms({ problem, rationale: "" } as Proposal);
-  if (terms.length === 0) return undefined;
-  for (const term of terms) {
-    if (text.toLowerCase().includes(term)) return term;
-  }
-  return undefined;
-}
-
 /** Read a repository file as text. Returns undefined when it is missing or unreadable. */
 function readFileText(repoDir: string, file: string): string | undefined {
   const resolved = path.isAbsolute(file) ? file : path.join(repoDir, file);

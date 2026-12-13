@@ -143,7 +143,7 @@ async function executeClaimedTask(
   const heartbeatMs = options.noHeartbeat === true ? 0 : Math.max(1000, Math.floor(lease.ttlMs / 3));
   const heartbeat =
     heartbeatMs > 0
-      ? setInterval(async () => {
+      ? setInterval(() => {
           if (leaseLost) return;
           const renewed = store.heartbeatTaskLease(task.id, authority, lease.ttlMs);
           if (!renewed) {
@@ -152,7 +152,7 @@ async function executeClaimedTask(
             // name the in-flight session so the adapter cancels the agent's
             // work rather than just nudging it; if the adapter cannot honour
             // the abort (late results still arrive) the caller discards them
-            void adapter.abort(await adapter.activeSessionId()).catch(() => undefined);
+            void adapter.abort(adapter.activeSessionId()).catch(() => undefined);
           }
         }, heartbeatMs)
       : null;
@@ -197,7 +197,7 @@ async function executeClaimedTask(
 
               void (async () => {
                 try {
-                  const sessionId = await adapter.activeSessionId();
+                  const sessionId = adapter.activeSessionId();
                   if (sessionId) {
                     await adapter.abort(sessionId);
                   }

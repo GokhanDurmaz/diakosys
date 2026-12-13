@@ -116,7 +116,7 @@ export async function verifyTask(
         : 0;
   const heartbeat =
     heartbeatMs > 0 && authority !== undefined
-      ? setInterval(async () => {
+      ? setInterval(() => {
           if (leaseLost) return;
           const renewed = store.heartbeatTaskLease(task.id, authority, authority.ttlMs);
           if (!renewed) {
@@ -125,7 +125,7 @@ export async function verifyTask(
             // name the in-flight session so the adapter cancels the verifier's
             // work rather than just nudging it; late results are discarded by
             // the caller regardless
-            void adapter.abort(await adapter.activeSessionId()).catch(() => undefined);
+            void adapter.abort(adapter.activeSessionId()).catch(() => undefined);
           }
         }, heartbeatMs)
       : null;

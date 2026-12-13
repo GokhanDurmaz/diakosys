@@ -25,7 +25,7 @@ const DEFAULT_HEARTBEAT_EVERY_MS = 5_000;
 
 /** Default sink appends a newline — matches the CLI's `onOutput`/`process.stdout.write` contract. */
 function defaultSink(line: string): void {
-  // eslint-disable-next-line no-console
+   
   console.log(line);
 }
 

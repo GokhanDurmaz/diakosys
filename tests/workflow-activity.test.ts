@@ -63,7 +63,7 @@ function setup(): Harness {
 function rows(db: DatabaseSync, executionId: string) {
   return db
     .prepare(`SELECT sequence, kind, payload FROM workflow_activity WHERE execution_id = ? ORDER BY sequence`)
-    .all(executionId) as Array<{ sequence: number; kind: string; payload: string }>;
+    .all(executionId) as { sequence: number; kind: string; payload: string }[];
 }
 
 function kinds(db: DatabaseSync, executionId: string): string[] {

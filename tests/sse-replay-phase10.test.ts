@@ -12,10 +12,8 @@
 import assert from "node:assert";
 import { describe, it, afterEach } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import path from "node:path";
 import fs from "node:fs";
 import { EventBus } from "../src/events.ts";
-import type { SupportedEventType } from "../src/events.ts";
 
 const __dirname = import.meta.dirname;
 
@@ -36,7 +34,7 @@ const createTestDbWithBus = (): { db: DatabaseSync; bus: EventBus } => {
 };
 
 describe("SSE Replay-to-Live Transition Guarantees", () => {
-  let testFiles: Array<{ db: DatabaseSync; bus: EventBus }> = [];
+  let testFiles: { db: DatabaseSync; bus: EventBus }[] = [];
 
   afterEach(() => {
     // Clean up all test databases
@@ -71,7 +69,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     // Subscribe with Last-Event-ID undefined (replay from start)
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     // Wait a bit to ensure replay completes synchronously
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -117,7 +115,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
           schemaVersion: 1,
         });
       }
-    }, undefined!);
+    }, undefined);
 
     // Wait for both replay and live event to be delivered
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -162,7 +160,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     const received: string[] = [];
     const subscription = bus.subscribe((event) => {
       received.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     // Wait for replay to complete
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -242,7 +240,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
           });
         }
       }
-    }, undefined!);
+    }, undefined);
 
     // Wait for everything to be delivered
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -277,7 +275,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
       return originalUnsubscribeById(id);
     };
 
-    const subFn = bus.subscribe(() => {}, undefined!);
+    const subFn = bus.subscribe(() => undefined, undefined);
 
     assert.notEqual(subFn, undefined, "Should return unsubscribe function");
 
@@ -324,7 +322,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
 
     const sub1 = bus.subscribe((event) => {
       subscriber1Events.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -369,7 +367,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     // Subscribe without any prior events (empty history)
     const subscription = bus.subscribe((event) => {
       receivedEvents.push(event.id);
-    }, undefined!);
+    }, undefined);
 
     // Publish events after subscription
     for (let i = 1; i <= 3; i++) {
@@ -437,7 +435,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
           schemaVersion: 1,
         });
       }
-    }, undefined!);
+    }, undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 300));
 

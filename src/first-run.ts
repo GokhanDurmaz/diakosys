@@ -40,11 +40,11 @@ export interface OpencodeProviderInfo {
   name: string;
   /** settings.baseURL (current format) or options.baseURL (legacy format). */
   endpoint: string | undefined;
-  models: Array<{ id: string; name: string }>;
+  models: { id: string; name: string }[];
 }
 
 export interface OpencodeCatalog {
-  providers: Array<OpencodeProviderInfo>;
+  providers: OpencodeProviderInfo[];
   /** Agent ids configured in the global config's top-level `agent` map. */
   agents: string[];
 }
@@ -73,7 +73,7 @@ export interface SavedFirstRunConfig {
 }
 
 /** Built-in primary agents (see the module comment for the grounding). */
-export const BUILTIN_AGENTS: ReadonlyArray<{ id: string; label: string }> = [
+export const BUILTIN_AGENTS: readonly { id: string; label: string }[] = [
   { id: "build", label: "build (built-in) — the OpenCode default agent" },
   { id: "plan", label: "plan (built-in) — read-only planning agent" },
 ];
@@ -92,9 +92,9 @@ function baseURLFrom(block: Record<string, unknown> | undefined): string | undef
   return displayString(block?.baseURL);
 }
 
-function modelsFrom(models: Record<string, unknown> | undefined): Array<{ id: string; name: string }> {
+function modelsFrom(models: Record<string, unknown> | undefined): { id: string; name: string }[] {
   if (models === undefined) return [];
-  const out: Array<{ id: string; name: string }> = [];
+  const out: { id: string; name: string }[] = [];
   for (const [id, entry] of Object.entries(models)) {
     if (!isRecord(entry)) continue;
     out.push({ id, name: displayString(entry.name) ?? id });
@@ -109,8 +109,8 @@ function modelsFrom(models: Record<string, unknown> | undefined): Array<{ id: st
  * order. Providers without a baseURL are skipped — their models cannot be
  * configured without an endpoint to save.
  */
-export function buildModelChoices(catalog: OpencodeCatalog): Array<ModelChoice> {
-  const choices: Array<ModelChoice> = [];
+export function buildModelChoices(catalog: OpencodeCatalog): ModelChoice[] {
+  const choices: ModelChoice[] = [];
   for (const provider of catalog.providers) {
     if (provider.endpoint === undefined) continue;
     for (const model of provider.models) {
@@ -127,8 +127,8 @@ export function buildModelChoices(catalog: OpencodeCatalog): Array<ModelChoice> 
 }
 
 /** Built-in primary agents first, then configured agents (deduplicated). */
-export function buildAgentChoices(catalog: OpencodeCatalog): Array<AgentChoice> {
-  const out: Array<AgentChoice> = BUILTIN_AGENTS.map((b) => ({ id: b.id, label: b.label }));
+export function buildAgentChoices(catalog: OpencodeCatalog): AgentChoice[] {
+  const out: AgentChoice[] = BUILTIN_AGENTS.map((b) => ({ id: b.id, label: b.label }));
   for (const id of catalog.agents) {
     if (out.some((c) => c.id === id)) continue;
     out.push({ id, label: `${id} (configured in the global opencode config)` });
@@ -136,14 +136,14 @@ export function buildAgentChoices(catalog: OpencodeCatalog): Array<AgentChoice> 
   return out;
 }
 
-export function formatModelChoices(choices: ReadonlyArray<ModelChoice>): string[] {
+export function formatModelChoices(choices: readonly ModelChoice[]): string[] {
   return choices.map(
     (c, i) =>
       `[${i + 1}] ${c.providerName} (${c.providerID}) — model ${c.modelName} (${c.modelID}) — endpoint ${c.endpoint}`,
   );
 }
 
-export function formatAgentChoices(choices: ReadonlyArray<AgentChoice>): string[] {
+export function formatAgentChoices(choices: readonly AgentChoice[]): string[] {
   return choices.map((c, i) => `[${i + 1}] ${c.label}`);
 }
 
@@ -159,7 +159,7 @@ export function readOpencodeCatalog(configPath: string): OpencodeCatalog | undef
   }
   if (!isRecord(parsed)) return undefined;
 
-  const providers: Array<OpencodeProviderInfo> = [];
+  const providers: OpencodeProviderInfo[] = [];
 
   // Current schema: providers.<id>.{ name, settings.baseURL, models.<mid>.{ name } }
   const current = isRecord(parsed.providers) ? parsed.providers : undefined;

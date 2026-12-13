@@ -43,7 +43,7 @@ function setup(): Harness {
 
 function makeWorkflow(
   db: DatabaseSync,
-  stages: Array<{ id: string; name: string; instructions?: string }>,
+  stages: { id: string; name: string; instructions?: string }[],
 ) {
   return createWorkflow(db, {
     id: `wf_${stages.map((s) => s.id).join("_")}`,
@@ -142,7 +142,7 @@ test("retry: a failed stage is re-run from that stage and predecessors are prese
     );
     assert.equal(history[0]?.error, "stage 1 exploded", "an existing retry attempt record is preserved");
     assert.equal(
-      Number(h.db.prepare("SELECT retry_attempts FROM workflow_executions WHERE id = ?").get(executionId as string)?.retry_attempts),
+      Number(h.db.prepare("SELECT retry_attempts FROM workflow_executions WHERE id = ?").get(executionId)?.retry_attempts),
       1,
       "the started retry is counted on the execution",
     );

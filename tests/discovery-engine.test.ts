@@ -36,7 +36,7 @@ function tmpRepo(): string {
 
 const MODEL = "Qwen-Mimo/model";
 
-function proposal(title: string, priority: number, complexity: "low" | "medium" | "high", file: string = "src/main/java/io/diakosys/HealthEvaluator.java"): Proposal {
+function proposal(title: string, priority: number, complexity: "low" | "medium" | "high", file = "src/main/java/io/diakosys/HealthEvaluator.java"): Proposal {
   return {
     title,
     problem: `Problem for ${title}: a concrete, reproducible statement.`,
@@ -48,19 +48,6 @@ function proposal(title: string, priority: number, complexity: "low" | "medium" 
     complexity,
     verification: ["./gradlew test"],
   };
-}
-
-function engine(dir: string, options: Partial<DiscoveryOptions> = {}): { adapter: MockOpenCodeAdapter; engine: DiscoveryEngine } {
-  const adapter = new MockOpenCodeAdapter(() => JSON.stringify([proposal("Guard evaluator against NaN samples", 6, "low")]));
-  const discovery = new DiscoveryEngine(adapter, {
-    repoDir: dir,
-    model: MODEL,
-    maxProposalsPerArea: 1,
-    // an engine must never persist into the real home cache dir
-    cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-")),
-    ...options,
-  });
-  return { adapter, engine: discovery };
 }
 
 test("selectAreas caps an explicit request", () => {
@@ -355,7 +342,7 @@ test("onAreaStart reports each area with a 1-based index and the total", async (
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new MockOpenCodeAdapter(() => "[]");
-  const seen: Array<{ area: string; index: number; total: number }> = [];
+  const seen: { area: string; index: number; total: number }[] = [];
   try {
     await new DiscoveryEngine(adapter, {
       repoDir: dir,
@@ -534,8 +521,8 @@ test("areaInstruction's example object is valid JSON using this repository's rea
   // shape it could not reproduce, producing malformed segments.
   const exampleLine = prompt.split("\n").find((l) => l.startsWith('{"title":'));
   assert.ok(exampleLine !== undefined, "the prompt must contain a JSON example object");
-  const example = JSON.parse(exampleLine!) as Record<string, unknown>;
-  assert.deepEqual(example["verification"], ["node --test tests/queue.test.ts"], "the verification example must be this repository's real test command from package.json");
+  const example = JSON.parse(exampleLine) as Record<string, unknown>;
+  assert.deepEqual(example.verification, ["node --test tests/queue.test.ts"], "the verification example must be this repository's real test command from package.json");
   assert.ok(!prompt.includes("gradlew"), "the foreign gradle example must be gone");
   assert.ok(prompt.includes("node --test"), "the real test command must appear in the instruction");
 });
@@ -973,7 +960,7 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
   };
   /** Ordered record of every prompt and abort phase ("prompt:1", "abort:start", …). */
   readonly journal: string[] = [];
-  readonly aborted: Array<string | undefined> = [];
+  readonly aborted: (string | undefined)[] = [];
   private readonly outcomes: PromptOutcome[];
   private readonly abortBehavior: "delayed" | "rejecting" | "hanging";
   private calls = 0;
@@ -1214,12 +1201,12 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
     workDirectory: undefined,
     endpoint: undefined,
   };
-  private readonly outcomes: Array<"fail" | "ok">;
+  private readonly outcomes: ("fail" | "ok")[];
   private readonly failStats: TurnStats | undefined;
   private readonly okStats: TurnStats | undefined;
   private calls = 0;
 
-  constructor(outcomes: Array<"fail" | "ok">, stats: { fail?: TurnStats; ok?: TurnStats } = {}) {
+  constructor(outcomes: ("fail" | "ok")[], stats: { fail?: TurnStats; ok?: TurnStats } = {}) {
     this.outcomes = outcomes;
     this.failStats = stats.fail;
     this.okStats = stats.ok;
@@ -1501,7 +1488,7 @@ test("stage events fire in pipeline order for a successful run", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   try {
-    const { adapter, engine, events } = stageEngine(dir, cacheDir);
+    const { engine, events } = stageEngine(dir, cacheDir);
     await engine.run();
     const stageNames = new Set(["discovery", "evidence", "prompt", "opencode", "response", "proposal"]);
     const stageEvents = events.filter((e) => e.stage !== undefined && stageNames.has(e.stage) && e.event !== "turn-stats");
@@ -1678,7 +1665,7 @@ test("every started stage completes once per area with a real duration", async (
     }
     const proposalDone = stages.find(
       (e) => e.areaId === "architecture" && e.stage === "proposal" && e.event === "completed",
-    ) as (LifecycleEvent & { accepted?: number; rejected?: number }) | undefined;
+    );
     assert.equal(proposalDone?.accepted, 1);
     assert.equal(proposalDone?.rejected, 0);
   } finally {
@@ -1779,7 +1766,7 @@ test("proposal accept and reject events carry the reason, never the raw model re
     onLifecycle: (event) => events.push(event),
   });
   try {
-    const result = await engine.run();
+    await engine.run();
     const accepted = events.find((e) => e.stage === "proposal" && e.event === "accepted")!;
     assert.equal(accepted.areaId, "architecture");
     // sessionId is not on LifecycleEvent
@@ -1809,7 +1796,7 @@ test("a rejected proposal emits proposal.rejected with the validator's reason", 
     onLifecycle: (event) => events.push(event),
   });
   try {
-    const result = await engine.run();
+    await engine.run();
     const rejected = events.find((e) => e.stage === "proposal" && e.event === "rejected")!;
     assert.equal(rejected.areaId, "architecture");
     assert.equal(typeof rejected.error, "string");

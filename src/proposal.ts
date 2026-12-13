@@ -117,7 +117,7 @@ function plausibleTruncatedTail(text: string): string | undefined {
   const ch = text[j];
   if (ch === "{" || ch === '"') return tail;
   const firstQuote = tail.indexOf('"');
-  if (firstQuote !== -1 && tail.indexOf(":", firstQuote + 1) !== -1) return tail;
+  if (firstQuote !== -1 && tail.includes(":", firstQuote + 1)) return tail;
   return undefined;
 }
 
@@ -174,8 +174,8 @@ export function extractJsonCandidates(text: string): ParsedProposals {
       items.push(...value.filter(isObjectElement));
     } else if (value !== null && typeof value === "object") {
       const wrapper = value as Record<string, unknown>;
-      if (Array.isArray(wrapper["proposals"])) {
-        items.push(...(wrapper["proposals"] as unknown[]).filter(isObjectElement));
+      if (Array.isArray(wrapper.proposals)) {
+        items.push(...(wrapper.proposals as unknown[]).filter(isObjectElement));
       } else if (isProposalShaped(wrapper)) {
         items.push(value);
         consumedProposalSpans.push(segment);
@@ -330,7 +330,7 @@ export function validateProposal(raw: unknown, repoDir: string): ValidatedPropos
     evidence.push({
       file,
       symbol: typeof ev.symbol === "string" && ev.symbol.trim().length > 0 ? ev.symbol.trim() : undefined,
-      observation: observation.value as string,
+      observation: observation.value!,
     });
   }
 
@@ -366,12 +366,12 @@ export function validateProposal(raw: unknown, repoDir: string): ValidatedPropos
   return {
     ok: true,
     proposal: {
-      title: title.value as string,
-      problem: problem.value as string,
-      rationale: rationale.value as string,
+      title: title.value!,
+      problem: problem.value!,
+      rationale: rationale.value!,
       evidence,
-      approach: approach.value as string,
-      outcome: outcome.value as string,
+      approach: approach.value!,
+      outcome: outcome.value!,
       priority: v.priority,
       complexity: v.complexity as Complexity,
       risks,

@@ -147,7 +147,7 @@ export function TaskDrawer({ task, loading, error, onClose, onCompleted }: TaskD
               )}
             </div>
           ) : canComplete ? (
-            <form onSubmit={submitCompletion} className="space-y-2">
+            <form onSubmit={(event) => { void submitCompletion(event); }} className="space-y-2">
               <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                 Complete this task
               </h3>

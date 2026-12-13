@@ -22,7 +22,7 @@ import type { LifecycleEvent } from "./lifecycle.ts";
 type NowFn = () => number;
 
 /** The 15 pipeline stages, as `stage` → `event` pairs. */
-export const STAGE_NAMES: ReadonlyArray<[string, string]> = [
+export const STAGE_NAMES: readonly [string, string][] = [
   ["discovery", "started"],
   ["discovery", "completed"],
   ["discovery", "failed"],
@@ -55,7 +55,7 @@ export class StageLogger {
   private readonly startedAt = new Map<string, number>();
 
   constructor(options: StageLoggerOptions = {}) {
-    this.onLifecycle = options.onLifecycle ?? (() => {});
+    this.onLifecycle = options.onLifecycle ?? (() => { /* no-op */ });
     this.now = options.now ?? Date.now;
   }
 
@@ -121,7 +121,7 @@ export class StageLogger {
         event,
         ...extra,
       });
-    } catch (_err) {
+    } catch {
       // swallow: a broken observer cannot change discovery behaviour
     }
   }

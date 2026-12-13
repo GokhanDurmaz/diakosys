@@ -32,7 +32,7 @@ export function useCreateTask() {
     mutationFn: (data: { title: string; description?: string; priority?: number; state?: TaskState }) =>
       api.tasks.create(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
+      void queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
     },
   });
 }
@@ -45,7 +45,7 @@ export function useUpdateTask() {
       return api.tasks.update(variables.id, variables.data);
     },
     onSuccess: (_, variables: any) => {
-      queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
+      void queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
       queryClient.setQueryData([queryKeys.tasks, 'detail', variables.id], (old: Task | undefined) =>
         old ? { ...old, ...variables.data, updatedAt: new Date().toISOString() } : old
       );
@@ -62,7 +62,7 @@ export function useCompleteTask() {
     onSuccess: () => {
       // A completed task leaves the board and enters the history list, so both
       // the board query and every history page must be refreshed.
-      queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
+      void queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
     },
   });
 }
@@ -73,7 +73,7 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: (id: string) => api.tasks.delete(id),
     onSuccess: (_, id: string) => {
-      queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
+      void queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
       queryClient.removeQueries({ queryKey: [queryKeys.tasks, 'detail', id] });
     },
   });

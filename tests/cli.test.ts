@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
-import { Writable } from "node:stream";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -105,7 +104,7 @@ function seedFailedTask(db: DatabaseSync, title: string, attempts: number, meta:
 
 test("global CLI help exits cleanly and never creates the database", async () => {
   const { dbPath, home } = tempTarget();
-  const cases: Array<{ args: string[]; code: number; stderr?: RegExp }> = [
+  const cases: { args: string[]; code: number; stderr?: RegExp }[] = [
     { args: [], code: 0 },
     { args: ["help"], code: 0 },
     { args: ["run", "--help"], code: 0 },
@@ -141,8 +140,8 @@ test("mock CLI cycle completes a discovered task end-to-end (success path)", asy
     const tasks = db.store.listTasks();
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0]!.status, "DONE");
-    assert.equal(tasks[0]!.executionMetadata["verification"], "pass");
-    assert.match(String(tasks[0]!.executionMetadata["verificationNote"]), /^verifier pass:/);
+    assert.equal(tasks[0]!.executionMetadata.verification, "pass");
+    assert.match(String(tasks[0]!.executionMetadata.verificationNote), /^verifier pass:/);
   } finally {
     db.close();
   }
@@ -163,8 +162,8 @@ test("mock CLI verification failure marks the task FAILED and exits 1", async ()
     const tasks = db.store.listTasks();
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0]!.status, "FAILED");
-    assert.equal(tasks[0]!.executionMetadata["verification"], "fail");
-    assert.match(String(tasks[0]!.executionMetadata["verificationNote"]), /^verifier fail:/);
+    assert.equal(tasks[0]!.executionMetadata.verification, "fail");
+    assert.match(String(tasks[0]!.executionMetadata.verificationNote), /^verifier fail:/);
   } finally {
     db.close();
   }
@@ -308,9 +307,9 @@ test("task retry requeues a classified FAILED task without extra confirmation", 
     assert.ok(task !== undefined);
     assert.equal(task.status, "BACKLOG"); // requeued for planning
     assert.equal(task.attempts, 1); // accounting preserved
-    const failure = task.executionMetadata["failure"] as Record<string, unknown> | undefined;
+    const failure = task.executionMetadata.failure as Record<string, unknown> | undefined;
     assert.ok(failure !== undefined && typeof failure === "object");
-    assert.equal(failure["category"], "execution-error");
+    assert.equal(failure.category, "execution-error");
   } finally {
     db.close();
   }
@@ -402,7 +401,7 @@ test("orchestrator recover re-stamps expired leases, schedules retries and repor
   assert.match(first.stdout, /^retry-due: 0 task\(s\) requeued$/m);
   assert.match(
     first.stdout,
-    /^  pending discovery run disc_testrunning1: no lease recorded — operator confirmation required \(--confirm-unsafe\)$/m,
+    /^ {2}pending discovery run disc_testrunning1: no lease recorded — operator confirmation required \(--confirm-unsafe\)$/m,
   );
   assert.doesNotMatch(first.stdout, /discovery runs: \d+ interrupted/);
 
@@ -431,7 +430,7 @@ test("orchestrator recover re-stamps expired leases, schedules retries and repor
   assert.match(second.stdout, /^recovery: 0 task\(s\) re-stamped$/m);
   assert.match(second.stdout, /^retry scheduling: 0 scheduled, 0 exhausted$/m);
   // the skipped line must start on its own line, not glued onto `exhausted`
-  assert.match(second.stdout, /^  skipped task_\S+: retry already scheduled$/m);
+  assert.match(second.stdout, /^ {2}skipped task_\S+: retry already scheduled$/m);
   assert.match(second.stdout, /^retry-due: 0 task\(s\) requeued$/m);
   assert.match(second.stdout, /^discovery runs: 1 interrupted$/m);
 
@@ -719,7 +718,7 @@ test("task CRUD round-trip: add → list → tasks → show → status on one is
 
   const counted = await cli(["status"], dbPath, home);
   assert.equal(counted.code, 0);
-  assert.match(counted.stdout, /^DISCOVERED   1$/m);
+  assert.match(counted.stdout, /^DISCOVERED {3}1$/m);
   for (const state of TASK_STATES.filter((s) => s !== "DISCOVERED")) {
     assert.match(counted.stdout, new RegExp(`^${state.padEnd(12)} 0$`, "m"));
   }
@@ -771,8 +770,8 @@ test("task verify --pass completes a leaseless VERIFYING task as DONE", async ()
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "DONE");
-    assert.equal(task.executionMetadata["verification"], "pass");
-    assert.equal(task.executionMetadata["verificationNote"], "verification passed");
+    assert.equal(task.executionMetadata.verification, "pass");
+    assert.equal(task.executionMetadata.verificationNote, "verification passed");
     const events = db.store.eventsFor(id);
     const last = events[events.length - 1]!;
     assert.equal(last.eventType, "transition");
@@ -803,8 +802,8 @@ test("task verify --fail --note records the note and marks the task FAILED", asy
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "FAILED");
-    assert.equal(task.executionMetadata["verification"], "fail");
-    assert.equal(task.executionMetadata["verificationNote"], "audited fail note");
+    assert.equal(task.executionMetadata.verification, "fail");
+    assert.equal(task.executionMetadata.verificationNote, "audited fail note");
     const events = db.store.eventsFor(id);
     const last = events[events.length - 1]!;
     assert.equal(last.eventType, "transition");
@@ -838,7 +837,7 @@ test("task verify refuses verification from DISCOVERED with an exact transition 
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "DISCOVERED", "the state must remain unchanged");
-    assert.equal(task.executionMetadata["verification"], undefined);
+    assert.equal(task.executionMetadata.verification, undefined);
     assert.equal(db.store.eventsFor(id).length, 1, "only the creation event exists");
   } finally {
     db.close();
@@ -871,8 +870,8 @@ test("task verify refuses an actively leased task and changes nothing", async ()
     assert.ok(task !== undefined);
     assert.equal(task.status, "VERIFYING", "no verification state change may occur");
     assert.equal(task.leaseOwner, "external-verifier", "the lease is untouched");
-    assert.equal(task.executionMetadata["verification"], undefined);
-    assert.equal(task.executionMetadata["verificationNote"], undefined);
+    assert.equal(task.executionMetadata.verification, undefined);
+    assert.equal(task.executionMetadata.verificationNote, undefined);
   } finally {
     db.close();
   }
@@ -946,10 +945,10 @@ test("run --mock executes a READY task to VERIFYING and keeps the lease held", a
     assert.ok((task.leaseExpiresAt ?? 0) > Date.now(), "the lease is fresh");
     assert.ok(task.execGen >= 1, "the claim bumps exec_gen");
     // execution metadata persisted under the held lease (runner.ts:87-93)
-    assert.equal(task.executionMetadata["sessionId"], "ses_mock");
-    assert.equal(task.executionMetadata["finish"], "stop");
-    assert.equal(task.executionMetadata["output"], "mock executed: run me");
-    assert.equal(task.executionMetadata["toolCalls"], 0);
+    assert.equal(task.executionMetadata.sessionId, "ses_mock");
+    assert.equal(task.executionMetadata.finish, "stop");
+    assert.equal(task.executionMetadata.output, "mock executed: run me");
+    assert.equal(task.executionMetadata.toolCalls, 0);
     // a VERIFYING task is not claimable: a second run reports an empty queue
     const again = await cli(["run", "--mock", "--max", "1"], dbPath, home);
     assert.equal(again.code, 0);
@@ -1087,9 +1086,9 @@ test("run exits 1 when an execution fails (FAILED outcome sets the exit code)", 
       assert.equal(task.status, "FAILED");
       assert.equal(task.attempts, 1, "the claim bumped the attempt counter");
       assert.equal(task.leaseOwner, null, "recordVerdictHeld clears the lease on failure");
-      const message = String(task.executionMetadata["error"]);
+      const message = String(task.executionMetadata.error);
       assert.match(message, /^failed to create opencode session: /);
-      assert.equal(task.executionMetadata["failureKind"], "execution-error");
+      assert.equal(task.executionMetadata.failureKind, "execution-error");
       const events = db.store.eventsFor(id);
       assert.match(
         String(events[events.length - 1]?.detail),
@@ -1200,7 +1199,6 @@ function startDiscoveryStub(
     };
     const server = http.createServer((req, res) => {
       void (async () => {
-        let body = "";
         for await (const chunk of req) void chunk; // drain the request body
         const url = new URL(req.url ?? "/", "http://localhost");
         if (req.method === "POST" && url.pathname === "/__hook__/server-options") {
@@ -1441,32 +1439,6 @@ test("discover --dry-run prints proposals and persists nothing (no database, no 
   }
 });
 
-/** Drive `discover` in-process with a mock adapter, returning the isolated
- *  HOME as well so a test can pre-populate it (e.g. make the manifest
- *  directory unwritable) before the run. */
-async function discoverWithMockAndHome(
-  args: string[],
-  reply: string,
-): Promise<{ dbPath: string; home: string; close: () => void }> {
-  const { dbPath, home } = tempTarget();
-  const adapter = new MockOpenCodeAdapter(() => reply);
-  const savedEnv: NodeJS.ProcessEnv = {
-    DIAKOSYS_ORCHESTRATOR_DB: process.env.DIAKOSYS_ORCHESTRATOR_DB,
-    DIAKOSYS_ORCHESTRATOR_MODEL: process.env.DIAKOSYS_ORCHESTRATOR_MODEL,
-    HOME: process.env.HOME,
-  };
-  process.env.DIAKOSYS_ORCHESTRATOR_DB = dbPath;
-  process.env.DIAKOSYS_ORCHESTRATOR_MODEL = "Qwen-Mimo/model";
-  process.env.HOME = home;
-  try {
-    await discover(args, adapter);
-  } finally {
-    restoreEnv(savedEnv);
-  }
-  const db = openDatabase(dbPath);
-  return { dbPath, home, close: () => closeDatabase(db) };
-}
-
 /** Drive `discover` in-process with a mock adapter, returning the database it
  *  opened so the lock row can be read back afterwards.
  *
@@ -1627,13 +1599,13 @@ test("discover persists the proposal as a DISCOVERED task plus a completed run r
       const meta = task.executionMetadata;
       // the full proposal payload is preserved (JSON round-trip drops the
       // undefined risks/dependencies keys validateProposal sets)
-      assert.deepEqual(meta["proposal"], JSON.parse(DISCOVERY_STUB_REPLY)[0]);
-      const runMeta = meta["discoveryRun"] as { model?: unknown; at?: unknown; areas?: unknown };
+      assert.deepEqual(meta.proposal, JSON.parse(DISCOVERY_STUB_REPLY)[0]);
+      const runMeta = meta.discoveryRun as { model?: unknown; at?: unknown; areas?: unknown };
       assert.equal(runMeta.model, "Qwen-Mimo/model");
       assert.equal(runMeta.areas, "auto");
       assert.equal(typeof runMeta.at, "number");
-      assert.equal(meta["primaryFile"], "src/queue.ts");
-      assert.equal(meta["complexity"], "low");
+      assert.equal(meta.primaryFile, "src/queue.ts");
+      assert.equal(meta.complexity, "low");
 
       const run = db.db.prepare("SELECT * FROM discovery_runs").get() as Record<string, unknown> | undefined;
       assert.ok(run !== undefined);
@@ -1652,7 +1624,7 @@ test("discover persists the proposal as a DISCOVERED task plus a completed run r
 
     // the resumable-run manifest carries the accepted proposals
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
+      proposals: { title: string }[];
     };
     assert.equal(manifest.proposals.length, 1);
     assert.equal(manifest.proposals[0]?.title, "Document the queue claim invariant");
@@ -1820,8 +1792,8 @@ test("discover lists every rejected proposal on stdout and stores the rejections
       db.close();
     }
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
-      rejected: Array<{ reason: string }>;
+      proposals: { title: string }[];
+      rejected: { reason: string }[];
     };
     assert.equal(manifest.proposals.length, 0);
     assert.equal(manifest.rejected.length, 3);
@@ -1847,7 +1819,7 @@ test("discover keeps accepted proposals when the adapter also returns rejected o
     assert.match(lines[1] ?? "", /^accepted \S+$/);
     assert.match(
       lines[2] ?? "",
-      /^  rejected: \{"title":"mixed rejected"[^—]*— evidence file does not exist in repo: does\/not\/exist\/m\.ts$/,
+      /^ {2}rejected: \{"title":"mixed rejected"[^—]*— evidence file does not exist in repo: does\/not\/exist\/m\.ts$/,
     );
     assert.equal(
       lines[3],
@@ -1878,7 +1850,7 @@ test("discover keeps accepted proposals when the adapter also returns rejected o
     }
     // the manifest carries only the accepted proposal
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
+      proposals: { title: string }[];
     };
     assert.equal(manifest.proposals.length, 1);
     assert.equal(manifest.proposals[0]?.title, "Document the queue claim invariant");
@@ -1934,12 +1906,12 @@ test("discover --dry-run --area quality --lifecycle logs the audit-completed eve
     const r = await runStubbed("discover", ["--dry-run", "--area", "quality", "--lifecycle"], dbPath, home, stub.url);
     assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.equal(r.stderr, "");
-    const lifecycleLines = r.stdout.split("\n").filter((l) => l.startsWith("[") && /\] /.test(l));
+    const lifecycleLines = r.stdout.split("\n").filter((l) => l.startsWith("[") && l.includes('] '));
     // The engine logs its run/area/model-request/parse lifecycle events plus the stage logger events;
     // the audit-completed event is appended last, carrying the final counts.
     // Note: run.completed was removed as it appeared before audit ran.
     assert.equal(lifecycleLines.length, 23);
-    assert.match(lifecycleLines[lifecycleLines.length - 1] ?? "", /^\[\d\d:\d\d:\d\d\] INFO  discover\s+audit\s+completed accepted=0 rejected=1 durationMs=\d+$/);
+    assert.match(lifecycleLines[lifecycleLines.length - 1] ?? "", /^\[\d\d:\d\d:\d\d\] INFO {2}discover\s+audit\s+completed accepted=0 rejected=1 durationMs=\d+$/);
     assert.equal(lifecycleLines[lifecycleLines.length - 1], lifecycleLines[lifecycleLines.length - 1], "the audit event is the last lifecycle line");
   } finally {
     await stub.close();
@@ -1955,7 +1927,7 @@ test("discover --dry-run --verbose exposes the same detailed lifecycle and stage
     const r = await runStubbed("discover", ["--dry-run", "--area", "quality", "--verbose"], dbPath, home, stub.url);
     assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.equal(r.stderr, "");
-    const lifecycleLines = r.stdout.split("\n").filter((l) => l.startsWith("[") && /\] /.test(l));
+    const lifecycleLines = r.stdout.split("\n").filter((l) => l.startsWith("[") && l.includes('] '));
     // --verbose is the alias for the same opt-in detailed stream as
     // --lifecycle: the identical engine + stage lines, audit event last.
     // Note: run.completed was removed as it appeared before audit ran.
@@ -1984,8 +1956,8 @@ test("discover --dry-run --area 'quality,tests' attributes the rejection to ever
     assert.match(lines[0] ?? "", /^area tests: ok \(0 proposals, 1 rejected\)$/);
     assert.match(lines[1] ?? "", /^area quality: ok \(0 proposals, 1 rejected\)$/);
     assert.equal(lines[2], "no proposals (dry run — no proposals or discovery runs were persisted (operational writes: database + coordinator lock))", "dry run prints no run summary");
-    assert.match(lines[3] ?? "", /^  rejected: Claim the lease before it expires — duplicate primary file src\/queue\.ts in this run$/);
-    assert.match(lines[4] ?? "", /^  rejected: Claim the lease before it expires — observation in src\/queue\.ts is not supported by the file's contents$/);
+    assert.match(lines[3] ?? "", /^ {2}rejected: Claim the lease before it expires — duplicate primary file src\/queue\.ts in this run$/);
+    assert.match(lines[4] ?? "", /^ {2}rejected: Claim the lease before it expires — observation in src\/queue\.ts is not supported by the file's contents$/);
     assert.equal(lines[5], "", "no trailing output");
   } finally {
     await stub.close();
@@ -2040,8 +2012,8 @@ test("discover re-persists the audited manifest with only VALID proposals", asyn
     // the manifest carries only the VALID proposal: the auditor-rejected one
     // must not survive into the accepted set
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
-      rejected: Array<{ raw: string }>;
+      proposals: { title: string }[];
+      rejected: { raw: string }[];
     };
     assert.equal(manifest.proposals.length, 1);
     assert.equal(manifest.proposals[0]?.title, "Document the queue claim invariant");
@@ -2062,8 +2034,8 @@ test("discover records the auditor's rejections in the manifest's existing rejec
     assert.equal(r.stderr, "");
 
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
-      rejected: Array<RejectedProposal>;
+      proposals: { title: string }[];
+      rejected: RejectedProposal[];
     };
     assert.equal(manifest.proposals.length, 1);
     assert.equal(manifest.rejected.length, 1, "the auditor's rejection must be recorded in the existing array");
@@ -2089,8 +2061,8 @@ test("discover reports persisted: true on the post-audit manifest write", async 
     // observable as the result's persisted flag: the final write must be the
     // one recorded.
     const manifest = JSON.parse(fs.readFileSync(runsJsonPath(home), "utf8")) as {
-      proposals: Array<{ title: string }>;
-      rejected: Array<RejectedProposal>;
+      proposals: { title: string }[];
+      rejected: RejectedProposal[];
       persisted: boolean;
     };
     assert.equal(manifest.persisted, true, "the final post-audit write must be recorded as persisted");
@@ -2326,7 +2298,7 @@ test("plan promotes a validated proposal to READY and records plan metadata", as
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "READY");
-    const plan = task.executionMetadata["plan"] as Record<string, unknown>;
+    const plan = task.executionMetadata.plan as Record<string, unknown>;
     assert.equal(plan.decision, "ready");
     assert.equal(plan.reason, "validated; moving to queue");
     assert.equal(plan.primaryFile, "src/queue.ts");
@@ -2336,8 +2308,8 @@ test("plan promotes a validated proposal to READY and records plan metadata", as
     assert.deepEqual(plan.conflictWith, []);
     assert.equal(typeof plan.plannedAt, "number");
     // metadata is patched, not replaced: the proposal payload survives planning
-    assert.ok(task.executionMetadata["proposal"] !== undefined);
-    assert.equal(task.executionMetadata["primaryFile"], "src/queue.ts");
+    assert.ok(task.executionMetadata.proposal !== undefined);
+    assert.equal(task.executionMetadata.primaryFile, "src/queue.ts");
   } finally {
     db.close();
   }
@@ -2443,7 +2415,7 @@ test("plan invalid arguments leave the database and manifest unchanged", async (
     // the task is still DISCOVERED — planning never ran
     assert.ok(db.store.getTask(id) !== undefined);
     assert.equal(db.store.getTask(id)!.status, "DISCOVERED");
-    assert.equal(db.store.getTask(id)!.executionMetadata["plan"], undefined);
+    assert.equal(db.store.getTask(id)!.executionMetadata.plan, undefined);
     // and no discovery-run manifest was written
     assert.equal(fs.existsSync(runsJsonPath(home)), false);
   } finally {
@@ -2510,7 +2482,7 @@ test("plan skips DISCOVERED tasks without a proposal payload", async () => {
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "DISCOVERED", "skipped tasks are not transitioned");
-    assert.equal(task.executionMetadata["plan"], undefined);
+    assert.equal(task.executionMetadata.plan, undefined);
     const events = db.store.eventsFor(id);
     assert.match(String(events[events.length - 1]?.detail), /no proposal payload/);
   } finally {
@@ -2548,7 +2520,7 @@ test("plan is refused while a foreign coordinator holds the instance lock", asyn
     const task = db.store.getTask(id);
     assert.ok(task !== undefined);
     assert.equal(task.status, "DISCOVERED", "planning must not touch anything");
-    assert.equal(task.executionMetadata["plan"], undefined);
+    assert.equal(task.executionMetadata.plan, undefined);
   } finally {
     db.close();
   }

@@ -15,7 +15,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApiServer } from "../src/server/api.ts";
 import { closeDatabase, openDatabase } from "../src/db.ts";
-import { createWorkflow } from "../src/workflow.ts";
 import type { WorkflowExecution } from "../src/workflow.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import type { AgentDescriptor, OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
@@ -100,7 +99,7 @@ async function startHarness(adapterFactory: () => OpenCodeAdapter): Promise<Harn
 
 async function createWorkflowViaApi(
   harness: Harness,
-  stages: Array<{ name: string; instructions?: string }>,
+  stages: { name: string; instructions?: string }[],
   name: string,
 ): Promise<{ id: string }> {
   const id = `wf_retry_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

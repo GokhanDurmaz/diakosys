@@ -59,8 +59,6 @@ function makeV2Client(handlers: {
 }
 
 const build: AgentDescriptor = { id: "build", name: "Build", mode: "primary" as const, hidden: false };
-const plan: AgentDescriptor = { id: "plan", name: "Plan", mode: "primary" as const, hidden: false };
-const reviewer: AgentDescriptor = { id: "diakosys-reviewer", name: "Diakosys Reviewer", mode: "subagent" as const, hidden: false };
 
 test("v2 catalog: empty snapshots are retried until a stable catalog appears", async () => {
   const snapshots = [[], [], [build], [build], [build], [build]];
@@ -97,12 +95,8 @@ test("v2 catalog: readiness requires consecutive identical snapshots", async () 
 });
 
 test("v2 catalog: empty until timeout throws CatalogUnavailableError", async () => {
-  let callCount = 0;
   const { client, calls } = makeV2Client({
-    list: async () => {
-      callCount += 1;
-      return [];
-    },
+    list: async () => [],
     get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   }, { pollIntervalMs: 10, settleMs: 20, timeoutMs: 120 });
   await assert.rejects(client.listAgents("/tmp/project"), (err) => {

@@ -297,7 +297,7 @@ test("validation rejects evidence paths escaping the repo", () => {
 test("validation rejects incomplete or vague proposals", () => {
   const repo = tmpRepo();
   try {
-    const cases: Array<[unknown, RegExp]> = [
+    const cases: [unknown, RegExp][] = [
       [makeProposal({ title: "x" }), /title too short/],
       [makeProposal({ problem: "too short" }), /problem too short/],
       [makeProposal({ evidence: [] }), /evidence must be a non-empty array/],

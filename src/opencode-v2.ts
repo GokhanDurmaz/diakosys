@@ -1,16 +1,13 @@
 import {
   OpenCode,
-  type EventSubscribeInput,
-  type SessionMessagesResponse,
   type SessionMessageAssistant,
-  type SessionMessageInfo,
   type AgentInfo,
 } from "@opencode/client";
-import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
+import {basicAuthHeader, type ServerOptions} from "./opencode-server.ts";
 
 import type { OpenCodeActivity, OpenCodePromptResult, TurnStats } from "./opencode.ts";
 import type { AgentDescriptor } from "./agent-catalog.ts";
-import { UnknownAgentError, CatalogUnavailableError } from "./errors.ts";
+import {CatalogUnavailableError} from "./errors.ts";
 import { isAgentNotFoundError } from "@opencode/client";
 
 /**
@@ -223,7 +220,7 @@ function v2Probe(client: ReturnType<typeof OpenCode.make>, baseUrl: string, loca
   return new Promise((resolve, reject) => {
     void client
       .agent.list({ location })
-      .then((agents) => {
+      .then(() => {
         // v2 has no per-request error envelope; a transport failure surfaces
         // as a thrown ClientError instead.
         resolve(baseUrl);
@@ -359,7 +356,7 @@ function v2Abort(client: ReturnType<typeof OpenCode.make>, sessionId: string): P
 }
 
 /** Terminal (non-streaming) signals: the run is done or errored. */
-const TERMINAL_EVENT_TYPES: Array<string> = [
+const TERMINAL_EVENT_TYPES: string[] = [
   "session.idle",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -401,7 +398,7 @@ function emptyTokenSums(): TokenSums {
 function accumulateTokens(raw: unknown, sums: TokenSums): boolean {
   if (!isRecord(raw)) return false;
   const cache = isRecord(raw.cache) ? raw.cache : {};
-  const fields: Array<["input" | "output" | "reasoning" | "cacheRead" | "cacheWrite", unknown]> = [
+  const fields: ["input" | "output" | "reasoning" | "cacheRead" | "cacheWrite", unknown][] = [
     ["input", raw.input],
     ["output", raw.output],
     ["reasoning", raw.reasoning],
@@ -640,7 +637,7 @@ function activityTokens(raw: unknown): ActivityTokens | undefined {
     cacheRead?: number;
     cacheWrite?: number;
   } = {};
-  const fields: Array<["input" | "output" | "reasoning" | "cacheRead" | "cacheWrite", unknown]> = [
+  const fields: ["input" | "output" | "reasoning" | "cacheRead" | "cacheWrite", unknown][] = [
     ["input", raw.input],
     ["output", raw.output],
     ["reasoning", raw.reasoning],
@@ -946,7 +943,7 @@ async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2Promp
 
 /** Text content only, joined in stream order — the deliverable is in the LAST
  * assistant message, so later messages overwrite earlier narration. */
-function normalizeText(content: Array<{ type: string; text?: unknown }>): string {
+function normalizeText(content: { type: string; text?: unknown }[]): string {
   return (content ?? [])
     .filter((c) => c.type === "text")
     .map((c) => c.text ?? "")
@@ -959,7 +956,7 @@ function normalizeText(content: Array<{ type: string; text?: unknown }>): string
  * already consumes (`type === "tool"` with a `tool` field). Tool calls keep
  * their `tool` name and state; text/reasoning entries keep their type.
  */
-function normalizeParts(content: Array<{ type: string; text?: unknown; name?: unknown; state?: unknown; id?: unknown }>): unknown[] {
+function normalizeParts(content: { type: string; text?: unknown; name?: unknown; state?: unknown; id?: unknown }[]): unknown[] {
   return (content ?? []).map((entry) => {
     if (entry.type === "tool") {
       return { type: "tool", tool: entry.name, state: entry.state, id: entry.id };

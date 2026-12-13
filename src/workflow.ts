@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { TaskState } from "./types.ts";
 import { resolveConfig } from "./config.ts";
 import { withWriteTx } from "./tx.ts";
 import { validateAssignments } from "./agent-catalog.ts";
@@ -404,19 +403,14 @@ export function validateWorkflowInput(
  */
 export async function discoverAvailableAgents(): Promise<{
   success: boolean;
-  agents: Array<{ id: string; name: string; description?: string }> | null;
+  agents: { id: string; name: string; description?: string }[] | null;
   error?: string;
 }> {
   try {
-    const config = resolveConfig();
-
-    if (!config || (typeof config === 'object' && 'then' in config)) {
-      return {
-        success: false,
-        agents: null,
-        error: "No OpenCode configuration found",
-      };
-    }
+    // resolveConfig is async and throws when no endpoint can be resolved; the
+    // previous version checked the un-awaited Promise, which is always truthy
+    // and always has a `then` property.
+    await resolveConfig();
 
     // Return empty — this function is deprecated in favor of the live catalog
     // The real catalog comes from the adapter via listAgents()
@@ -446,7 +440,7 @@ export interface WorkflowExecutionStage {
   completedAt?: number;
   output?: string;
   error?: string;
-  retryHistory?: Array<{ attempt: number; error: string; started_at: number }>;
+  retryHistory?: { attempt: number; error: string; started_at: number }[];
 }
 
 export interface WorkflowExecution {
@@ -524,7 +518,7 @@ export function createExecutionTables(db: DatabaseSync): void {
   ensureExecutionColumn(db, "execution_stages", "output", "output TEXT");
   ensureExecutionColumn(db, "execution_stages", "error", "error TEXT");
   ensureExecutionColumn(db, "workflow_executions", "retry_attempts", "retry_attempts INTEGER NOT NULL DEFAULT 0");
-  ensureExecutionColumn(db, "execution_stages", "retry_history", "retry_history TEXT DEFAULT \'[]\'");
+  ensureExecutionColumn(db, "execution_stages", "retry_history", "retry_history TEXT DEFAULT '[]'");
 
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
@@ -558,7 +552,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
               output, error, id, retry_history
        FROM execution_stages WHERE execution_id = ? ORDER BY stage_index, rowid`,
     )
-    .all(executionId) as Array<Record<string, unknown>>;
+    .all(executionId) as Record<string, unknown>[];
 
   const byIndex = new Map<number, Record<string, unknown>>();
   for (const row of rows) byIndex.set(Number(row.stage_index), row);
@@ -724,7 +718,7 @@ export function listActiveExecutions(db: DatabaseSync): WorkflowExecution[] {
       `SELECT * FROM workflow_executions WHERE status IN ('running', 'failed')
        ORDER BY started_at DESC, rowid DESC`,
     )
-    .all() as Array<Record<string, unknown>>;
+    .all() as Record<string, unknown>[];
   return rows.map((row) => executionFromRow(db, row));
 }
 
@@ -734,7 +728,7 @@ export function listActiveExecutions(db: DatabaseSync): WorkflowExecution[] {
 export function listExecutionsForWorkflow(
   db: DatabaseSync,
   workflowId: string,
-  limit: number = 20,
+  limit = 20,
 ): WorkflowExecution[] {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
   const rows = db
@@ -742,7 +736,7 @@ export function listExecutionsForWorkflow(
       `SELECT * FROM workflow_executions WHERE workflow_id = ?
        ORDER BY started_at DESC, rowid DESC LIMIT ?`,
     )
-    .all(workflowId, safeLimit) as Array<Record<string, unknown>>;
+    .all(workflowId, safeLimit) as Record<string, unknown>[];
   return rows.map((row) => executionFromRow(db, row));
 }
 

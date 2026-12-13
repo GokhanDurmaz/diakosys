@@ -80,9 +80,9 @@ const HOLDING_STATES: readonly TaskState[] = ["READY", "IN_PROGRESS", "REVIEW", 
 const FILE_HOLDER_STATES: readonly TaskState[] = ["BACKLOG", ...HOLDING_STATES];
 
 function holdsPrimaryFile(task: Task, primaryFile: string): boolean {
-  const plan = task.executionMetadata["plan"] as PlanMeta | undefined;
+  const plan = task.executionMetadata.plan as PlanMeta | undefined;
   if (plan?.primaryFile === primaryFile) return true;
-  const proposal = task.executionMetadata["proposal"] as Proposal | undefined;
+  const proposal = task.executionMetadata.proposal as Proposal | undefined;
   return proposal?.evidence?.[0]?.file === primaryFile;
 }
 
@@ -116,7 +116,7 @@ export function planDiscoveredTasks(
   // Phase A: re-check BACKLOG tasks that waited on dependencies or conflicts
   const plannedEdges = dependencyEdges(store);
   for (const task of store.listTasks("BACKLOG")) {
-    const meta = task.executionMetadata["plan"] as PlanMeta | undefined;
+    const meta = task.executionMetadata.plan as PlanMeta | undefined;
     // Retry-requeued tasks re-enter BACKLOG via requeueRetryWithCoordinator
     // carrying the stale decision "ready" from their previous READY life (a
     // task must have been READY to be claimed, executed and failed). The
@@ -206,9 +206,9 @@ export function planDiscoveredTasks(
   const acceptedPrimaryFiles = new Set<string>();
   for (const t of store.listTasks()) {
     if (!FILE_HOLDER_STATES.includes(t.status)) continue;
-    const planPrimary = (t.executionMetadata["plan"] as PlanMeta | undefined)?.primaryFile;
+    const planPrimary = (t.executionMetadata.plan as PlanMeta | undefined)?.primaryFile;
     if (planPrimary !== undefined) acceptedPrimaryFiles.add(planPrimary);
-    const evidenceFile = (t.executionMetadata["proposal"] as Proposal | undefined)?.evidence?.[0]?.file;
+    const evidenceFile = (t.executionMetadata.proposal as Proposal | undefined)?.evidence?.[0]?.file;
     if (evidenceFile !== undefined) acceptedPrimaryFiles.add(evidenceFile);
   }
   // Recorded dependency edges snapshot (plan metadata only): fresh tasks are
@@ -219,14 +219,14 @@ export function planDiscoveredTasks(
   const recordedEdges = dependencyEdges(store);
 
   for (const task of store.listTasks("DISCOVERED")) {
-    const proposalRaw = task.executionMetadata["proposal"];
+    const proposalRaw = task.executionMetadata.proposal;
     if (proposalRaw === undefined) {
       withEventHistory(store, task, authority, "planner: no proposal payload — not a discovery task");
       store.recordPlanningWithCoordinator(task.id, "planner: no proposal payload — not a discovery task", authority);
       reports.push({ taskId: task.id, title: task.title, decision: "skipped", reason: "no proposal payload" });
       continue;
     }
-    const previous = task.executionMetadata["plan"] as PlanMeta | undefined;
+    const previous = task.executionMetadata.plan as PlanMeta | undefined;
     if (previous !== undefined && previous.decision !== "rejected") {
       if (previous.decision === "duplicate") {
         // Duplicate lifecycle: re-run the duplicate check every run. While a
@@ -338,8 +338,8 @@ export function planDiscoveredTasks(
         .filter(
           (t) =>
             t.id !== task.id &&
-            ((t.executionMetadata["plan"] as PlanMeta | undefined)?.primaryFile === primaryFile ||
-              (t.executionMetadata["proposal"] as Proposal | undefined)?.evidence?.[0]?.file === primaryFile),
+            ((t.executionMetadata.plan as PlanMeta | undefined)?.primaryFile === primaryFile ||
+              (t.executionMetadata.proposal as Proposal | undefined)?.evidence?.[0]?.file === primaryFile),
         )
         .filter((t) => FILE_HOLDER_STATES.includes(t.status))
         .map((t) => t.id);
@@ -454,7 +454,7 @@ export function planDiscoveredTasks(
  * executionMetadata.eventHistory (keeps a JSON snapshot for every decision).
  */
 function withEventHistory(store: TaskStore, task: Task, authority: CoordinatorAuthority, detail: string): void {
-  const current = task.executionMetadata["eventHistory"];
+  const current = task.executionMetadata.eventHistory;
   if (current !== undefined) return; // event history already maintained by the store
   store.setMetadataWithCoordinator(task.id, { eventHistory: JSON.stringify([detail]) }, authority);
 }
@@ -466,7 +466,7 @@ function withEventHistory(store: TaskStore, task: Task, authority: CoordinatorAu
 function unwrapProposal(raw: unknown): Proposal {
   if (typeof raw !== "object" || raw === null) return raw as Proposal;
   const candidate = raw as Record<string, unknown>;
-  const nested = candidate["proposal"];
+  const nested = candidate.proposal;
   if (
     nested !== undefined &&
     typeof nested === "object" &&
@@ -543,7 +543,7 @@ export function resolveDependencies(store: TaskStore, proposal: Proposal, selfId
 function dependencyEdges(store: TaskStore): Map<string, string[]> {
   const edges = new Map<string, string[]>();
   for (const t of store.listTasks()) {
-    const plan = t.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = t.executionMetadata.plan as PlanMeta | undefined;
     edges.set(t.id, plan?.dependencies ?? []);
   }
   return edges;
@@ -611,9 +611,9 @@ export function listDuplicateTitles(store: TaskStore, titles: Iterable<string>, 
  * Keep the highest-ranked proposal for each title-equivalent group; the rest
  * are reported as duplicates of the surviving title.
  */
-export function dedupeProposals(proposals: Proposal[], store: TaskStore): {
+export function dedupeProposals(proposals: Proposal[]): {
   kept: Proposal[];
-  duplicates: Array<{ proposal: Proposal; reason: string }>;
+  duplicates: { proposal: Proposal; reason: string }[];
   accepted: Proposal[];
 } {
   const ordered = [...proposals].sort((a, b) => {
@@ -625,7 +625,7 @@ export function dedupeProposals(proposals: Proposal[], store: TaskStore): {
   });
 
   const survivors = new Map<string, Proposal>();
-  const duplicates: Array<{ proposal: Proposal; reason: string }> = [];
+  const duplicates: { proposal: Proposal; reason: string }[] = [];
   for (const proposal of ordered) {
     if (survivors.has(proposal.title)) {
       duplicates.push({ proposal, reason: `duplicate of existing task title "${proposal.title}"` });

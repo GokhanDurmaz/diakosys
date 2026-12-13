@@ -3,13 +3,11 @@
  */
 
 import assert from "node:assert/strict";
-import { describe, it, before, after, beforeEach } from "node:test";
-import http from "node:http";
+import {describe, it, before, after} from "node:test";
 import { fileURLToPath } from "url";
 import path from "node:path";
 import fs from "node:fs";
 import { createApiServer } from "../src/server/api.ts";
-import { ERROR_CODES } from "../src/server/errors.ts";
 import type { TaskState } from "../src/types.ts";
 
 interface HealthResponse {
@@ -23,7 +21,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 describe("Diakosys API Server", () => {
   let server: ReturnType<typeof createApiServer>;
-  let port: number;
   let baseUrl: string;
   let dbPath: string | undefined;
 
@@ -43,11 +40,11 @@ describe("Diakosys API Server", () => {
     process.env.DIAKOSYS_ORCHESTRATOR_DB = dbPath;
 
     console.log(`[TEST] Starting API server with DB: ${dbPath}`);
-    const srv = await createApiServer("127.0.0.1", port = 0) as unknown as ReturnType<typeof createApiServer>;
+    const srv = await createApiServer("127.0.0.1", 0) as unknown as ReturnType<typeof createApiServer>;
     server = srv;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const addr = (server as any).server.address();
-    baseUrl = `http://127.0.0.1:${(addr as any).port}`;
+    baseUrl = `http://127.0.0.1:${(addr).port}`;
 
     console.log(`Test server running at ${baseUrl}`);
   });
@@ -81,8 +78,6 @@ describe("Diakosys API Server", () => {
   });
 
   describe("Task endpoints", () => {
-    let taskId: string;
-
     describe("GET /api/tasks", () => {
       it("should return empty list when no tasks exist", async () => {
         const response = await fetch(`${baseUrl}/api/tasks`);
@@ -276,7 +271,6 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.description, "A test task for the API");
         assert.strictEqual(data.priority, 5);
         assert.strictEqual(data.status, "DISCOVERED");
-        taskId = data.id;
       });
 
       it("should reject missing title", async () => {

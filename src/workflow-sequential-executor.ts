@@ -175,7 +175,7 @@ export function failWorkflowExecution(
   db: DatabaseSync,
   executionId: string,
   error: string,
-  reason: string = "startup-error",
+  reason = "startup-error",
 ): boolean {
   if (!markExecutionFailed(db, executionId, error)) return false;
   publishWorkflowEvent("workflow.failed", executionId, { reason, error });
@@ -736,7 +736,7 @@ export function recoverWorkflowExecutions(
 
       const stages = db
         .prepare(`SELECT stage_index, status FROM execution_stages WHERE execution_id = ?`)
-        .all(row.id) as unknown as Array<{ stage_index: number; status: string }>;
+        .all(row.id) as unknown as { stage_index: number; status: string }[];
       const runningIndexes = stages
         .filter((stage) => stage.status === "running")
         .map((stage) => Number(stage.stage_index))
@@ -839,7 +839,6 @@ export function recoverWorkflowExecutionsWithEvents(
   db: DatabaseSync,
   coordinatorAuthority: CoordinatorAuthority,
   executionLeaseTtlMs: number,
-  _eventBus?: unknown,
 ): WorkflowRecoveryReport {
   return recoverWorkflowExecutions(db, coordinatorAuthority, executionLeaseTtlMs);
 }

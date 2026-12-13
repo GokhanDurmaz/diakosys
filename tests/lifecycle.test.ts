@@ -48,7 +48,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 const LINE = /^\[\d\d:\d\d:\d\d\] (INFO|DEBUG|WARN|ERROR) {2}\S+\s+\S+\s+\S+/m;
 
 function opAndStage(line: string): { level: string; op: string; stage: string; event: string } | undefined {
-  const m = line.match(/^\[(\d\d):(\d\d):(\d\d)\] (\w+)\s+(\S+)\s+(\S+)\s+(\S+)/);
+  const m = /^\[(\d\d):(\d\d):(\d\d)\] (\w+)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(line);
   if (m === null) return undefined;
   return { level: m[4] ?? "", op: m[5] ?? "", stage: m[6] ?? "", event: m[7] ?? "" };
 }
@@ -360,7 +360,7 @@ async function cli(args: string[], dbPath: string, home: string): Promise<CliRun
   try {
     const { stdout, stderr } = await execFileP(process.execPath, [CLI_ENTRY, ...args], {
       cwd: ROOT,
-      env: env as NodeJS.ProcessEnv,
+      env: env,
       encoding: "utf8",
       timeout: 120_000,
     });
@@ -485,7 +485,7 @@ test("discover --lifecycle emits the engine's start event and releases resources
   process.stdout.write = ((chunk: string | Uint8Array): boolean => {
     captured.push(String(chunk));
     return true;
-  }) as typeof process.stdout.write;
+  });
   try {
     let threw: unknown;
     try {

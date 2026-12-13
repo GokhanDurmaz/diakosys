@@ -90,7 +90,7 @@ function chartTheme(theme: 'dark' | 'light'): { ink: string; muted: string; grid
   };
 }
 
-function durationSeries(trend: Array<{ averageDurationMs: number | null }>): Array<number | null> {
+function durationSeries(trend: { averageDurationMs: number | null }[]): (number | null)[] {
   // Average durations are reported in ms; the axis is in seconds for legibility.
   return trend.map((point) => (point.averageDurationMs === null ? null : Math.round(point.averageDurationMs / 100) / 10));
 }

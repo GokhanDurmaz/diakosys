@@ -33,7 +33,7 @@ after(() => {
   for (const dir of tmpCacheDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function proposal(title: string, priority: number, complexity: "low" | "medium" | "high", file: string = "src/main/java/io/diakosys/HealthEvaluator.java"): Proposal {
+function proposal(title: string, priority: number, complexity: "low" | "medium" | "high", file = "src/main/java/io/diakosys/HealthEvaluator.java"): Proposal {
   return {
     title,
     problem: `Problem for ${title}: a concrete, reproducible statement.`,
@@ -93,7 +93,7 @@ test("engine reports malformed proposal segments instead of failing", async () =
 
 test("engine marks the area with an error when the model fails", async () => {
   const dir = tmpRepo();
-  const adapter = new MockOpenCodeAdapter((i) => {
+  const adapter = new MockOpenCodeAdapter((_i) => {
     throw new Error("model exploded");
   });
   try {
@@ -108,7 +108,7 @@ test("engine marks the area with an error when the model fails", async () => {
 
 test("engine rejects cross-area duplicates and per-area proposal limits", async () => {
   const dir = tmpRepo();
-  const adapter = new MockOpenCodeAdapter((i) => JSON.stringify([proposal("Guard evaluator against NaN samples", 6, "low"), proposal("Fix flaky health checks", 3, "medium")]));
+  const adapter = new MockOpenCodeAdapter((_i) => JSON.stringify([proposal("Guard evaluator against NaN samples", 6, "low"), proposal("Fix flaky health checks", 3, "medium")]));
   try {
     const engine = new DiscoveryEngine(adapter, {
       repoDir: dir,
@@ -131,7 +131,7 @@ test("engine rejects cross-area duplicates and per-area proposal limits", async 
 test("engine skips a repository without a discoverable manifest", async () => {
   const dir = tmpRepo();
   fs.rmSync(path.join(dir, "src/main/java/io/diakosys/HealthEvaluator.java"));
-  const adapter = new MockOpenCodeAdapter((i) => "no findings");
+  const adapter = new MockOpenCodeAdapter((_i) => "no findings");
   try {
     const engine = new DiscoveryEngine(adapter, { repoDir: dir, model: MODEL, maxProposalsPerArea: 2, cacheDir: tmpCache(), areas: ["reliability"] });
     const result = await engine.run();
@@ -321,7 +321,7 @@ test("listRuns returns camelCase DiscoveryRunRecord fields (not the snake_case c
     assert.equal(record.rejected, 1);
     assert.equal(record.error, null);
     assert.equal(record.model, MODEL);
-    assert.equal(record["started_at"], undefined, "the raw snake_case column names are replaced by the alias");
+    assert.equal(record.started_at, undefined, "the raw snake_case column names are replaced by the alias");
   } finally {
     settings.close();
   }
@@ -347,7 +347,7 @@ test("a fresh DiscoveryRunStore over an empty database answers without throwing"
 
 test("engine never creates, modifies or deletes tasks", async () => {
   const dir = tmpRepo();
-  const adapter = new MockOpenCodeAdapter((i) => "mock");
+  const adapter = new MockOpenCodeAdapter((_i) => "mock");
   try {
     const engine = new DiscoveryEngine(adapter, { repoDir: dir, model: MODEL, maxProposalsPerArea: 2, cacheDir: tmpCache(), areas: ["reliability"] });
     const result = await engine.run();
