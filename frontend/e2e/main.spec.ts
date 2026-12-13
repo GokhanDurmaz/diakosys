@@ -94,10 +94,21 @@ test.describe('Diakosys Frontend - Main Acceptance Tests', () => {
   });
 
   test('should display empty states correctly', async ({ page }) => {
+    // The board has one empty marker per state column rather than a single
+    // page-level "Empty Backlog" message. Stubbing the task list makes the
+    // empty state independent of whatever the shared E2E database holds.
+    await page.route('**/api/tasks*', async (route) => {
+      await route.fulfill({ status: 200, json: { items: [], total: 0, limit: 100, offset: 0 } });
+    });
+
     await page.goto('/backlog');
 
-    const emptyState = page.locator('text=Empty Backlog');
-    await expect(emptyState).toBeVisible();
+    const board = page.locator('#kanban-board');
+    await expect(board).toBeVisible();
+    // The board holds every state a task can still move through, and each one
+    // renders its own empty marker.
+    await expect(board.locator('[data-testid="kanban-column"]')).toHaveCount(8);
+    await expect(board.getByText('No tasks', { exact: true })).toHaveCount(8);
   });
 
   test('should have proper loading skeletons', async ({ page }) => {

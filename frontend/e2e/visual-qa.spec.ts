@@ -47,19 +47,20 @@ test.describe('Diakosys Frontend - Visual QA', () => {
     await expect(healthCard.getByRole('heading', { name: 'All Systems Operational' })).toBeVisible();
     await expect(healthCard.getByText('Connected', { exact: true })).toBeVisible();
     await expect(healthCard.getByText('5', { exact: true })).toBeVisible();
-    await expect(healthCard.getByText('N/A', { exact: true })).toBeVisible();
+    await expect(healthCard.getByText('Last health check', { exact: true })).toBeVisible();
 
     // Additionally verify that health data fields are present
-    // The health card shows one field per metric type (Database, Migrations, Uptime)
+    // The health card shows one field per metric type (Database, Migrations
+    // applied, Last health check).
     const databaseField = page.locator('.grid > div').filter({ hasText: /Database/i });
     await expect(databaseField).toHaveCount(1);
 
-    // Verify migrations and uptime fields are also present
+    // Verify the migrations and health-check fields are also present
     const migrationsField = page.locator('.grid > div').filter({ hasText: /Migrations/i });
     await expect(migrationsField).toHaveCount(1);
 
-    const uptimeField = page.locator('.grid > div').filter({ hasText: /Uptime/i });
-    await expect(uptimeField).toHaveCount(1);
+    const healthCheckField = page.locator('.grid > div').filter({ hasText: /Last health check/i });
+    await expect(healthCheckField).toHaveCount(1);
   });
 
   test('should display metric cards', async ({ page }) => {

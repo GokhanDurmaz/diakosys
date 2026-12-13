@@ -159,20 +159,24 @@ test.describe('Kanban Multi-Client SSE Synchronization', () => {
     expect(finalCount).toBeGreaterThanOrEqual(initialCount + 1);
     await page1.close();
   });
-  test('Scenario F: All backend states displayed in columns', async ({ browser }) => {
+  test('Scenario F: every board state is displayed as a column', async ({ browser }) => {
     const page = await browser.newPage();
     await page.goto('/backlog');
     await Promise.all([page.waitForLoadState('networkidle')]);
     await page.waitForTimeout(1000);
-    const expectedColumns = [
-      'Discovered', 'Backlog', 'Ready', 'In Progress',
-      'Review', 'Verifying', 'Blocked', 'Failed', 'Done'
+    // The board renders the states a task can still move through. DONE is not a
+    // column: completed tasks are listed in the history section under the board.
+    const boardStates = [
+      'DISCOVERED', 'BACKLOG', 'READY', 'IN_PROGRESS',
+      'REVIEW', 'VERIFYING', 'BLOCKED', 'FAILED'
     ];
-    for (const columnLabel of expectedColumns) {
-      const column = page.locator('#kanban-board > div').filter({ hasText: new RegExp(columnLabel, 'i') }).first();
+    for (const state of boardStates) {
+      const column = page.locator(`#kanban-board [data-testid="kanban-column"][data-state="${state}"]`);
       await expect(column).toBeVisible();
     }
-    expect(await page.locator('#kanban-board > div').count()).toBe(9);
+    await expect(page.locator('#kanban-board [data-testid="kanban-column"]')).toHaveCount(boardStates.length);
+    // Completed tasks are still reachable from the board page.
+    await expect(page.getByTestId('completed-total')).toBeVisible();
     await page.close();
   });
   test('Scenario G: SSE connection status visible', async ({ browser }) => {
