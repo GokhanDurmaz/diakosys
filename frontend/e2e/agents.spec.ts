@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { test, expect } from '@playwright/test';
 
 /**
@@ -17,6 +18,15 @@ import { test, expect } from '@playwright/test';
  */
 
 const FIXTURE_API = 'http://127.0.0.1:3101';
+
+/**
+ * The serial suite reads the real catalog from the fixture backend, which
+ * hydrates it by spawning `opencode serve`. A CI runner has no OpenCode binary,
+ * so those tests are skipped there rather than failing for an environmental
+ * reason. Everything else in this file stubs `/api/agents` and runs everywhere.
+ */
+const openCodeRuntimeAvailable = spawnSync('opencode', ['--version'], { stdio: 'ignore' }).status === 0;
+const liveCatalogSkipReason = 'the live agent catalog needs the OpenCode runtime, which is not installed on CI runners';
 
 const CATALOG = [
   { id: 'build', name: 'Build', description: 'Executes tools based on configured permissions.', mode: 'primary', hidden: false },
@@ -84,6 +94,7 @@ test.describe.serial('live agent catalog integration', () => {
   test.setTimeout(60_000);
 
   test('the catalog from the live backend is rendered as one card per agent', async ({ page }) => {
+    test.skip(!openCodeRuntimeAvailable, liveCatalogSkipReason);
     const catalog = await openAgents(page);
     expect(catalog.length).toBeGreaterThan(0);
 
@@ -105,6 +116,7 @@ test.describe.serial('live agent catalog integration', () => {
   });
 
   test('subagent-mode agents are marked as unusable for workflow stages', async ({ page }) => {
+    test.skip(!openCodeRuntimeAvailable, liveCatalogSkipReason);
     await openAgents(page);
 
     const buildCard = page.locator('[data-agent-id="build"]');
@@ -117,6 +129,7 @@ test.describe.serial('live agent catalog integration', () => {
   });
 
   test('workflow usage is derived from persisted stage assignments', async ({ page }) => {
+    test.skip(!openCodeRuntimeAvailable, liveCatalogSkipReason);
     await openAgents(page);
 
     const planCard = page.locator('[data-agent-id="plan"]');
@@ -129,6 +142,7 @@ test.describe.serial('live agent catalog integration', () => {
   });
 
   test('performance metrics come from persisted execution stages', async ({ page }) => {
+    test.skip(!openCodeRuntimeAvailable, liveCatalogSkipReason);
     await openAgents(page);
 
     const planCard = page.locator('[data-agent-id="plan"]');
@@ -155,6 +169,7 @@ test.describe.serial('live agent catalog integration', () => {
   });
 
   test('filters narrow the catalog and an empty result is reported', async ({ page }) => {
+    test.skip(!openCodeRuntimeAvailable, liveCatalogSkipReason);
     const catalog = await openAgents(page);
 
     await page.selectOption('select[aria-label="Filter agents by mode"]', 'assignable');

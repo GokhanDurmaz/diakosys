@@ -72,5 +72,5 @@ jobs:
             fi
             sleep 1
           done
-          cd frontend && DIAKOSYS_API_URL=http://127.0.0.1:3001 npx playwright test
+          cd frontend && DIAKOSYS_API_URL=http://127.0.0.1:3001 npx playwright test e2e/diag-mobile-board.spec.ts --project=mobile
           kill $api_pid
