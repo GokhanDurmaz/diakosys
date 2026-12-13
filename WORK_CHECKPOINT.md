@@ -1,9 +1,9 @@
 # Work Checkpoint — post-merge workstreams 3 and 4
 
 **Date:** December 13, 2026
-**Status:** Workstream 3 merged. Workstream 4 (artifact classification) audited; the artifact-hygiene PR is in progress.
+**Status:** Workstreams 1–4 closed. Workstream 3 merged as PR #16 (`e5badd8`). Workstream 4 merged as PR #20 (`0771bf3`, issue #19). Open follow-ups: #17 (mobile Kanban overflow), #18 (lint warning debt).
 
-`origin/main` tip: `e5badd8` (squash merge of PR #16, workstream 3). Workstream 3 branch `chore/static-analysis-ci` (commits `ecf4f0f`, `cd85088`, `2bc9e43`, `59c9b11`, `a513f89`), Issue #15, PR https://github.com/GokhanDurmaz/diakosys/pull/16.
+`origin/main` tip: `0771bf3`. Workstream 3 branch `chore/static-analysis-ci` (commits `ecf4f0f`, `cd85088`, `2bc9e43`, `59c9b11`, `a513f89`), Issue #15, PR https://github.com/GokhanDurmaz/diakosys/pull/16. Workstream 4 branch `chore/artifact-hygiene` (commits `0a1f0c0`, `346d1e0`), Issue #19, PR https://github.com/GokhanDurmaz/diakosys/pull/20.
 
 ## Objective
 
@@ -34,6 +34,7 @@ Four ordered workstreams, one Issue + one PR each, PR merged before the next wor
 | Command | Result |
 |---|---|
 | CI run 49139054997 (push to `main`, commit `e5badd8`) | Backend lint 0 errors / 1680 warnings, typecheck 0 errors, `npm test` 719 passed / 0 failed; Frontend lint 0 errors / 120 warnings, typecheck 0 errors, build ok; Playwright 353 passed, 13 skipped, 0 failed — all jobs green |
+| CI run 49148681188 (PR #20) | Repository hygiene pass ("no generated artifacts tracked"), Backend lint 0 errors / 1680 warnings + typecheck + `npm test`, Frontend lint/typecheck/build pass, Playwright 353 passed / 13 skipped / 0 failed |
 | `npm run lint` (local, HEAD) | 0 errors, 1688 warnings, exit 0. The 8 extra warnings come from the untracked stale copy `src/stages-cleaned.ts`; CI (clean checkout) reports 1680 |
 | `cd frontend && npm run lint` | 0 errors, 120 warnings, exit 0 |
 | `npm run typecheck` | 0 errors, exit 0 |
