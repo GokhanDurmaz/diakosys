@@ -16,7 +16,7 @@ import {
 interface WorkerResult {
   recovered: number;
   recoveredExecutionIds: string[];
-  skipped: Array<{ executionId: string; cause?: string }>;
+  skipped: { executionId: string; cause?: string }[];
   failedEvents: number;
 }
 
@@ -189,7 +189,7 @@ test("recovery: two database connections recover exactly one terminal transition
 
     const stageRows = db
       .prepare(`SELECT stage_index, status, error FROM execution_stages WHERE execution_id = ? ORDER BY stage_index`)
-      .all(execution.id) as Array<{ stage_index: number; status: string; error: string | null }>;
+      .all(execution.id) as { stage_index: number; status: string; error: string | null }[];
     assert.equal(stageRows.length, 2, "recovery must not duplicate stage rows");
     assert.equal(stageRows[0]?.status, "failed", "interrupted stage is failed");
     assert.match(String(stageRows[0]?.error), /^recovery:/);

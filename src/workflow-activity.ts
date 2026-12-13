@@ -265,7 +265,7 @@ export function recordWorkflowActivity(
 export function listWorkflowActivity(
   db: DatabaseSync,
   executionId: string,
-  limit: number = 500,
+  limit = 500,
 ): WorkflowActivity[] {
   const safeLimit = Math.max(1, Math.min(MAX_ACTIVITY_ROWS_PER_EXECUTION, Math.trunc(limit)));
   const rows = db
@@ -280,7 +280,7 @@ export function listWorkflowActivity(
        )
        ORDER BY sequence ASC`,
     )
-    .all(executionId, safeLimit) as Array<Record<string, unknown>>;
+    .all(executionId, safeLimit) as Record<string, unknown>[];
 
   return rows.map((row) => {
     let payload: Record<string, unknown> = {};

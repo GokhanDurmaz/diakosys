@@ -62,7 +62,7 @@ export class EventBus {
   private lastEventId: string | undefined;
   private connected = true;
 
-  constructor(prefix: string = "evt", db?: DatabaseSync) {
+  constructor(prefix = "evt", db?: DatabaseSync) {
     this.prefix = prefix;
     if (db) { this.db = db; ensureEventsTable(db); }
   }
@@ -92,7 +92,7 @@ export class EventBus {
       bufferMaxSize: 1000,
       isReplaying: false
     };
-    this.subscribers.set(subId, subscriber as any);
+    this.subscribers.set(subId, subscriber);
 
     // Check for events to replay
     const replayEvents = this.getEventsSince(sinceEventId);
@@ -217,7 +217,7 @@ export const eventBus = new EventBus("evt");
  */
 export function initEventBus(db: DatabaseSync): void {
   globalEventBus = eventBus;
-  globalEventBus!.db = db;
+  globalEventBus.db = db;
   ensureEventsTable(db);
   dbInstance = db;
 }

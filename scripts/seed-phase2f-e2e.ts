@@ -67,7 +67,7 @@ const insTaskEvent = db.prepare(
 );
 
 // ——— task columns: one crowded column and several sparse ones ———
-const statePlan: Array<{ state: string; count: number }> = [
+const statePlan: { state: string; count: number }[] = [
   { state: "DISCOVERED", count: 2 },
   { state: "BACKLOG", count: 17 },
   { state: "READY", count: 4 },
@@ -114,29 +114,36 @@ const doneIds = db
  * `completionNote` in execution metadata, so the completed-task history is
  * asserted against persisted rows rather than invented data.
  */
-const completionNotes = [
-  "Result: pipeline contract tests added and green",
-  "Result: SSE reconnect handled, regression covered",
-  "Result: board layout fixed, columns measured in Playwright",
-  "Result: drawer deep links verified on mobile and desktop",
-  "Result: search wired to the task endpoint, one fixture per project",
-];
 const setCompletionNote = db.prepare("UPDATE tasks SET execution_metadata = ? WHERE id = ?");
 
 // Four completions inside the window with known durations (2h, 3h, 4h, 5h) so
 // the average completion duration asserted by the tests is exact.
-const inWindowDurations = [2 * HOUR, 3 * HOUR, 4 * HOUR, 5 * HOUR];
-inWindowDurations.forEach((duration, index) => {
-  const id = doneIds[index];
+const inWindowCompletions = [
+  { duration: 2 * HOUR, note: "Result: pipeline contract tests added and green" },
+  { duration: 3 * HOUR, note: "Result: SSE reconnect handled, regression covered" },
+  { duration: 4 * HOUR, note: "Result: board layout fixed, columns measured in Playwright" },
+  { duration: 5 * HOUR, note: "Result: drawer deep links verified on mobile and desktop" },
+];
+
+// doneIds[4] is the one completed 12 days ago (outside the 7-day window) and
+// doneIds[5] gets no note at all on purpose.
+if (doneIds.length < inWindowCompletions.length + 2) {
+  throw new Error(
+    `phase2f fixture expects at least ${inWindowCompletions.length + 2} DONE tasks, found ${doneIds.length}`,
+  );
+}
+
+for (const [index, { duration, note }] of inWindowCompletions.entries()) {
+  const id = doneIds[index]!;
   const completedAt = createdById.get(id)! + duration;
-  const note = completionNotes[index];
   insTaskEvent.run(id, "transition", "IN_PROGRESS", "DONE", note, completedAt);
   db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(completedAt, id);
   setCompletionNote.run(JSON.stringify({ completionNote: note, completedAt }), id);
-});
+}
 
 // One DONE task whose completion happened 12 days ago: outside the 7-day window.
-const lateId = doneIds[4];
+// The length guard above guarantees index 4 exists.
+const lateId = doneIds[4]!;
 const lateNote = "Result: legacy reporting migrated before the analysis window";
 db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(T(-13 * DAY), T(-12 * DAY), lateId);
 insTaskEvent.run(lateId, "transition", "IN_PROGRESS", "DONE", lateNote, T(-12 * DAY));

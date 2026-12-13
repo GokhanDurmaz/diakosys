@@ -89,11 +89,11 @@ interface StubOptions {
    * are in chronological (oldest-first) order. The stub mimics the real
    * server's contract: `order=asc` → chronological, anything else (including
    * the parameter's absence) → newest-first. */
-  assistantMessages?: Array<{ finish?: string; text?: string }>;
+  assistantMessages?: { finish?: string; text?: string }[];
   /** Scripted SSE events, sent in order as `data:` lines when the stream
    * opens. In "idle" mode they precede the terminal session.status event;
    * in "hold" mode they are the only body bytes (no terminal event). */
-  sseEvents?: Array<unknown>;
+  sseEvents?: unknown[];
 }
 
 interface StubHandle {
@@ -159,7 +159,7 @@ async function startStub(options: StubOptions = {}): Promise<StubHandle> {
 
       // POST /api/session/{id}/prompt — successStatus is 200 (a 202 would be a
       // ClientError); the inbox acknowledgement carries no error field.
-      if (req.method === "POST" && /\/prompt$/.test(url.pathname)) {
+      if (req.method === "POST" && url.pathname.endsWith("/prompt")) {
         if (options.promptHang === true) {
           // Accepted (the body was fully read above) but never answered: the
           // client's fetch stays pending until something aborts it.
@@ -170,7 +170,7 @@ async function startStub(options: StubOptions = {}): Promise<StubHandle> {
       }
 
       // GET /api/session/{id}/message?type=assistant
-      if (req.method === "GET" && /\/message$/.test(url.pathname)) {
+      if (req.method === "GET" && url.pathname.endsWith("/message")) {
         const failure = messageFailures.shift();
         if (failure !== undefined) {
           respondJson(failure, { name: "http_error", data: { message: "messages rejected" } });
@@ -239,7 +239,7 @@ async function startStub(options: StubOptions = {}): Promise<StubHandle> {
       }
 
       // POST /api/session/{id}/interrupt
-      if (req.method === "POST" && /\/interrupt$/.test(url.pathname)) {
+      if (req.method === "POST" && url.pathname.endsWith("/interrupt")) {
         respondJson(200, { data: { interrupted: true } });
         return;
       }
@@ -310,13 +310,13 @@ const findCreate = (stub: StubHandle): CapturedRequest | undefined =>
   findRequest(stub, (r) => r.method === "POST" && r.pathname === "/api/session");
 
 const findPrompt = (stub: StubHandle): CapturedRequest | undefined =>
-  findRequest(stub, (r) => r.method === "POST" && /\/prompt$/.test(r.pathname));
+  findRequest(stub, (r) => r.method === "POST" && r.pathname.endsWith("/prompt"));
 
 const messageReads = (stub: StubHandle): CapturedRequest[] =>
-  stub.requests.filter((r) => r.method === "GET" && /\/message$/.test(r.pathname));
+  stub.requests.filter((r) => r.method === "GET" && r.pathname.endsWith("/message"));
 
 const interruptPosts = (stub: StubHandle): CapturedRequest[] =>
-  stub.requests.filter((r) => r.method === "POST" && /\/interrupt$/.test(r.pathname));
+  stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/interrupt"));
 
 // ——— behavioral tests ———
 
@@ -404,7 +404,7 @@ test("v2 session reuse: the second prompt reuses the first session", async () =>
 
     const creates = stub.requests.filter((r) => r.method === "POST" && r.pathname === "/api/session");
     assert.equal(creates.length, 1, "exactly one session is created across prompts");
-    const prompts = stub.requests.filter((r) => r.method === "POST" && /\/prompt$/.test(r.pathname));
+    const prompts = stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/prompt"));
     assert.equal(prompts.length, 2, "two prompts are sent");
     assert.equal(prompts[0]?.pathname, prompts[1]?.pathname, "both prompts target the same session");
     assert.match(prompts[0]?.pathname ?? "", /ses_stub_001/);
@@ -436,7 +436,7 @@ test("v2 session reuse never retains a different project directory", async () =>
     );
     assert.deepEqual(dirs, ["/tmp/workflow-a", "/tmp/workflow-b"], "each session is created in its own project directory");
 
-    const prompts = stub.requests.filter((r) => r.method === "POST" && /\/prompt$/.test(r.pathname));
+    const prompts = stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/prompt"));
     assert.equal(prompts.length, 2, "both prompts are sent");
     assert.notEqual(
       prompts[0]?.pathname,
@@ -491,7 +491,7 @@ test("v2 reuse after a failed prompt: the created session is kept for the next p
     const creates = stub.requests.filter((r) => r.method === "POST" && r.pathname === "/api/session");
     assert.equal(creates.length, 1, "a failed prompt does not discard the created session");
     const result = await adapter.prompt({ ...PROMPT_INPUT, title: "retry" });
-    const prompts = stub.requests.filter((r) => r.method === "POST" && /\/prompt$/.test(r.pathname));
+    const prompts = stub.requests.filter((r) => r.method === "POST" && r.pathname.endsWith("/prompt"));
     assert.equal(prompts.length, 2, "the second prompt reuses the session");
     assert.equal(prompts[0]?.pathname, prompts[1]?.pathname, "both prompts target the same session");
     assert.match(prompts[1]?.pathname ?? "", /ses_stub_001/);
@@ -573,7 +573,7 @@ test("v2 prompt waits for a terminal event instead of aborting at a deadline", a
     );
     assert.ok(rejection instanceof Error, "the prompt must reject when the stream ends with no terminal event");
     assert.match(
-      (rejection as Error).message,
+      (rejection).message,
       /opencode prompt returned no terminal event \(session ses_stub_001\)/,
       "the no-terminal-event diagnostic must name the session",
     );
@@ -906,7 +906,7 @@ test("v2 prompt timeout: partial turn stats travel with the deadline error", asy
     );
     assert.ok(rejection instanceof Error, "a stream error must reject the prompt");
     assert.match(
-      (rejection as Error).message,
+      (rejection).message,
       /opencode prompt ended with a session error \(session ses_stub_001\)/,
       "the stream error must be propagated with its reason",
     );

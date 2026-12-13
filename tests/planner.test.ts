@@ -6,7 +6,7 @@ import path from "node:path";
 import { openDatabase, closeDatabase } from "../src/db.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { TaskStore } from "../src/store.ts";
-import { DiscoveryRunStore, selectAreas } from "../src/discovery.ts";
+import {DiscoveryRunStore} from "../src/discovery.ts";
 import {
   planDiscoveredTasks,
   listDuplicateTitles,
@@ -14,7 +14,6 @@ import {
   revalidateProposal,
 } from "../src/planner.ts";
 import type { PlanMeta } from "../src/planner.ts";
-import { repoManifest } from "../src/discovery.ts";
 import type { Proposal } from "../src/proposal.ts";
 import { titleSimilarity } from "../src/proposal.ts";
 import { makeProposal } from "./helpers.ts";
@@ -78,7 +77,7 @@ test("plan accepts a valid proposal and queues the task", () => {
     const entry = reports.find((r) => r.taskId === task.id);
     assert.equal(entry?.decision, "ready");
     assert.equal(entry?.reason, "queued (READY)");
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(plan?.decision, "ready");
     assert.equal(plan?.reason, "validated; moving to queue");
     assert.deepEqual(entry?.title, "Guard evaluator against NaN samples");
@@ -104,7 +103,7 @@ test("plan accepts a proposal wrapped under the proposal key", () => {
     const entry = reports.find((r) => r.taskId === task.id);
     assert.equal(entry?.decision, "ready");
     assert.equal(store.getTask(task.id)?.status, "READY");
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(plan?.decision, "ready");
   } finally {
     settings.close();
@@ -160,7 +159,7 @@ test("plan detects a duplicate title against an existing task", () => {
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === task.id)?.decision, "duplicate");
     assert.equal(store.getTask(task.id)?.status, "DISCOVERED");
-    assert.equal((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.decision, "duplicate");
+    assert.equal((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.decision, "duplicate");
   } finally {
     settings.close();
   }
@@ -186,10 +185,10 @@ test("plan holds a task in BACKLOG while its dependency is unfinished", () => {
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === task.id)?.decision, "backlog");
     assert.equal(store.getTask(task.id)?.status, "BACKLOG");
-    assert.deepEqual((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.unmetDependencies, ["Add system-CPU sampling"]);
+    assert.deepEqual((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.unmetDependencies, ["Add system-CPU sampling"]);
     // PlanMeta.dependencies holds the ids the task waits for (unmet at
     // planning time); Phase A's re-check relies on this list
-    assert.deepEqual((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.dependencies, [dep.id]);
+    assert.deepEqual((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.dependencies, [dep.id]);
     // re-planning while the dependency is not DONE must keep the task waiting
     const second = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(second.find((r) => r.taskId === task.id)?.decision, "unchanged");
@@ -224,7 +223,7 @@ test("plan clears the dependency once the blocking task finishes", () => {
     store.transition(dep.id, "DONE");
     const again = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(again.find((r) => r.taskId === task.id)?.decision, "ready");
-    assert.deepEqual((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.unmetDependencies ?? [], []);
+    assert.deepEqual((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.unmetDependencies ?? [], []);
   } finally {
     settings.close();
   }
@@ -295,8 +294,8 @@ test("plan records a proposal metadata snapshot and a planning event", () => {
     assert.equal(before?.lastRunAt, undefined);
     assert.equal(after?.primaryFile, "src/main/java/io/diakosys/HealthEvaluator.java");
     assert.equal(after?.complexity, "low");
-    const meta = store.getTask(task.id)?.executionMetadata as Record<string, unknown> | undefined;
-    const rawHistory: string = meta === undefined ? "[]" : String(meta["eventHistory"]);
+    const meta = store.getTask(task.id)?.executionMetadata;
+    const rawHistory: string = meta === undefined ? "[]" : String(meta.eventHistory);
     const history = JSON.parse(rawHistory) as unknown as string[];
     assert.equal(history.length, 1);
     assert.match(history[0]!, /validated and accepted/);
@@ -349,7 +348,7 @@ test("discovery runs are persisted, recoverable and resumable", () => {
   const settings = openDb(dir);
   let mainDbClosed = false;
   try {
-    const db = settings.db as DatabaseSync;
+    const db = settings.db;
     const runs = new DiscoveryRunStore(db);
     const a = runs.start([{ key: "reliability", focus: "Potential bugs and reliability issues: unhandled edge cases, resource leaks, error swallowing." }], "Qwen-Mimo/model", coordinatorAuth(settings.db));
     assert.match(a, /^disc_\w+/);
@@ -402,7 +401,7 @@ test("plan reports unresolvable dependencies and holds the task in BACKLOG", () 
     assert.equal(entry?.decision, "backlog");
     assert.deepEqual(entry?.unresolvedDependencies, ["Does not exist anywhere"]);
     assert.equal(store.getTask(task.id)?.status, "BACKLOG");
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(plan?.decision, "backlog");
     assert.equal(plan?.reason, "unresolvable dependencies: Does not exist anywhere");
     assert.deepEqual(plan?.unresolvedDependencies, ["Does not exist anywhere"]);
@@ -433,7 +432,7 @@ test("plan keeps resolving the resolvable part of a dependency list", () => {
 
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === task.id)?.decision, "backlog");
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.deepEqual(plan?.dependencies, [dep.id]);
     assert.deepEqual(plan?.unresolvedDependencies, ["Missing prerequisite"]);
   } finally {
@@ -473,7 +472,7 @@ test("plan records an event and planning metadata for an already planned task", 
     assert.equal(events.find((e) => e.eventType === "planned")?.detail, "earlier planning decision");
     const plannedEvent = events.find((e) => e.eventType === "planned" && e.seq === 3);
     assert.match(plannedEvent?.detail ?? "", /already planned/);
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(plan?.decision, "unchanged");
   } finally {
     settings.close();
@@ -526,7 +525,7 @@ test("dedupeProposals keeps the highest-ranked proposal per title-equivalent gro
       makeProposal({ title: "Guard evaluator against NaN samples", priority: 1, complexity: "high" }),
     ];
 
-    const result = dedupeProposals(proposals, store);
+    const result = dedupeProposals(proposals);
     // priority desc, then complexity rank, then title
     assert.equal(result.kept.length, 3);
     assert.equal(result.kept[0]!.title, "Fix heap leak");
@@ -596,8 +595,8 @@ test("setMetadata does not touch lastRunAt and append-only planning events survi
       const restored = reopened.store.eventsFor(task.id);
       assert.equal(restored.length, events.length);
       assert.equal(restored[1]!.eventType, "planned");
-      assert.equal(reopened.store.getTask(task.id)?.executionMetadata["proposal"] !== undefined, true);
-      assert.equal(reopened.store.getTask(task.id)?.executionMetadata["discoveryRun"] !== undefined, true);
+      assert.equal(reopened.store.getTask(task.id)?.executionMetadata.proposal !== undefined, true);
+      assert.equal(reopened.store.getTask(task.id)?.executionMetadata.discoveryRun !== undefined, true);
     } finally {
       reopened.close();
     }
@@ -702,7 +701,7 @@ test("a proposal-evidence holder blocks fresh proposals even without plan.primar
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === fresh.id)?.decision, "backlog");
     assert.equal(store.getTask(fresh.id)?.status, "BACKLOG");
-    const freshPlan = store.getTask(fresh.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const freshPlan = store.getTask(fresh.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.deepEqual(freshPlan?.conflictWith, [holder.id]);
     assert.equal(store.getTask(holder.id)?.status, "READY");
   } finally {
@@ -804,7 +803,7 @@ test("a conflicted task records its dependencies and clears them in order", () =
 
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === fresh.id)?.decision, "backlog");
-    const freshPlan = store.getTask(fresh.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const freshPlan = store.getTask(fresh.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.deepEqual(freshPlan?.conflictWith, [holder.id]);
     assert.deepEqual(freshPlan?.dependencies, [dep.id]);
     assert.deepEqual(freshPlan?.unmetDependencies, ["Add system-CPU sampling"]);
@@ -851,7 +850,7 @@ test("dependency resolution prefers an exact title over a higher-priority fuzzy 
     });
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === fresh.id)?.decision, "backlog");
-    const plan = store.getTask(fresh.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(fresh.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.deepEqual(plan?.dependencies, [exact.id]);
     assert.deepEqual(plan?.unmetDependencies, ["Add system-CPU sampling"]);
   } finally {
@@ -886,7 +885,7 @@ test("promotion surfaces dependency ids whose task records are missing", () => {
     const entry = reports.find((r) => r.taskId === task.id);
     assert.equal(entry?.decision, "ready");
     assert.equal(store.getTask(task.id)?.status, "READY");
-    const plan = store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const plan = store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(plan?.decision, "ready");
     assert.match(plan?.reason ?? "", /missing dependency records dropped: task_missing_record/);
     assert.deepEqual(plan?.unresolvedDependencies, ["task_missing_record"]);
@@ -918,7 +917,7 @@ test("a conflictWith id without a task record is treated as resolved", () => {
     const reports = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(reports.find((r) => r.taskId === task.id)?.decision, "ready");
     assert.equal(store.getTask(task.id)?.status, "READY");
-    assert.equal((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.decision, "ready");
+    assert.equal((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.decision, "ready");
   } finally {
     settings.close();
   }
@@ -968,7 +967,7 @@ test("a mutual dependency cycle is reported explicitly and never promotes", () =
     assert.equal(aEntry?.reason, "dependency cycle detected: Fix evaluator first → Prepare sampler fix second → Fix evaluator first");
     const bEntry = second.find((r) => r.taskId === b.id);
     assert.equal(bEntry?.reason, "dependency cycle detected: Prepare sampler fix second → Fix evaluator first → Prepare sampler fix second");
-    const aPlan = store.getTask(a.id)?.executionMetadata["plan"] as PlanMeta | undefined;
+    const aPlan = store.getTask(a.id)?.executionMetadata.plan as PlanMeta | undefined;
     assert.equal(aPlan?.decision, "backlog");
     assert.match(aPlan?.reason ?? "", /^dependency cycle detected:/);
     assert.equal(store.getTask(a.id)?.status, "BACKLOG");
@@ -1004,7 +1003,7 @@ test("a duplicate-decided task stays unchanged while its source stays active", (
     });
 
     assert.equal(planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db)).find((r) => r.taskId === task.id)?.decision, "duplicate");
-    assert.equal((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.decision, "duplicate");
+    assert.equal((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.decision, "duplicate");
 
     const again = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     const entry = again.find((r) => r.taskId === task.id);
@@ -1036,7 +1035,7 @@ test("a duplicate-decided task is planned normally once the duplicate source is 
     const again = planDiscoveredTasks(settings.db, dir, coordinatorAuth(settings.db));
     assert.equal(again.find((r) => r.taskId === task.id)?.decision, "ready");
     assert.equal(store.getTask(task.id)?.status, "READY");
-    assert.equal((store.getTask(task.id)?.executionMetadata["plan"] as PlanMeta | undefined)?.decision, "ready");
+    assert.equal((store.getTask(task.id)?.executionMetadata.plan as PlanMeta | undefined)?.decision, "ready");
   } finally {
     settings.close();
   }

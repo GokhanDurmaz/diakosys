@@ -3,15 +3,15 @@
  * Designed to be replaceable with SSE later
  */
 
-type PollOptions = {
+interface PollOptions {
   intervalMs: number;
   maxRetries?: number;
   onPoll: () => Promise<void>;
   enabled?: boolean;
-};
+}
 
 class PollingManager {
-  private timeouts: Map<number, NodeJS.Timeout> = new Map();
+  private timeouts = new Map<number, NodeJS.Timeout>();
   private activeTabs = new Set<string>();
   private listeners = new Map<string, Set<(result: unknown) => void>>();
 
@@ -57,12 +57,12 @@ class PollingManager {
 
       // Schedule next poll if enabled and tab is active
       if (options.enabled && this.isTabActive()) {
-        this.timeouts.set(Number(options.intervalMs), setTimeout(poll, Number(options.intervalMs)));
+        this.timeouts.set(Number(options.intervalMs), setTimeout(() => { void poll(); }, Number(options.intervalMs)));
       }
     };
 
     if (options.enabled && this.isTabActive()) {
-      this.timeouts.set(Number(options.intervalMs), setTimeout(poll, Number(options.intervalMs)));
+      this.timeouts.set(Number(options.intervalMs), setTimeout(() => { void poll(); }, Number(options.intervalMs)));
     }
 
     return id;

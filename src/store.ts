@@ -4,7 +4,7 @@ import { canTransition, COMPLETABLE_STATES } from "./state.ts";
 import { withWriteTx, type WriteTx } from "./tx.ts";
 import { coordinatorGuardTxn, type CoordinatorAuthority } from "./locks.ts";
 import { now as nowMs } from "./clock.ts";
-import { eventBus, type TaskCreatedEvent, type TaskTransitionedEvent, type SupportedEventType } from "./events.ts";
+import {eventBus, type SupportedEventType} from "./events.ts";
 
 export type { CoordinatorAuthority } from "./locks.ts";
 
@@ -157,10 +157,7 @@ export class TaskStore {
 
   getTask(id: string): Task | undefined {
     return rowToTask(
-      this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Record<
-        string,
-        unknown
-      > | undefined,
+      this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id),
     );
   }
 
@@ -174,7 +171,7 @@ export class TaskStore {
       string,
       unknown
     >[];
-    return rows.map((r) => rowToTask(r) as Task);
+    return rows.map((r) => rowToTask(r)!);
   }
 
   /**
@@ -191,8 +188,8 @@ export class TaskStore {
   searchTasks(
     query: string,
     state?: TaskState,
-    limit: number = 100,
-    offset: number = 0,
+    limit = 100,
+    offset = 0,
   ): { items: Task[]; total: number } {
     const words = normalizeSearchQuery(query).split(" ").filter((word) => word.length > 0);
     if (words.length === 0) return { items: [], total: 0 };
@@ -222,7 +219,7 @@ export class TaskStore {
       )
       .all(...params, limit, offset) as unknown as Record<string, unknown>[];
 
-    return { items: rows.map((row) => rowToTask(row) as Task), total: Number(counts.total) };
+    return { items: rows.map((row) => rowToTask(row)!), total: Number(counts.total) };
   }
 
   // ——— legacy leaseless-only writes —————————————————————————————————
@@ -317,7 +314,7 @@ export class TaskStore {
           completionNote: detail.slice(0, 2000),
         },
         schemaVersion: 1,
-      } as SupportedEventType);
+      });
 
       return this.getTask(id) ?? { ...task, status: "DONE", updatedAt: now, executionMetadata: metadata };
     });
@@ -586,7 +583,7 @@ export class TaskStore {
         return { status: "not-schedulable" as const, task, cause: `task is ${task.status}, not FAILED` };
       }
       const failure = {
-        ...(isRecord(task.executionMetadata["failure"]) ? task.executionMetadata["failure"] : {}),
+        ...(isRecord(task.executionMetadata.failure) ? task.executionMetadata.failure : {}),
         category: retry.category,
         reason: retry.reason,
         eligibleAt: retry.eligibleAt,
@@ -638,7 +635,7 @@ export class TaskStore {
       if (task.status !== "FAILED") {
         return { status: "not-eligible" as const, task, cause: `task is ${task.status}, not FAILED` };
       }
-      if (!isRecord(task.executionMetadata["failure"])) {
+      if (!isRecord(task.executionMetadata.failure)) {
         return { status: "not-eligible" as const, task, cause: "no failure record" };
       }
       if (!canTransition(task.status, "BACKLOG")) {

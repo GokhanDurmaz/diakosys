@@ -1,18 +1,7 @@
 import { createOpencodeClient, type Agent, type OpencodeClient } from "@opencode-ai/sdk";
-import { spawnOpenCodeServer, basicAuthHeader, type ServerOptions } from "./opencode-server.ts";
+import {basicAuthHeader, type ServerOptions} from "./opencode-server.ts";
 
 import type { OpenCodeActivity, OpenCodePromptResult } from "./opencode.ts";
-
-/** Map v1 SDK Agent to AgentDescriptor. */
-function mapV1Agent(v1Agent: Agent): import("./agent-catalog.ts").AgentDescriptor {
-  return {
-    id: v1Agent.name,
-    name: v1Agent.name,
-    description: v1Agent.description,
-    mode: v1Agent.mode,
-    hidden: false,
-  };
-}
 
 /**
  * OpenCode v1 backend (CLI ≤ v1.x, SDK 1.19.x).
@@ -163,7 +152,9 @@ function v1Create(client: OpencodeClient): Promise<string> {
 }
 
 function v1Abort(client: OpencodeClient, sessionId: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+  // Aborting is best-effort: a failed abort still resolves so the caller can
+  // continue with its own result handling.
+  return new Promise<void>((resolve) => {
     void client
       .session.abort({ path: { id: sessionId } })
       .then(() => resolve())
@@ -349,7 +340,7 @@ async function v1Prompt(client: OpencodeClient, input: V1PromptInput): Promise<O
 export function parseModelString(model: string): { providerID: string; modelID: string } {
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) {
-    throw new Error(`invalid model string "${model}"; expected "<providerID>/<modelID>\"`);
+    throw new Error(`invalid model string "${model}"; expected "<providerID>/<modelID>"`);
   }
   return { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) };
 }

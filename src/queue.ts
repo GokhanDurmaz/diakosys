@@ -68,7 +68,7 @@ export class TaskQueue {
       `SELECT * FROM tasks WHERE status = ? ORDER BY priority DESC, created_at ASC, rowid ASC LIMIT ?`,
     );
     const rows = stmt.all(QUEUE_STATE, next) as unknown as Record<string, unknown>[];
-    return rows.map((r) => rowToTask(r) as Task);
+    return rows.map((r) => rowToTask(r)!);
   }
 
   size(): number {
@@ -151,7 +151,7 @@ function claimInsideTxn(db: DatabaseSync, tx: WriteTx, request: ClaimRequest): C
      VALUES (?, 'declared', ?, 'IN_PROGRESS', 'queue claim', ?)`,
   ).run(taskId, QUEUE_STATE, now);
   const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
-  const task = rowToTask(claimedRow) as Task;
+  const task = rowToTask(claimedRow)!;
   return {
     status: "claimed",
     task,
@@ -252,7 +252,7 @@ function claimByIdInsideTxn(
      VALUES (?, 'declared', ?, 'IN_PROGRESS', 'queue claim', ?)`,
   ).run(taskId, QUEUE_STATE, now);
   const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
-  const task = rowToTask(claimedRow) as Task;
+  const task = rowToTask(claimedRow)!;
   return {
     status: "claimed",
     task,

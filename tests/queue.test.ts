@@ -36,11 +36,6 @@ function heldAuthority(db: DatabaseSync): CoordinatorAuthority {
   });
 }
 
-function attribute(db: DatabaseSync): CoordinatorAuthority {
-  const row = readLockRow(db);
-  return { owner: row?.owner ?? OWNER, generation: row?.generation ?? 0, lockTtlMs: LOCK_TTL };
-}
-
 function enqueueTopTask(store: TaskStore, title: string, priority = 7): string {
   const t = store.addTask({ title, priority });
   store.transition(t.id, "BACKLOG");
@@ -143,7 +138,7 @@ test("claim refuses a task still leased in READY (dirty row) and picks nothing",
     assert.equal(s.store.getTask(s.store.listTasks("READY")[0]?.id ?? "")?.leaseOwner, "ghost");
 
     // Once the lease expires (clock moved forward) the same row becomes claimable.
-    let fake = now() + TASK_LEASE_TTL + 1;
+    const fake = now() + TASK_LEASE_TTL + 1;
     setNowSource(() => fake);
     const lateAuthority = heldAuthority(s.db);
     const outcome2 = claimTask(s.db, { coordinator: lateAuthority, taskLeaseTtlMs: TASK_LEASE_TTL });
@@ -229,10 +224,10 @@ test("a zero-row claim UPDATE inside the open transaction rolls back everything 
     // the claim UPDATE; every other statement behaves normally.
     type PrepareFn = DatabaseSync["prepare"];
     const originalPrepare: PrepareFn = s.db.prepare.bind(s.db);
-    const shim = ((sql: string) =>
+    const shim = (sql: string) =>
       sql.includes("SET status = 'IN_PROGRESS'")
         ? ({ run: () => ({ changes: 0 }) } as unknown as ReturnType<PrepareFn>)
-        : originalPrepare(sql)) as unknown as PrepareFn;
+        : originalPrepare(sql);
     (s.db as unknown as { prepare: PrepareFn }).prepare = shim;
     let caught: unknown;
     try {

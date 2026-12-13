@@ -60,7 +60,7 @@ export function ActivityMonitor({
     }
 
     // Initial load from API
-    loadActivities();
+    void loadActivities();
 
     // Subscribe to live SSE events for this execution
     const sse = new EventSource(
@@ -104,7 +104,7 @@ export function ActivityMonitor({
   }, [executionId]);
 
   useEffect(() => {
-    loadActivities();
+    void loadActivities();
   }, [workflowId]);
 
   async function loadActivities() {
@@ -193,9 +193,9 @@ export function ActivityMonitor({
                     {activity.kind === 'tool.started' || activity.kind === 'tool.completed' || activity.kind === 'tool.failed'
                       ? `${activity.payload.tool || 'Tool'}`
                       : activity.kind === 'text.delta'
-                        ? (activity.payload.text as string)?.slice(0, 60) || 'Text updated...'
+                        ? (activity.payload.text)?.slice(0, 60) || 'Text updated...'
                         : activity.kind === 'status'
-                          ? `Status: ${(activity.payload.status as string)}`
+                          ? `Status: ${(activity.payload.status!)}`
                           : getHumanKind(activity.kind, activity.payload)
                     }
                   </span>

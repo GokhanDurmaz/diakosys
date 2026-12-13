@@ -330,7 +330,7 @@ describe("POST /api/projects/select-directory", () => {
       assert.equal(duplicateResponse.status, 409);
 
       const listResponse = await fetch(`${harness.baseUrl}/api/projects`);
-      const projects = (await listResponse.json()) as Array<{ id: string }>;
+      const projects = (await listResponse.json()) as { id: string }[];
       assert.equal(projects.length, 1);
       assert.equal(projects[0]?.id, created.id);
     } finally {

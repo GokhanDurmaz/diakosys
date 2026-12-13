@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
-import { ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 
 /**
@@ -134,7 +133,7 @@ export function basicAuthHeader(password: string): string {
  * has been seen yet (the caller scans cumulative output per line).
  */
 export function matchServerUrlLine(line: string): string | null {
-  const match = line.match(/on\s+(https?:\/\/[^\s]+)/);
+  const match = /on\s+(https?:\/\/[^\s]+)/.exec(line);
   return match?.[1] ?? null;
 }
 
@@ -191,7 +190,7 @@ export async function spawnOpenCodeServer(options: ServerOptions): Promise<Serve
   const password = generatePassword();
   const proc = spawnOpenCode({ ...options, password });
 
-  let clear = () => {};
+  let clear = () => { /* no abort wiring bound yet */ };
   const listening = await new Promise<{ url: string; banner: string } | null>((resolve, reject) => {
     const id = setTimeout(() => {
       clear();
@@ -241,7 +240,11 @@ export async function spawnOpenCodeServer(options: ServerOptions): Promise<Serve
 
     clear = bindAbort(proc, options.signal, () => {
       clearTimeout(id);
-      reject(options.signal?.reason);
+      reject(
+        options.signal?.reason instanceof Error
+          ? options.signal.reason
+          : new Error(`OpenCode server startup aborted: ${String(options.signal?.reason)}`),
+      );
     });
   });
 
@@ -262,7 +265,7 @@ export async function spawnOpenCodeServer(options: ServerOptions): Promise<Serve
  * with the signal reason; on exit/error, clear the wiring.
  */
 function bindAbort(proc: SpawnedProc, signal: AbortSignal | undefined, onAbort: () => void): () => void {
-  if (!signal) return () => {};
+  if (!signal) return () => { /* nothing was registered */ };
   const abort = () => {
     clear();
     stop(proc);

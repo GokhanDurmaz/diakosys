@@ -117,21 +117,21 @@ test("retry scheduling: categories, cap, exhaustion and idempotence", () => {
     assert.equal(report.skipped.length, 2);
 
     const eligibleOf = (id: string): number | undefined => {
-      const failure = s.store.getTask(id)?.executionMetadata["failure"] as Record<string, unknown> | undefined;
-      return failure === undefined ? undefined : Number(failure["eligibleAt"]);
+      const failure = s.store.getTask(id)?.executionMetadata.failure as Record<string, unknown> | undefined;
+      return failure === undefined ? undefined : Number(failure.eligibleAt);
     };
     // backoff for attempt 1 (attempt after failure = 1): n=0 → base
     assert.equal(eligibleOf(exec), 1000 + SMALL_POLICY.baseMs);
-    assert.equal((s.store.getTask(exec)?.executionMetadata["failure"] as Record<string, unknown>)["category"], "execution-error");
-    assert.equal((s.store.getTask(verif)?.executionMetadata["failure"] as Record<string, unknown>)["category"], "verification-fail");
-    assert.equal((s.store.getTask(verr)?.executionMetadata["failure"] as Record<string, unknown>)["category"], "verifier-error");
+    assert.equal((s.store.getTask(exec)?.executionMetadata.failure as Record<string, unknown>).category, "execution-error");
+    assert.equal((s.store.getTask(verif)?.executionMetadata.failure as Record<string, unknown>).category, "verification-fail");
+    assert.equal((s.store.getTask(verr)?.executionMetadata.failure as Record<string, unknown>).category, "verifier-error");
     // ambiguous and legacy stay manual-only, with no scheduled retry record
     assert.equal(eligibleOf(ambig), undefined);
     assert.equal(eligibleOf(legacy), undefined);
     // attempts cap: exhausted flag persisted, no eligibility
-    const cappedMeta = s.store.getTask(capped)?.executionMetadata["failure"] as Record<string, unknown>;
-    assert.equal(cappedMeta["attemptsExhausted"], true);
-    assert.equal(cappedMeta["eligibleAt"], undefined);
+    const cappedMeta = s.store.getTask(capped)?.executionMetadata.failure as Record<string, unknown>;
+    assert.equal(cappedMeta.attemptsExhausted, true);
+    assert.equal(cappedMeta.eligibleAt, undefined);
 
     // idempotent: a second pass reschedules nothing (scheduling is durable); the
     // capped task still reports as exhausted because it is still FAILED and past its cap
@@ -202,9 +202,9 @@ test("exhausted attempts stay FAILED (the cap is never bypassed by retries)", ()
     });
     assert.equal(sched.status, "exhausted");
     // exhaustion persists the flag and never makes the row requeue-eligible
-    const meta = s.store.getTask(dep)?.executionMetadata["failure"] as Record<string, unknown>;
-    assert.equal(meta["attemptsExhausted"], true);
-    assert.equal(meta["eligibleAt"], undefined);
+    const meta = s.store.getTask(dep)?.executionMetadata.failure as Record<string, unknown>;
+    assert.equal(meta.attemptsExhausted, true);
+    assert.equal(meta.eligibleAt, undefined);
     const report = requeueRetryDueTasks(s.store, auth);
     assert.equal(report.requeued, 0);
     assert.equal(s.store.getTask(dep)?.status, "FAILED");

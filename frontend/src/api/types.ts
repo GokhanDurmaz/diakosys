@@ -161,7 +161,7 @@ export interface WorkflowExecutionStage {
   completedAt?: number;
   output?: string;
   error?: string;
-  retryHistory?: Array<{ attempt: number; error: string; started_at: number }>;
+  retryHistory?: { attempt: number; error: string; started_at: number }[];
 }
 
 export interface WorkflowExecution {
@@ -310,7 +310,7 @@ export interface AgentPerformanceEntry {
   pendingCount: number;
   successRate: number | null;
   averageDurationMs: number | null;
-  errorDistribution: Array<{ error: string; count: number }>;
+  errorDistribution: { error: string; count: number }[];
   activity: AgentActivityPoint[];
 }
 

@@ -42,7 +42,7 @@ export function StageTimeline({
       return;
     }
 
-    loadExecutions();
+    void loadExecutions();
   }, [workflowId]);
 
   async function loadExecutions() {
@@ -237,7 +237,7 @@ export function StageTimeline({
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => handleRetryStage(stage.stageIndex)}
+                          onClick={() => { void handleRetryStage(stage.stageIndex); }}
                           disabled={retryBudgetExhausted || retryingStage === stage.stageIndex}
                           aria-label={`Retry stage ${stage.stageIndex + 1}`}
                           className="h-8 w-8 p-0 flex items-center justify-center"

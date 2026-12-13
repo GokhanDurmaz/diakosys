@@ -104,7 +104,7 @@ test("current format preserves unrelated fields and model definitions", () => {
   assert.equal(provider.name, "MiMo Llama M5");
   assert.deepEqual(provider.models, models, "model definitions must survive verbatim");
   assert.equal((provider.settings as Record<string, unknown>).apiKey, "<redacted>");
-  const otherAfter = providers.Other as Record<string, unknown>;
+  const otherAfter = providers.Other!;
   assert.deepEqual(otherAfter, other, "other provider entries must survive untouched");
 });
 

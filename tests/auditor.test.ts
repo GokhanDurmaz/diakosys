@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { auditProposals, type AuditResult } from "../src/auditor.ts";
+import {auditProposals} from "../src/auditor.ts";
 import type { Proposal } from "../src/proposal.ts";
 import { makeProposal } from "./helpers.ts";
 
@@ -23,7 +23,7 @@ function writeTree(repo: string, files: Record<string, string>): void {
   }
 }
 
-function makeProposalFixture(repo: string): { proposal: Proposal; files: Record<string, string> } {
+function makeProposalFixture(_repo: string): { proposal: Proposal; files: Record<string, string> } {
   const files: Record<string, string> = {
     "src/queue.ts":
       "export class Queue {\n" +
@@ -49,15 +49,6 @@ function makeProposalFixture(repo: string): { proposal: Proposal; files: Record<
     }),
     files,
   };
-}
-
-function makeProposalWithFiles(
-  repo: string,
-  proposal: Proposal,
-  extraFiles: Record<string, string>,
-): { proposal: Proposal; files: Record<string, string> } {
-  const merged = { ...makeProposalFixture(repo).files, ...extraFiles };
-  return { proposal, files: merged };
 }
 
 function makeProposalForFile(repo: string, file: string, symbol: string, observation: string, problem: string): Proposal {

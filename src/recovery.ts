@@ -44,8 +44,8 @@ function recoverOne(
   taskLeaseTtlMs: number,
 ): { status: "recovered" | "skipped"; cause?: string } {
   const hasOutput =
-    typeof task.executionMetadata["output"] === "string" &&
-    String(task.executionMetadata["output"]).length > 0;
+    typeof task.executionMetadata.output === "string" &&
+    String(task.executionMetadata.output).length > 0;
   const toStatus: TaskState | undefined =
     task.status === "IN_PROGRESS" ? (hasOutput ? "VERIFYING" : "READY")
       : task.status === "REVIEW" ? "VERIFYING"
@@ -84,8 +84,8 @@ export function scheduleFailedRetries(
 ): RetrySchedulingReport {
   const report: RetrySchedulingReport = { scheduled: 0, exhausted: 0, skipped: [] };
   for (const task of store.listTasks("FAILED")) {
-    const existing = isRecord(task.executionMetadata["failure"]) ? task.executionMetadata["failure"] : undefined;
-    if (existing !== undefined && typeof existing["eligibleAt"] === "number") {
+    const existing = isRecord(task.executionMetadata.failure) ? task.executionMetadata.failure : undefined;
+    if (existing !== undefined && typeof existing.eligibleAt === "number") {
       report.skipped.push({ taskId: task.id, cause: "retry already scheduled" });
       continue;
     }
@@ -123,12 +123,12 @@ export function requeueRetryDueTasks(
 ): RetryDueReport {
   const report: RetryDueReport = { requeued: 0, skipped: [] };
   for (const task of store.listTasks("FAILED")) {
-    const failure = isRecord(task.executionMetadata["failure"]) ? task.executionMetadata["failure"] : undefined;
-    if (failure === undefined || typeof failure["eligibleAt"] !== "number") {
+    const failure = isRecord(task.executionMetadata.failure) ? task.executionMetadata.failure : undefined;
+    if (failure === undefined || typeof failure.eligibleAt !== "number") {
       report.skipped.push({ taskId: task.id, cause: "no scheduled retry" });
       continue;
     }
-    if (Number(failure["eligibleAt"]) > now()) {
+    if (Number(failure.eligibleAt) > now()) {
       continue;
     }
     const result = store.requeueRetryWithCoordinator(task.id, authority);
@@ -145,11 +145,11 @@ export function requeueRetryDueTasks(
  *  verificationNote ("ambig…", "verifier error", anything else). Free-form
  *  note content past that tag is never interpreted. */
 export function classifyFailure(task: Task): "execution-error" | "verifier-error" | "verification-fail" | undefined {
-  const kind = task.executionMetadata["failureKind"];
+  const kind = task.executionMetadata.failureKind;
   if (kind === "execution-error") return "execution-error";
-  if (task.executionMetadata["verification"] !== "fail") return undefined;
-  const note = typeof task.executionMetadata["verificationNote"] === "string"
-    ? String(task.executionMetadata["verificationNote"])
+  if (task.executionMetadata.verification !== "fail") return undefined;
+  const note = typeof task.executionMetadata.verificationNote === "string"
+    ? String(task.executionMetadata.verificationNote)
     : "";
   if (note.startsWith("ambigu")) return undefined; // manual-only: ambiguous verification
   if (note.startsWith("verifier error")) return "verifier-error";
@@ -157,10 +157,10 @@ export function classifyFailure(task: Task): "execution-error" | "verifier-error
 }
 
 function failureReason(task: Task, category: string): string {
-  const note = typeof task.executionMetadata["verificationNote"] === "string"
-    ? String(task.executionMetadata["verificationNote"])
+  const note = typeof task.executionMetadata.verificationNote === "string"
+    ? String(task.executionMetadata.verificationNote)
     : undefined;
-  const error = typeof task.executionMetadata["error"] === "string" ? String(task.executionMetadata["error"]) : undefined;
+  const error = typeof task.executionMetadata.error === "string" ? String(task.executionMetadata.error) : undefined;
   const reason = note ?? error ?? "task failed";
   return `${category}: ${reason}`;
 }

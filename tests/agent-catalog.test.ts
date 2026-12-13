@@ -129,7 +129,7 @@ describe("Agent Catalog", () => {
     });
 
     it("accepts blank assignments array", () => {
-      const stages: Array<{ name: string; agentAssignments: string[] }> = [];
+      const stages: { name: string; agentAssignments: string[] }[] = [];
       const errors = validateAssignments(stages, new Map());
       assert.strictEqual(errors.length, 0);
     });
@@ -158,7 +158,7 @@ describe("Agent Catalog", () => {
         assert.fail("Should have thrown UnknownAgentError");
       } catch (err) {
         assertStrict(err instanceof UnknownAgentError);
-        assert.strictEqual((err as UnknownAgentError).agentId, "unknown-agent");
+        assert.strictEqual((err).agentId, "unknown-agent");
       }
     });
 
@@ -221,7 +221,7 @@ describe("Validation Edge Cases", () => {
   });
 
   it("accepts mixed valid/invalid stages (returns all errors)", () => {
-    const stages: Array<{ name: string; agentAssignments: string[] }> = [
+    const stages: { name: string; agentAssignments: string[] }[] = [
       { name: "Valid Stage", agentAssignments: ["build"] },
       { name: "Invalid Stage", agentAssignments: ["nonexistent"] },
     ];
@@ -231,8 +231,3 @@ describe("Validation Edge Cases", () => {
     assert.ok(errors[0]?.includes("unknown agent"));
   });
 });
-
-// Helper to avoid type errors with strict equality
-function assertStrictEqual<T>(value: T, expected: T): void {
-  assert.strictEqual(value, expected);
-}

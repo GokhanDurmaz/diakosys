@@ -785,7 +785,7 @@ export class DiscoveryEngine {
         event,
         ...extra,
       });
-    } catch (_err) {
+    } catch {
       // An observing sink that throws must never alter the area result
     }
   }
@@ -1162,7 +1162,7 @@ export class DiscoveryEngine {
       // session the adapter reports active (adapters without beginSession).
       const abortTarget = sessionId ?? this.adapter.activeSessionId();
       if (abortTarget !== undefined) {
-        let clearGrace: () => void = () => {};
+        let clearGrace: () => void = () => { /* no-op */ };
         await Promise.race([
           this.adapter.abort(abortTarget).catch(() => undefined),
           new Promise<void>((resolve) => {
@@ -1269,9 +1269,9 @@ export class DiscoveryEngine {
     for (const reason of rejected.map((r) => r.reason)) {
       this.stages.oneShot("proposal", "rejected", { areaId: area.key, error: reason });
     }
-    for (const proposal of accepted) {
+    accepted.forEach(() => {
       this.stages.oneShot("proposal", "accepted", { areaId: area.key });
-    }
+    });
     this.lifecycle("INFO", "parse", "completed", {
       areaId: area.key,
       accepted: accepted.length,

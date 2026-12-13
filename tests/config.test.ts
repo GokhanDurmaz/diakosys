@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveConfig, readUserConfig, resolveEndpoint, DEFAULT_PROVIDER, DEFAULT_MODEL_ID, getDefaultEndpoint, DEFAULT_TASK_LEASE_TTL_MS } from "../src/config.ts";
+import {resolveConfig, resolveEndpoint, DEFAULT_PROVIDER, DEFAULT_MODEL_ID, getDefaultEndpoint, DEFAULT_TASK_LEASE_TTL_MS} from "../src/config.ts";
 
 /**
  * Keep every config resolution independent from the developer's real HOME.

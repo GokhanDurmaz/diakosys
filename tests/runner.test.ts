@@ -68,8 +68,8 @@ test("successful execution: claim → prompt → REVIEW → VERIFYING, output re
     assert.equal(adapter.calls[0]?.directory, "/tmp/project");
 
     const stored = s.store.getTask(t.id);
-    assert.equal(stored?.executionMetadata["output"], "ran: compile it @ /tmp/project");
-    assert.equal(String(stored?.executionMetadata["finish"]), "stop");
+    assert.equal(stored?.executionMetadata.output, "ran: compile it @ /tmp/project");
+    assert.equal(String(stored?.executionMetadata.finish), "stop");
     assert.equal(stored?.leaseOwner, "orchestrator-test");
 
     const history = s.store.eventsFor(t.id).map((e) => e.toState);
@@ -102,8 +102,8 @@ test("failing execution transitions to FAILED with persisted error metadata and 
     assert.equal(outcome?.task.status, "FAILED");
     assert.ok(outcome?.lease.owner !== undefined || (outcome as { lease?: unknown }).lease === undefined);
     const stored = s.store.getTask(t.id);
-    assert.equal(stored?.executionMetadata["error"], "opencode unreachable");
-    assert.equal(stored?.executionMetadata["failureKind"], "execution-error");
+    assert.equal(stored?.executionMetadata.error, "opencode unreachable");
+    assert.equal(stored?.executionMetadata.failureKind, "execution-error");
     const history = s.store.eventsFor(t.id).map((e) => e.toState);
     assert.deepEqual(history, ["DISCOVERED", "BACKLOG", "READY", "IN_PROGRESS", "FAILED"]);
   } finally {
@@ -118,7 +118,7 @@ test("prompt timeout returns FAILED in-band instead of throwing from the timer",
     s.store.transition(t.id, "BACKLOG");
     s.store.transition(t.id, "READY");
 
-    const adapter = new MockOpenCodeAdapter(() => new Promise<string>(() => {}));
+    const adapter = new MockOpenCodeAdapter(() => new Promise<string>(() => { /* no-op */ }));
     const outcome = await executeNext(s.db, s.store, adapter, {
       directory: "/tmp/project",
       coordinator: coordinatorAuth(s.db),
@@ -188,7 +188,7 @@ test("heartbeat renews the lease during a long prompt", async () => {
     // expires in the future rather than having been dropped at claim time
     const stored = s.store.getTask(t.id);
     assert.equal(stored?.leaseOwner, "orchestrator-test");
-    assert.ok(stored?.leaseExpiresAt !== null && stored!.leaseExpiresAt > Date.now(), "lease expired: heartbeat did not renew");
+    assert.ok(stored?.leaseExpiresAt !== null && stored.leaseExpiresAt > Date.now(), "lease expired: heartbeat did not renew");
   } finally {
     s.close();
   }
@@ -235,7 +235,7 @@ test("cancellation names the session id the runner captured from the prompt", as
       await new Promise((resolve) => setTimeout(resolve, 1500));
       return "ran: long run @ /tmp/project";
     });
-    const outcome = await executeNext(s.db, s.store, adapter, {
+    await executeNext(s.db, s.store, adapter, {
       directory: "/tmp/project",
       coordinator: coordinatorAuth(s.db),
       taskLeaseTtlMs: 250,
@@ -273,8 +273,8 @@ test("late results arriving after lease loss are discarded, never persisted", as
     const stored = s.store.getTask(t.id);
     assert.equal(stored?.status, "IN_PROGRESS");
     assert.equal(stored?.leaseOwner, "orchestrator-test");
-    assert.equal(stored?.executionMetadata["output"], undefined);
-    assert.equal(stored?.executionMetadata["error"], undefined);
+    assert.equal(stored?.executionMetadata.output, undefined);
+    assert.equal(stored?.executionMetadata.error, undefined);
   } finally {
     s.close();
   }
@@ -340,9 +340,9 @@ test("structured failure metadata is persisted, never inferred from the message"
 
     const stored = s.store.getTask(t.id);
     assert.equal(stored?.status, "FAILED");
-    assert.equal(stored?.executionMetadata["error"], "prompt timed out after 120s with no VERDICT line");
+    assert.equal(stored?.executionMetadata.error, "prompt timed out after 120s with no VERDICT line");
     // the category is a structured tag, not parsed out of the human-readable text
-    assert.equal(stored?.executionMetadata["failureKind"], "execution-error");
+    assert.equal(stored?.executionMetadata.failureKind, "execution-error");
 
     const history = s.store.eventsFor(t.id).map((e) => e.toState);
     assert.deepEqual(history, ["DISCOVERED", "BACKLOG", "READY", "IN_PROGRESS", "FAILED"]);

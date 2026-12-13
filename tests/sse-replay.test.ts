@@ -48,7 +48,7 @@ describe("SSE Replay-to-Live Transition", () => {
       const subscription = bus.subscribe((event) => {
         eventsReceived.push(event.id);
         if (event.id === "evt_1") replayCount++;
-      }, undefined!); // undefined means replay from start
+      }, undefined); // undefined means replay from start
 
       // Wait for replay to complete
       await new Promise((resolve) => setTimeout(resolve, 100));

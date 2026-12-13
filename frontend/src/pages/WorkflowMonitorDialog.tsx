@@ -24,7 +24,7 @@ export function WorkflowMonitorDialog({
   useEffect(() => {
     if (open && workflowId) {
       // Fetch latest execution when dialog opens
-      fetchLatestExecution();
+      void fetchLatestExecution();
     }
   }, [open, workflowId]);
 

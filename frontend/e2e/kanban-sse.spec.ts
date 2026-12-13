@@ -43,8 +43,6 @@ test.describe('Kanban SSE Synchronization', () => {
   test('should refresh button reload page', async ({ page }) => {
     await page.goto('/backlog');
     await page.waitForLoadState('networkidle');
-    // Get initial task count
-    const initialTasks = await page.locator('[data-testid="task-card"]').count();
     // Click refresh button - this will navigate to /backlog
     await page.click('button:has-text("Refresh")');
     // Wait for navigation to complete

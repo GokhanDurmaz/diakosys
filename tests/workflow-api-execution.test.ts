@@ -159,7 +159,7 @@ function requireStage(workflow: Workflow, index: number): WorkflowStage {
 async function postWorkflow(
   harness: Harness,
   stages: StageInput[],
-  name: string = "API Workflow",
+  name = "API Workflow",
   options?: { projectDirectory?: string },
 ): Promise<{ id: string; status: number; body: unknown }> {
   const id = `wf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -189,7 +189,7 @@ async function postWorkflow(
 async function createWorkflowViaApi(
   harness: Harness,
   stages: StageInput[],
-  name: string = "API Workflow",
+  name = "API Workflow",
   options?: { projectDirectory?: string },
 ): Promise<CreatedWorkflow> {
   const result = await postWorkflow(harness, stages, name, options);
@@ -293,7 +293,7 @@ async function waitForExecution(
   workflowId: string,
   executionId: string,
   predicate: (execution: WorkflowExecution) => boolean,
-  timeoutMs: number = 5_000,
+  timeoutMs = 5_000,
 ): Promise<WorkflowExecution> {
   const deadline = Date.now() + timeoutMs;
   let last: WorkflowExecution | undefined;
@@ -308,7 +308,7 @@ async function waitForExecution(
 async function waitUntil(
   predicate: () => boolean,
   label: string,
-  timeoutMs: number = 5_000,
+  timeoutMs = 5_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -367,7 +367,7 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
     });
   }
 
-  readonly aborted: Array<string | undefined> = [];
+  readonly aborted: (string | undefined)[] = [];
 
   async abort(sessionId?: string): Promise<void> {
     this.aborted.push(sessionId);
@@ -894,7 +894,7 @@ test(
           .prepare(
             "SELECT status, error FROM execution_stages WHERE execution_id = ? ORDER BY stage_index",
           )
-          .all(started.body.id) as Array<{ status: string; error: string | null }>;
+          .all(started.body.id) as { status: string; error: string | null }[];
         assert.equal(stages.length, 1);
         assert.equal(stages[0]?.status, "failed");
         assert.ok(String(stages[0]?.error).includes("aborted during server shutdown"));
@@ -2047,7 +2047,7 @@ test(
          SET owner = ?, generation = ?, expires_at = ?, owner_host = ?, owner_pid = ?
          WHERE id = 1`,
       ).run(
-        `api-workflow_${deadPid!.toString(36)}_dead01`,
+        `api-workflow_${deadPid.toString(36)}_dead01`,
         4_565,
         Date.now() + 40 * 60_000,
         os.hostname(),

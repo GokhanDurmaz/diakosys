@@ -20,7 +20,6 @@ import {
   requeueRetryDueTasks,
   type RecoveryReport,
   type RetrySchedulingReport,
-  type RetryDueReport,
 } from "./recovery.ts";
 import type { RetryPolicy } from "./retry.ts";
 import type { LifecycleLogger } from "./lifecycle.ts";

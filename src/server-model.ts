@@ -374,7 +374,7 @@ function findProviderForSelection(
     return { providerId, block };
   }
 
-  const endpointProviders: Array<[string, Record<string, unknown>]> = [];
+  const endpointProviders: [string, Record<string, unknown>][] = [];
   for (const [id, block] of Object.entries(providers)) {
     if (!isRecord(block)) continue;
     const baseURL = providerBaseURL(block);
@@ -560,7 +560,7 @@ export function validateModelSelection(
 export async function resolveEffectiveModel(
   endpoint: string,
   opencodeConfigPath: string,
-  autoDiscover: boolean = true,
+  autoDiscover = true,
   log?: (message: string) => void,
 ): Promise<{ provider: string | undefined; modelId: string | undefined; model: string | undefined; endpoint: string; modelName?: string }> {
   const explicitModel = process.env.DIAKOSYS_ORCHESTRATOR_MODEL;
@@ -617,7 +617,7 @@ export async function resolveEffectiveModel(
 export async function discoverServerModel(
   endpoint: string,
   log?: (message: string) => void,
-): Promise<{ success: boolean; models: Array<{ id: string; name: string }>; error?: string }> {
+): Promise<{ success: boolean; models: { id: string; name: string }[]; error?: string }> {
   if (log) log(`[server-model] Discovering server model at ${endpoint}`);
 
   try {
@@ -639,7 +639,7 @@ export async function discoverServerModel(
       }
 
       const data = await response.json();
-      let models: Array<{ id: string; name: string }>;
+      let models: { id: string; name: string }[];
       if (typeof data === "object" && data !== null && "object" in data && "data" in data) {
         models = (data as any).data.filter((m: any) => typeof m === "object" && m !== null).map((m: any) => ({ id: m.id || m.name || "unknown", name: m.name || m.id || "unknown" }));
       } else if (Array.isArray(data)) {
@@ -670,7 +670,7 @@ export interface GlobalOpenCodeConfig {
   providers?: Record<string, {
     settings?: { baseURL: string };
     options?: { baseURL: string };
-    models?: Record<string, { name?: string; modelID?: string }> | Array<{ id?: string; name?: string; modelID?: string }>;
+    models?: Record<string, { name?: string; modelID?: string }> | { id?: string; name?: string; modelID?: string }[];
   }>;
 }
 
@@ -680,6 +680,6 @@ export interface GlobalOpenCodeConfig {
 export async function fetchServerModelIds(
   endpoint: string,
   log?: (message: string) => void,
-): Promise<{ success: boolean; models: Array<{ id: string; name: string }>; error?: string }> {
+): Promise<{ success: boolean; models: { id: string; name: string }[]; error?: string }> {
   return await discoverServerModel(endpoint, log);
 }

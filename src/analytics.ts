@@ -20,8 +20,6 @@ export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 export const DEFAULT_RANGE_MS = 30 * DAY_MS;
 const MAX_BUCKETS = 500;
-const DEFAULT_EVENT_LIMIT = 50;
-const MAX_EVENT_LIMIT = 200;
 const MAX_PAYLOAD_CHARS = 4_000;
 const MAX_SNIPPET_CHARS = 200;
 const MAX_ERROR_TEXT_CHARS = 120;
@@ -465,7 +463,7 @@ export interface AgentPerformanceEntry {
   pendingCount: number;
   successRate: number | null;
   averageDurationMs: number | null;
-  errorDistribution: Array<{ error: string; count: number }>;
+  errorDistribution: { error: string; count: number }[];
   activity: AgentActivityPoint[];
 }
 
@@ -575,7 +573,7 @@ export function getAgentPerformance(
     // started_at is guaranteed non-null by the WHERE clause.
     const bucketIndex = Math.min(
       bucketCount - 1,
-      Math.floor(((row.started_at as number) - range.from) / bucketMs),
+      Math.floor(((row.started_at!) - range.from) / bucketMs),
     );
     const bucket = acc.buckets[bucketIndex];
     if (bucket !== undefined) {
@@ -611,7 +609,7 @@ export function getAgentPerformance(
     const finished = acc.successCount + acc.failedCount;
     const activity: AgentActivityPoint[] = [];
     for (let i = 0; i < bucketCount; i += 1) {
-      const bucket = acc.buckets[i] as BucketAcc;
+      const bucket = acc.buckets[i]!;
       const bucketStart = range.from + i * bucketMs;
       activity.push({
         bucketStart: iso(bucketStart),

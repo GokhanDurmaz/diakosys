@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { getDefaultEndpoint, DEFAULT_MODEL_ID, DEFAULT_PROVIDER } from "./defaults.ts";
 import type { RetryPolicy } from "./retry.ts";
@@ -314,8 +313,8 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
       ? savedString(user?.modelId) ?? modelIdOnly ?? DEFAULT_MODEL_ID
       : undefined);
   const model = fullModel ?? `${providerOnly}/${modelIdOnly}`;
-  const provider = fullModel === undefined ? (providerOnly as string) : model.slice(0, model.indexOf("/"));
-  const modelId = fullModel === undefined ? (modelIdOnly as string) : model.slice(model.indexOf("/") + 1);
+  const provider = fullModel === undefined ? (providerOnly!) : model.slice(0, model.indexOf("/"));
+  const modelId = fullModel === undefined ? (modelIdOnly!) : model.slice(model.indexOf("/") + 1);
   const endpoint = resolveEndpoint();
 
   const base = {

@@ -49,7 +49,7 @@ function setup(): Harness {
 
 function makeWorkflow(
   db: DatabaseSync,
-  opts: { id: string; name: string; stages: Array<{ id: string; name: string }> },
+  opts: { id: string; name: string; stages: { id: string; name: string }[] },
 ) {
   return createWorkflow(db, {
     id: opts.id,
@@ -482,11 +482,13 @@ test("recovery: handles concurrent recovery attempts safely", async () => {
        WHERE execution_id = ?`,
     ).run(Date.now(), execution.id);
 
-    // Run recovery twice concurrently (simulating race condition)
-    const results = await Promise.all([
+    // Run recovery twice back to back. recoverWorkflowExecutions is
+    // synchronous, so the two calls cannot interleave: this is the
+    // "second run sees the execution already failed" case.
+    const results = [
       recoverWorkflowExecutions(h.db, h.coordinator, 120_000),
       recoverWorkflowExecutions(h.db, h.coordinator, 120_000),
-    ]);
+    ];
 
     // Both calls should succeed but only one should report recovery
     // The second call will see the execution as already failed

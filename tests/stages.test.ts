@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { LifecycleEvent } from "../src/lifecycle.ts";
 import { StageLogger } from "../src/stages.ts";
 
-function capture(): { events: LifecycleEvent[]; logger: StageLogger; advance(ms: number): void } {
+function capture(): { events: LifecycleEvent[]; logger: StageLogger; advance: (ms: number) => void } {
   const events: LifecycleEvent[] = [];
   let now = 1_000;
   const logger = new StageLogger({
@@ -13,7 +13,7 @@ function capture(): { events: LifecycleEvent[]; logger: StageLogger; advance(ms:
   return {
     events,
     logger,
-    advance(ms: number): void {
+    advance: (ms: number): void => {
       now += ms;
     },
   };

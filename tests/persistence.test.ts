@@ -10,7 +10,6 @@ import { listNotifications, markAllNotificationsRead } from "../src/notification
 import { persistProposals } from "../src/persist.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
 import type { Proposal, Complexity } from "../src/proposal.ts";
-import type { TaskEvent } from "../src/store.ts";
 import type { Task } from "../src/types.ts";
 import { coordinatorAuth } from "./helpers.ts";
 
@@ -362,11 +361,6 @@ function proposalTasks(store: TaskStore): Task[] {
   return store.listTasks().filter((task) => task.status === "DISCOVERED");
 }
 
-function proposalEvents(store: TaskStore, title: string): TaskEvent[] {
-  const task = proposalTasks(store).find((t) => t.title === title);
-  return task === undefined ? [] : store.eventsFor(task.id);
-}
-
 function proposalMeta(store: TaskStore, title: string): Record<string, unknown> {
   const task = proposalTasks(store).find((task) => task.title === title);
   return task === undefined ? {} : task.executionMetadata;
@@ -384,7 +378,7 @@ test("coordinator authorization: wrong owner and stale generation reject the pro
     // wrong owner
     let threw = false;
     try {
-      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, { ...auth, owner: "other" }, () => {});
+      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, { ...auth, owner: "other" }, () => { /* no-op */ });
     } catch {
       threw = true;
     }
@@ -395,7 +389,7 @@ test("coordinator authorization: wrong owner and stale generation reject the pro
     db.prepare("UPDATE instance_locks SET generation = generation + 1 WHERE id = 1").run();
     threw = false;
     try {
-      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, { ...auth, generation: auth.generation }, () => {});
+      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, { ...auth, generation: auth.generation }, () => { /* no-op */ });
     } catch {
       threw = true;
     }
@@ -418,7 +412,7 @@ test("coordinator authorization: an expired lock rejects the proposal", () => {
     db.prepare("UPDATE instance_locks SET expires_at = ? WHERE id = 1").run(Date.now() - 1);
     let threw = false;
     try {
-      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, auth, () => {});
+      persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, auth, () => { /* no-op */ });
     } catch {
       threw = true;
     }
@@ -438,7 +432,7 @@ test("proposal persistence is atomic: task, metadata, created and planned in one
     const auth = coordinatorAuth(db);
     const proposal = mkProposal("atomic proposal persistence", 6, "high");
 
-    persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, auth, () => {});
+    persistProposals(store, { proposals: [proposal] }, { model: "mimo-2.6" }, auth, () => { /* no-op */ });
 
     const tasks = proposalTasks(store);
     assert.equal(tasks.length, 1, "exactly one DISCOVERED task was created");
@@ -474,7 +468,6 @@ test("proposal persistence rolls back after a mid-batch failure", () => {
   const a = mkProposal("alpha survives the batch failure", 6, "high");
   const b = mkProposal("beta fails mid-batch", 6, "high");
   const c = mkProposal("gamma survives the batch failure", 6, "high");
-  let made = 0;
   const original = Object.getPrototypeOf(store).createTaskWithCoordinator;
   try {
   // patch the instance only — the prototype method is a class "const", so the
@@ -484,14 +477,13 @@ test("proposal persistence rolls back after a mid-batch failure", () => {
     input: { title: string; description: string; priority: number; metadata: Record<string, unknown>; planningDetail: string },
     authority: CoordinatorAuthority,
   ) {
-    made++;
     if (input.title === b.title) throw new Error("simulated proposal failure");
     return original.call(this, input, authority);
   };
 
   let threw = false;
   try {
-    persistProposals(store, { proposals: [a, b, c] }, { model: "mimo-2.6" }, auth, () => {});
+    persistProposals(store, { proposals: [a, b, c] }, { model: "mimo-2.6" }, auth, () => { /* no-op */ });
   } catch {
     threw = true;
   }
@@ -1019,7 +1011,7 @@ test("proposal persistence uses one transaction per proposal", () => {
     const first = mkProposal("first proposal transaction", 6, "high");
     const second = mkProposal("second proposal transaction", 6, "high");
 
-    persistProposals(store, { proposals: [first, second] }, { model: "mimo-2.6" }, auth, () => {});
+    persistProposals(store, { proposals: [first, second] }, { model: "mimo-2.6" }, auth, () => { /* no-op */ });
 
     const tasks = proposalTasks(store);
     assert.equal(tasks.length, 2, "both proposals were persisted independently");
@@ -1051,7 +1043,7 @@ test("proposal persistence uses one transaction per proposal", () => {
     };
     let threw = false;
     try {
-      persistProposals(store, { proposals: [third, fourth] }, { model: "mimo-2.6" }, auth, () => {});
+      persistProposals(store, { proposals: [third, fourth] }, { model: "mimo-2.6" }, auth, () => { /* no-op */ });
     } catch {
       threw = true;
     }

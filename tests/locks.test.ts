@@ -15,7 +15,6 @@ import {
 } from "../src/locks.ts";
 import { withWriteTx } from "../src/tx.ts";
 import { setNowSource } from "../src/clock.ts";
-import { coordinatorAuth } from "./helpers.ts";
 import { TaskStore } from "../src/store.ts";
 import { claimTask } from "../src/queue.ts";
 import type { DatabaseSync } from "node:sqlite";

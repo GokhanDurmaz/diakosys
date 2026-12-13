@@ -7,7 +7,6 @@ import { openDatabase, closeDatabase } from "../src/db.ts";
 import { TaskStore } from "../src/store.ts";
 import { MockOpenCodeAdapter, type OpenCodeAdapter } from "../src/opencode.ts";
 import { runCycle } from "../src/cycle.ts";
-import type { PlanMeta } from "../src/planner.ts";
 import { makeProposal } from "./helpers.ts";
 
 function setup(): {
@@ -59,7 +58,7 @@ function backloggedWithDep(s: ReturnType<typeof setup>, title: string, depId: st
       conflictWith: [],
       decision: "backlog",
       reason: "waiting for dependencies: Fix evaluator first",
-    } as PlanMeta,
+    },
   });
   return t.id;
 }
@@ -92,8 +91,8 @@ test("cycle executes a READY task end-to-end: claim → execute → verify PASS 
 
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "DONE");
-    assert.equal(stored?.executionMetadata["verification"], "pass");
-    assert.match(String(stored?.executionMetadata["verificationNote"]), /checks green/);
+    assert.equal(stored?.executionMetadata.verification, "pass");
+    assert.match(String(stored?.executionMetadata.verificationNote), /checks green/);
     const history = s.store.eventsFor(id).map((e) => e.toState);
     assert.deepEqual(history, [
       "DISCOVERED",
@@ -126,8 +125,8 @@ test("cycle verification FAIL transitions to FAILED with evidence", async () => 
     assert.equal(summary.verifiedFail, 1);
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "FAILED");
-    assert.equal(stored?.executionMetadata["verification"], "fail");
-    assert.match(String(stored?.executionMetadata["verificationNote"]), /verifier fail/);
+    assert.equal(stored?.executionMetadata.verification, "fail");
+    assert.match(String(stored?.executionMetadata.verificationNote), /verifier fail/);
   } finally {
     s.close();
   }
@@ -148,7 +147,7 @@ test("cycle verification ambiguity fails and is never treated as pass", async ()
     });
     assert.equal(summary.verifiedFail, 1);
     assert.equal(s.store.getTask(id)?.status, "FAILED");
-    assert.notEqual(s.store.getTask(id)?.executionMetadata["verification"], "pass");
+    assert.notEqual(s.store.getTask(id)?.executionMetadata.verification, "pass");
   } finally {
     s.close();
   }
@@ -265,8 +264,8 @@ test("mock discovery runs through the engine and the cycle completes it", async 
       const tasks = s.store.listTasks();
       assert.equal(tasks.length, 1);
       assert.equal(tasks[0]?.status, "DONE");
-      assert.equal(tasks[0]?.executionMetadata["discoveryRun"] !== undefined, true);
-      assert.equal(tasks[0]?.executionMetadata["proposal"] !== undefined, true);
+      assert.equal(tasks[0]?.executionMetadata.discoveryRun !== undefined, true);
+      assert.equal(tasks[0]?.executionMetadata.proposal !== undefined, true);
       // the engine manifest landed in the isolated cacheDir only
       assert.equal(fs.existsSync(path.join(cacheDir, "discovery-runs", "runs.json")), true);
     } finally {
@@ -298,8 +297,8 @@ test("final task state and verification evidence survive close/reopen", async ()
     const store2 = new TaskStore(db2);
     const stored = store2.getTask(id);
     assert.equal(stored?.status, "DONE");
-    assert.equal(stored?.executionMetadata["verification"], "pass");
-    assert.match(String(stored?.executionMetadata["verificationNote"]), /checks green/);
+    assert.equal(stored?.executionMetadata.verification, "pass");
+    assert.match(String(stored?.executionMetadata.verificationNote), /checks green/);
     const history = store2.eventsFor(id).map((e) => e.toState);
     assert.equal(history[history.length - 1], "DONE");
     closeDatabase(db2);
@@ -327,8 +326,8 @@ test("an execution failure inside the cycle is recorded and the cycle continues"
     assert.equal(summary.executionFailures, 1);
     const stored = s.store.getTask(id);
     assert.equal(stored?.status, "FAILED");
-    assert.match(String(stored?.executionMetadata["error"]), /opencode unreachable/);
-    assert.equal(stored?.executionMetadata["verification"] === undefined, true);
+    assert.match(String(stored?.executionMetadata.error), /opencode unreachable/);
+    assert.equal(stored?.executionMetadata.verification === undefined, true);
   } finally {
     s.close();
   }

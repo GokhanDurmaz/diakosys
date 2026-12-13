@@ -65,7 +65,7 @@ test("nested withWriteTx is rejected through the SQLite nested-BEGIN error", () 
   try {
     assert.throws(
       () =>
-        withWriteTx(s.db, (tx) => {
+        withWriteTx(s.db, () => {
           // the outer transaction is open; the inner BEGIN IMMEDIATE fails
           withWriteTx(s.db, () => undefined);
           return undefined;

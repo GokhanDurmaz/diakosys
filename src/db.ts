@@ -167,7 +167,7 @@ const MIGRATIONS: readonly Migration[] = [
         if (!hasColumn) {
           db.exec(`ALTER TABLE workflows ADD COLUMN project_directory TEXT DEFAULT NULL`);
         }
-      } catch (err) {
+      } catch {
         // Table doesn't exist yet - workflow table will be created with the column by createWorkflowsTable
         return;
       }

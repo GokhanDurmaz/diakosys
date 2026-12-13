@@ -11,7 +11,6 @@ import fastifyCors from "@fastify/cors";
 import fastifySensible from "@fastify/sensible";
 import fastifySwagger from "@fastify/swagger";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import type { TaskState } from "../types.ts";
 import { canComplete } from "../state.ts";
 import { apiPort } from "./config.ts";
 import {
@@ -20,7 +19,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
 } from "../notifications.ts";
-import type { SupportedEventType, EventBus } from "../events.ts";
+import type {SupportedEventType} from "../events.ts";
 import { eventBus, initEventBus } from "../events.ts";
 
 // Domain imports
@@ -68,7 +67,6 @@ import {
 } from "./workflow-execution-launcher.ts";
 import type { WorkflowLaunchStart } from "./workflow-execution-launcher.ts";
 
-import type { AgentDescriptor } from "../agent-catalog.ts";
 import {
   filterVisibleAgents,
   isCatalogUnavailableError,
@@ -126,12 +124,6 @@ export interface ApiError {
   details?: Record<string, unknown>;
 }
 
-interface TaskListQuery {
-  state?: (typeof TASK_STATES)[number];
-  limit?: number;
-  offset?: number;
-}
-
 interface TaskCreateBody {
   title: string;
   description?: string;
@@ -164,27 +156,7 @@ interface Workflow {
   updatedAt: number;
 }
 
-interface ExecutionSummary {
-  id?: string;
-  runId: string;
-  areasCompleted: number;
-  areasTotal: number;
-  accepted: number;
-  rejected: number;
-  status: "running" | "completed" | "failed" | "interrupted";
-  finishedAt?: number;
-  error?: string;
-  model: string;
-}
-
 // Health check response
-interface HealthResponse {
-  status: "ok";
-  timestamp: number;
-  database: boolean;
-  migrationsApplied: number;
-}
-
 export interface ApiServerOptions {
   /**
    * Deterministic adapter factory for tests. Production omits it and the server
@@ -211,7 +183,7 @@ export interface ApiServerOptions {
  * Create and configure the Fastify HTTP server.
  */
 export async function createApiServer(
-  host: string = "127.0.0.1",
+  host = "127.0.0.1",
   port: number = apiPort(),
   options: ApiServerOptions = {},
 ): Promise<FastifyInstance> {
@@ -644,7 +616,7 @@ export async function createApiServer(
 
   server.post("/api/tasks", async (request: FastifyRequest<{ Body: TaskCreateBody }>, reply) => {
     try {
-      const body = request.body as TaskCreateBody;
+      const body = request.body;
 
       if (!body.title || typeof body.title !== "string" || body.title.trim() === "") {
         return reply.status(400).send({
@@ -680,7 +652,7 @@ export async function createApiServer(
     const { id } = request.params;
 
     try {
-      const body = request.body as TaskUpdateBody;
+      const body = request.body;
       const task = store.getTask(id);
 
       if (!task) {
@@ -717,9 +689,9 @@ export async function createApiServer(
         updatedTask = { ...updatedTask, description: body.description.trim(), updatedAt: Date.now() };
       }
 
-      if (body.status !== undefined && TASK_STATES.includes(body.status as any)) {
+      if (body.status !== undefined && TASK_STATES.includes(body.status)) {
         try {
-          updatedTask = store.transition(id, body.status as TaskState);
+          updatedTask = store.transition(id, body.status);
         } catch (err) {
           return reply.status(409).send({
             statusCode: 409,
@@ -730,9 +702,9 @@ export async function createApiServer(
       }
 
       // Also handle 'state' field for frontend API compatibility
-      if (body.state !== undefined && TASK_STATES.includes(body.state as any)) {
+      if (body.state !== undefined && TASK_STATES.includes(body.state)) {
         try {
-          updatedTask = store.transition(id, body.state as TaskState);
+          updatedTask = store.transition(id, body.state);
         } catch (err) {
           return reply.status(409).send({
             statusCode: 409,
@@ -1048,7 +1020,7 @@ export async function createApiServer(
         });
       }
 
-      updateWorkflow(db, updatedWorkflow as any);
+      updateWorkflow(db, updatedWorkflow);
 
       // Return the persisted workflow so the client can trust the response
       // shape (camelCase timestamps, parsed stage assignments) instead of the
@@ -1133,14 +1105,14 @@ export async function createApiServer(
         FROM projects 
         ORDER BY is_default DESC, name ASC
       `);
-      const rows = projectsStmt.all() as unknown as Array<{
+      const rows = projectsStmt.all() as unknown as {
         id: string;
         name: string;
         path: string;
         is_default: number;
         created_at: number;
         updated_at: number;
-      }>;
+      }[];
 
       return reply.send(
         rows.map((row) => ({
@@ -1178,13 +1150,13 @@ export async function createApiServer(
     // This endpoint intentionally accepts no parameters. Ignoring unknown
     // fields would be safe, but rejecting them makes the contract explicit and
     // prevents the route from becoming a general-purpose filesystem API.
-    const body = request.body as unknown;
+    const body = request.body;
     if (
       body !== undefined &&
       body !== null &&
       (typeof body !== "object" ||
         Array.isArray(body) ||
-        Object.keys(body as Record<string, unknown>).length > 0)
+        Object.keys(body).length > 0)
     ) {
       return reply.status(400).send({
         statusCode: 400,
@@ -1670,7 +1642,7 @@ export async function createApiServer(
         }
 
         // Validate that no other execution is currently active
-        const activeExecutions = db.prepare("SELECT id FROM workflow_executions WHERE workflow_id = ? AND status = 'running'").all(request.params.id) as Array<{ id: string }>;
+        const activeExecutions = db.prepare("SELECT id FROM workflow_executions WHERE workflow_id = ? AND status = 'running'").all(request.params.id) as { id: string }[];
         if (activeExecutions.length > 0 && activeExecutions.some(e => e.id !== execution.id)) {
           return reply.status(409).send({
             statusCode: 409,
@@ -2076,26 +2048,16 @@ export async function createApiServer(
     });
 
     let closed = false;
-    let heartbeat: NodeJS.Timeout | undefined;
-    let subscription: (() => void) | undefined;
 
     const send = (chunk: string) => {
       if (closed || raw.writableEnded || raw.destroyed) return;
       raw.write(chunk);
     };
 
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      if (subscription) subscription();
-      if (heartbeat) clearInterval(heartbeat);
-      if (!raw.writableEnded && !raw.destroyed) raw.end();
-    };
-
     raw.write("retry: 3000\n\n");
     send(formatSSE(initEvent));
 
-    heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
+    const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
     heartbeat.unref();
 
     // Subscribe after the handshake so replay events follow system.connected.
@@ -2105,7 +2067,7 @@ export async function createApiServer(
     // `live=1` skips the initial historical replay (reconnects still replay
     // from Last-Event-ID), and `executionId` isolates one workflow execution
     // without changing the default unfiltered stream.
-    subscription = eventBus.subscribe(
+    const subscription = eventBus.subscribe(
       (event: SupportedEventType) => {
         if (executionFilter !== undefined && event.aggregateId !== executionFilter) return;
         send(formatSSE(event));
@@ -2113,6 +2075,14 @@ export async function createApiServer(
       lastEventId,
       { liveOnly: liveOnly && lastEventId === undefined },
     );
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      subscription();
+      clearInterval(heartbeat);
+      if (!raw.writableEnded && !raw.destroyed) raw.end();
+    };
 
     reply.raw.on("close", cleanup);
     reply.raw.on("error", cleanup);
@@ -2164,7 +2134,7 @@ export async function createApiServer(
   });
 
   server.post("/api/notifications/mark-read", (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as unknown;
+    const body = request.body;
     if (body !== undefined && (typeof body !== "object" || body === null || Array.isArray(body))) {
       return reply.status(400).send({
         statusCode: 400,
