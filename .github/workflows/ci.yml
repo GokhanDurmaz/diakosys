@@ -12,6 +12,28 @@ on:
   pull_request:
 
 jobs:
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # `.gitignore` stops new generated files from being staged, but it does not
+      # untrack a file that was committed earlier, so the index is checked directly.
+      - run: |
+          tracked=$(git ls-files | grep -E '(\.tsbuildinfo$|\.bak$|\.bak\.[0-9]|\.backup|\.corrupt|^dist/|^frontend/dist/|^frontend/playwright-report/|^frontend/test-results/|\.db(-wal|-shm)?$)' || true)
+          if [ -n "$tracked" ]; then
+            echo "generated artifacts are tracked in git:"
+            echo "$tracked"
+            exit 1
+          fi
+          echo "no generated artifacts tracked"
+      # Every path the ignore rules are supposed to catch must actually be ignored.
+      - run: |
+          for path in frontend/playwright-report/index.html frontend/test-results/.last-run.json frontend/tsconfig.tsbuildinfo frontend/dist/index.html src/stages.ts.backup; do
+            git check-ignore -q "$path" || { echo "$path is not ignored"; exit 1; }
+          done
+          echo "generated artifact paths are ignored"
+
   backend:
     name: Backend lint, typecheck, tests
     runs-on: ubuntu-latest

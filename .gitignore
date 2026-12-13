@@ -38,3 +38,26 @@ frontend/.vite/
 frontend/.tsc-build/
 frontend/vite.config.js
 frontend/vite.config.d.ts
+
+# Playwright reporter output and per-run artifacts
+frontend/playwright-report/
+frontend/test-results/
+
+# Files the Playwright fixture servers write while seeding a run
+.analytics-e2e-seed.ts
+.analytics-e2e-server.log
+
+# Recovery backups left by incident fixes. They were only excluded locally through
+# .git/info/exclude, which does not travel to other checkouts or to CI.
+*.bak
+*.bak.*
+*.backup*
+*.corrupt-*
+*.gateway.bak
+*.gateway.bak.*
+
+# Directory created when a checkpoint was written to a relative path
+Users/
+
+# Scratch directory left by an old agent session
+opencode-session/
