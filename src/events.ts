@@ -16,6 +16,10 @@ export interface TaskTransitionedEvent {
   id: string; timestamp: number; eventType: "task.transitioned"; aggregateType: "task"; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION;
 }
 
+export interface TaskDeletedEvent {
+  id: string; timestamp: number; eventType: "task.deleted"; aggregateType: "task"; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION;
+}
+
 export interface ExecutionCompletedEvent {
   id: string; timestamp: number; eventType: "execution.completed"; aggregateType: "execution"; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION;
 }
@@ -24,6 +28,7 @@ export interface ExecutionCompletedEvent {
 export type SupportedEventType =
   | { id: string; timestamp: number; eventType: "task.created"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "task.transitioned"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
+  | { id: string; timestamp: number; eventType: "task.deleted"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "execution.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.stage.started"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.stage.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
