@@ -1,6 +1,7 @@
 import analyticsFixtureSetup from './analytics-fixture-server';
 import completionFixtureSetup from './completion-fixture-server';
 import executionsFixtureSetup from './executions-fixture-server';
+import kanbanFixtureSetup from './kanban-fixture-server';
 import navigationFixtureSetup from './navigation-fixture-server';
 import phase2fFixtureSetup from './phase2f-fixture-server';
 
@@ -18,10 +19,14 @@ import phase2fFixtureSetup from './phase2f-fixture-server';
  *   - completion.spec.ts           -> .completion-<project>-e2e.db
  *                                      on 3107/3108/3109, because completing a
  *                                      task permanently changes a row
+ *   - kanban-multi-client.spec.ts  -> .kanban-<project>-e2e.db
+ *                                      on 3110/3111/3112, because every scenario
+ *                                      measures column counts it changes itself
  */
 export default async function globalSetup(): Promise<() => void> {
   const stopAnalytics = await analyticsFixtureSetup();
   const stopExecutions = await executionsFixtureSetup();
+  const stopKanban = await kanbanFixtureSetup();
   const stopPhase2F = await phase2fFixtureSetup();
   const stopNavigation = await navigationFixtureSetup();
   const stopCompletion = await completionFixtureSetup();
@@ -29,6 +34,7 @@ export default async function globalSetup(): Promise<() => void> {
   return () => {
     stopAnalytics();
     stopExecutions();
+    stopKanban();
     stopPhase2F();
     stopNavigation();
     stopCompletion();
