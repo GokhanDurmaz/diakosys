@@ -326,10 +326,20 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
   });
 
   test('should show empty states when no data', async ({ page }) => {
+    await page.route('**/api/tasks*', async (route) => {
+      await route.fulfill({ status: 200, json: { items: [], total: 0, limit: 100, offset: 0 } });
+    });
+
     await page.goto('/backlog');
 
-    const emptyState = page.locator('text=Empty Backlog');
-    await expect(emptyState).toBeVisible();
+    const board = page.locator('#kanban-board');
+    await expect(board).toBeVisible();
+    // Each state column renders its own empty marker when it has no tasks.
+    await expect(board.locator('[data-testid="kanban-column"]')).toHaveCount(8);
+    await expect(board.getByText('No tasks', { exact: true })).toHaveCount(8);
+
+    // The completed-task history below the board is empty as well.
+    await expect(page.getByTestId('completed-empty')).toContainText('No tasks have been completed yet.');
   });
 
   test('should have proper loading states', async ({ page }) => {
@@ -382,10 +392,10 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
 
     // Page subtitle should exist - check sibling paragraph after h1
     const subtitle = h1.locator('+ p');
-    if (await subtitle.count() > 0) {
-      await expect(subtitle).toBeVisible();
-      await expect(subtitle).toContainText(/Monitor your workflow/i);
-    }
+    await expect(subtitle).toBeVisible();
+    // The Overview subtitle names the three sources the page reads. It used to
+    // read "Monitor your workflow", which is why this assertion failed.
+    await expect(subtitle).toContainText(/Task pipeline status, workflow executions and system health/i);
   });
 
   test('should have accessible color contrast', async ({ page }) => {
@@ -450,7 +460,12 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
         await expectContrast(link, `Navigation link "${name}"`, theme);
       }
 
-      await expectContrast(page.locator('header nav a'), 'Header breadcrumb', theme);
+      // The breadcrumb nav is only rendered from 768 px up, so in a mobile
+      // viewport the visible header breadcrumb is the application name.
+      const breadcrumb = isMobileViewport
+        ? page.getByTestId('breadcrumbs').locator('span').first()
+        : page.locator('header nav a').first();
+      await expectContrast(breadcrumb, 'Header breadcrumb', theme);
 
       if (isMobileViewport) {
         await page.getByRole('button', { name: 'Toggle sidebar' }).click();
@@ -472,8 +487,8 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
 
     const assertHealthContrast = async (theme: 'light' | 'dark', badge: 'Connected' | 'Disconnected') => {
       await expectContrast(page.getByText('Database', { exact: true }), 'Health label "Database"', theme);
-      await expectContrast(page.getByText('Migrations', { exact: true }), 'Health label "Migrations"', theme);
-      await expectContrast(page.getByText('Uptime', { exact: true }), 'Health label "Uptime"', theme);
+      await expectContrast(page.getByText('Migrations applied', { exact: true }), 'Health label "Migrations applied"', theme);
+      await expectContrast(page.getByText('Last health check', { exact: true }), 'Health label "Last health check"', theme);
       await expectContrast(page.getByText(badge, { exact: true }), `Health badge "${badge}"`, theme);
     };
 
@@ -591,7 +606,9 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
     await expect(healthCard.getByRole('heading', { name: 'All Systems Operational' })).toBeVisible();
     await expect(healthCard.getByText('Connected', { exact: true })).toBeVisible();
     await expect(healthCard.getByText('7', { exact: true })).toBeVisible();
-    await expect(healthCard.getByText('N/A', { exact: true })).toBeVisible();
+    // The health endpoint returns no uptime, so the third metric rendered by the
+    // card is the time the health check was read.
+    await expect(healthCard.getByText('Last health check', { exact: true })).toBeVisible();
   });
 
   test('should have proper meta tags for SEO', async ({ page }) => {
