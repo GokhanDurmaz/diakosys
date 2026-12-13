@@ -54,7 +54,9 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      # The mobile project uses devices['iPhone 12'], which is WebKit-based, so
+      # both browser engines the suite needs are installed.
+      - run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
       # The fixture suites seed and serve their own databases (ports 3100-3112).
       # kanban-sse.spec.ts is the one suite that talks to the real API through the
