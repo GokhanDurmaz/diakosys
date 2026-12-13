@@ -89,9 +89,9 @@ export default tseslint.config(
     },
   },
   {
-    // tests/*.test.ts currently carries 748 unawaited promises. They are
-    // warnings so CI can gate on everything else while that debt is paid down;
-    // the same rule is an error everywhere else.
+    // tests/** currently carries 746 unawaited promises. They are warnings so CI
+    // can gate on everything else while that debt is paid down (issue #18); the
+    // same rule is an error everywhere else.
     files: ['tests/**/*.ts'],
     rules: {
       '@typescript-eslint/no-floating-promises': 'warn',
