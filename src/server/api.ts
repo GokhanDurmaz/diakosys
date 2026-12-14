@@ -51,6 +51,10 @@ import {
 import { listWorkflowActivity } from "../workflow-activity.ts";
 import {
   AnalyticsValidationError,
+  DEFAULT_EVENT_PAGE_SIZE,
+  DEFAULT_EVENT_SORT,
+  EVENT_PAGE_SIZES,
+  EVENT_SORT_COLUMNS,
   distinctAggregateTypes,
   distinctEventTypes,
   getAgentPerformance,
@@ -60,6 +64,9 @@ import {
   resolveBucket,
   resolveRange,
   searchEventLog,
+  type EventPageSize,
+  type EventSortColumn,
+  type SortDirection,
 } from "../analytics.ts";
 import {
   CoordinatorUnavailableError,
@@ -1899,6 +1906,10 @@ export async function createApiServer(
           aggregateId?: string;
           agentId?: string;
           q?: string;
+          page?: string;
+          pageSize?: string;
+          sort?: string;
+          direction?: string;
           cursor?: string;
           limit?: string;
         };
@@ -1907,39 +1918,119 @@ export async function createApiServer(
     ) => {
       try {
         const range = resolveRange(request.query?.from, request.query?.to);
-
         const rawLimit = request.query?.limit;
-        let limit = 50;
-        if (rawLimit !== undefined && rawLimit !== "") {
-          const parsed = Number(rawLimit);
-          if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
-            throw new AnalyticsValidationError("limit must be an integer between 1 and 200");
-          }
-          limit = parsed;
+        const rawCursor = request.query?.cursor;
+        const rawPage = request.query?.page;
+        const rawPageSize = request.query?.pageSize;
+        const rawSort = request.query?.sort;
+        const rawDirection = request.query?.direction;
+
+        const hasCursorParams =
+          (rawLimit !== undefined && rawLimit !== "") ||
+          (rawCursor !== undefined && rawCursor !== "");
+        const hasPageParams =
+          (rawPage !== undefined && rawPage !== "") ||
+          (rawPageSize !== undefined && rawPageSize !== "") ||
+          (rawSort !== undefined && rawSort !== "") ||
+          (rawDirection !== undefined && rawDirection !== "");
+
+        if (hasCursorParams && hasPageParams) {
+          throw new AnalyticsValidationError(
+            "cursor/limit pagination cannot be combined with page, pageSize, sort, or direction",
+          );
         }
 
-        const rawCursor = request.query?.cursor;
-        let cursor: number | undefined;
-        if (rawCursor !== undefined && rawCursor !== "") {
-          const parsed = Number(rawCursor);
-          if (!Number.isFinite(parsed) || parsed < 0) {
-            throw new AnalyticsValidationError("cursor must be a non-negative integer");
+        if (hasCursorParams) {
+          let limit = 50;
+          if (rawLimit !== undefined && rawLimit !== "") {
+            const parsed = Number(rawLimit);
+            if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+              throw new AnalyticsValidationError("limit must be an integer between 1 and 200");
+            }
+            limit = parsed;
           }
-          cursor = parsed;
+
+          let cursor: number | undefined;
+          if (rawCursor !== undefined && rawCursor !== "") {
+            const parsed = Number(rawCursor);
+            if (!Number.isInteger(parsed) || parsed < 0) {
+              throw new AnalyticsValidationError("cursor must be a non-negative integer");
+            }
+            cursor = parsed;
+          }
+
+          return reply.send(
+            searchEventLog(db, {
+              range,
+              // searchEventLog treats an empty filter as "no filter", so an empty
+              // query parameter behaves the same as an absent one either way.
+              eventType: request.query?.eventType ?? undefined,
+              aggregateType: request.query?.aggregateType ?? undefined,
+              aggregateId: request.query?.aggregateId ?? undefined,
+              agentId: request.query?.agentId ?? undefined,
+              query: request.query?.q ?? undefined,
+              cursor,
+              limit,
+            }),
+          );
+        }
+
+        let page = 1;
+        if (rawPage !== undefined && rawPage !== "") {
+          const parsed = Number(rawPage);
+          if (!Number.isInteger(parsed) || parsed < 1) {
+            throw new AnalyticsValidationError("page must be a positive integer");
+          }
+          page = parsed;
+        }
+
+        const isPageSize = (value: number): value is EventPageSize =>
+          EVENT_PAGE_SIZES.some((size) => size === value);
+        let pageSize: EventPageSize = DEFAULT_EVENT_PAGE_SIZE;
+        if (rawPageSize !== undefined && rawPageSize !== "") {
+          const parsed = Number(rawPageSize);
+          if (!Number.isInteger(parsed) || !isPageSize(parsed)) {
+            throw new AnalyticsValidationError(
+              `pageSize must be one of ${EVENT_PAGE_SIZES.join(", ")}`,
+            );
+          }
+          pageSize = parsed;
+        }
+
+        const isEventSort = (value: string): value is EventSortColumn =>
+          EVENT_SORT_COLUMNS.some((column) => column === value);
+        let sort: EventSortColumn = DEFAULT_EVENT_SORT;
+        if (rawSort !== undefined && rawSort !== "") {
+          if (!isEventSort(rawSort)) {
+            throw new AnalyticsValidationError(
+              `sort must be one of ${EVENT_SORT_COLUMNS.join(", ")}`,
+            );
+          }
+          sort = rawSort;
+        }
+
+        let direction: SortDirection;
+        if (rawDirection !== undefined && rawDirection !== "") {
+          if (rawDirection !== "asc" && rawDirection !== "desc") {
+            throw new AnalyticsValidationError("direction must be 'asc' or 'desc'");
+          }
+          direction = rawDirection;
+        } else {
+          direction = sort === DEFAULT_EVENT_SORT ? "desc" : "asc";
         }
 
         return reply.send(
           searchEventLog(db, {
             range,
-            // searchEventLog treats an empty filter as "no filter", so an empty
-            // query parameter behaves the same as an absent one either way.
             eventType: request.query?.eventType ?? undefined,
             aggregateType: request.query?.aggregateType ?? undefined,
             aggregateId: request.query?.aggregateId ?? undefined,
             agentId: request.query?.agentId ?? undefined,
             query: request.query?.q ?? undefined,
-            cursor,
-            limit,
+            page,
+            pageSize,
+            sort,
+            direction,
           }),
         );
       } catch (err) {

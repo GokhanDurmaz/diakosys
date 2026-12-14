@@ -665,6 +665,31 @@ export function getAgentPerformance(
 // Event log explorer (built on the existing sse_events table)
 // ——————————————————————————————————————————————————————————————
 
+/**
+ * Page sizes offered by the event explorer. The API validates against this
+ * list so a client cannot request an unbounded page or an unsupported size.
+ */
+export const EVENT_PAGE_SIZES = [10, 50, 100] as const;
+export type EventPageSize = (typeof EVENT_PAGE_SIZES)[number];
+export const DEFAULT_EVENT_PAGE_SIZE: EventPageSize = 10;
+
+/**
+ * Sortable event columns. These are the columns the UI renders as sortable;
+ * payload/snippet is deliberately absent because it is free-form JSON rather
+ * than a meaningful ordering key.
+ */
+export const EVENT_SORT_COLUMNS = [
+  "sequence",
+  "timestamp",
+  "eventType",
+  "aggregateType",
+  "aggregateId",
+] as const;
+export type EventSortColumn = (typeof EVENT_SORT_COLUMNS)[number];
+export type SortDirection = "asc" | "desc";
+export const DEFAULT_EVENT_SORT: EventSortColumn = "sequence";
+export const DEFAULT_EVENT_SORT_DIRECTION: SortDirection = "desc";
+
 export interface EventSearchFilters {
   range: AnalyticsRange;
   eventType?: string;
@@ -672,8 +697,17 @@ export interface EventSearchFilters {
   aggregateId?: string;
   agentId?: string;
   query?: string;
+  /** Conventional page number, 1-based. Used with pageSize. */
+  page?: number;
+  /** Conventional page size. Validated against EVENT_PAGE_SIZES by the API. */
+  pageSize?: EventPageSize;
+  /** Column to sort the complete filtered dataset by. */
+  sort?: EventSortColumn;
+  direction?: SortDirection;
+  /** Legacy cursor snapshot pagination, retained for existing clients/tests. */
   cursor?: number;
-  limit: number;
+  /** Legacy cursor page size, retained alongside cursor. */
+  limit?: number;
 }
 
 export interface EventLogEntry {
@@ -692,6 +726,15 @@ export interface EventSearchResult {
   range: { from: string; to: string; fromMs: number; toMs: number };
   filters: Record<string, unknown>;
   total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  sort: EventSortColumn;
+  direction: SortDirection;
+  /**
+   * The legacy cursor response fields remain present in both modes. In page
+   * mode they describe the requested page size and nextCursor is null.
+   */
   limit: number;
   nextCursor: number | null;
   events: EventLogEntry[];
@@ -731,20 +774,22 @@ function likePattern(query: string): string {
   return `%${escaped}%`;
 }
 
-/**
- * Cursor pagination on `sequence` (descending). The cursor is the last
- * sequence already returned, so events that arrive while the user pages never
- * shift rows into or out of a page: page N is always defined relative to the
- * snapshot cursor, not to the live row count.
- */
-export function searchEventLog(db: DatabaseSync, filters: EventSearchFilters): EventSearchResult {
+interface EventRow {
+  sequence: number;
+  id: string;
+  timestamp: number;
+  event_type: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  payload: string;
+  schema_version: number;
+}
+
+/** Build the filter-only conditions shared by both pagination modes. */
+function eventFilterSql(filters: EventSearchFilters): { conditions: string[]; params: SQLInputValue[] } {
   const conditions: string[] = ["timestamp >= ?", "timestamp < ?"];
   const params: SQLInputValue[] = [filters.range.from, filters.range.to];
 
-  if (filters.cursor !== undefined && Number.isFinite(filters.cursor)) {
-    conditions.push("sequence < ?");
-    params.push(filters.cursor);
-  }
   if (filters.eventType) {
     conditions.push("event_type = ?");
     params.push(filters.eventType);
@@ -769,49 +814,176 @@ export function searchEventLog(db: DatabaseSync, filters: EventSearchFilters): E
     params.push(pattern, pattern, pattern);
   }
 
+  return { conditions, params };
+}
+
+function toEventLogEntry(row: EventRow): EventLogEntry {
+  const { payload, malformed } = sanitizePayload(row.payload);
+  const snippet = (malformed ? row.payload : JSON.stringify(payload)).slice(0, MAX_SNIPPET_CHARS);
+  return {
+    sequence: row.sequence,
+    id: row.id,
+    timestamp: row.timestamp,
+    timestampIso: iso(row.timestamp),
+    eventType: row.event_type,
+    aggregateType: row.aggregate_type,
+    aggregateId: row.aggregate_id,
+    payload: malformed ? { malformedPayload: true } : payload,
+    snippet,
+  };
+}
+
+/**
+ * Text comparison for the event explorer. `Intl.Collator` is locale-aware and
+ * case-insensitive, matching the A–Z / Z–A expectation of the UI. Numeric
+ * columns never go through this path.
+ */
+const EVENT_TEXT_COLLATOR = new Intl.Collator("en", { sensitivity: "base", numeric: false });
+
+/**
+ * Return the canonical sort value for a row. Dates use epoch milliseconds and
+ * sequence uses the integer column, so neither is ever compared as a display
+ * string. All sortable columns are NOT NULL in schema v5; the `null` arm keeps
+ * the explicit missing-value policy (missing sorts last) if a legacy row ever
+ * violates that constraint.
+ */
+function eventSortValue(row: EventRow, sort: EventSortColumn): string | number | null {
+  switch (sort) {
+    case "sequence":
+      return row.sequence;
+    case "timestamp":
+      return row.timestamp;
+    case "eventType":
+      return row.event_type;
+    case "aggregateType":
+      return row.aggregate_type;
+    case "aggregateId":
+      return row.aggregate_id;
+  }
+}
+
+/**
+ * Sort the complete matching dataset before pagination. Missing values are
+ * always last, independent of direction. Equal values are broken by sequence
+ * in the same direction, which makes every page boundary deterministic.
+ */
+function compareEventRows(
+  left: EventRow,
+  right: EventRow,
+  sort: EventSortColumn,
+  direction: SortDirection,
+): number {
+  const leftValue = eventSortValue(left, sort);
+  const rightValue = eventSortValue(right, sort);
+
+  if (leftValue === null) return rightValue === null ? 0 : 1;
+  if (rightValue === null) return -1;
+
+  let comparison: number;
+  if (typeof leftValue === "number" && typeof rightValue === "number") {
+    comparison = leftValue - rightValue;
+  } else if (typeof leftValue === "string" && typeof rightValue === "string") {
+    comparison = EVENT_TEXT_COLLATOR.compare(leftValue, rightValue);
+  } else {
+    // A column cannot mix numeric and string values; treat an impossible mixed
+    // row as equal and let the sequence tie-breaker keep the order stable.
+    comparison = 0;
+  }
+
+  if (comparison === 0) {
+    const tieBreak = left.sequence - right.sequence;
+    return direction === "asc" ? tieBreak : -tieBreak;
+  }
+  return direction === "asc" ? comparison : -comparison;
+}
+
+/**
+ * Page-number pagination over the complete filtered dataset. The sort runs
+ * before the page slice, so page 2 continues exactly where page 1 stopped even
+ * when the sort column has duplicate values. `page` is clamped to the last page
+ * when a caller asks past the end (the last page is still useful, not an empty
+ * page with misleading metadata).
+ *
+ * Cursor pagination on `sequence` remains available when `limit` or `cursor` is
+ * supplied. The cursor is the last sequence already returned, so events that
+ * arrive while the user pages never shift rows into or out of a page.
+ */
+export function searchEventLog(db: DatabaseSync, filters: EventSearchFilters): EventSearchResult {
+  const { conditions, params } = eventFilterSql(filters);
   const where = conditions.join(" AND ");
 
   const totalRow = db
     .prepare(`SELECT COUNT(*) AS count FROM sse_events WHERE ${where}`)
     .get(...params) as { count: number } | undefined;
+  const total = totalRow?.count ?? 0;
 
+  const cursorMode = filters.cursor !== undefined || filters.limit !== undefined;
+  if (cursorMode) {
+    const limit = filters.limit ?? 50;
+    const cursorConditions = [...conditions];
+    const cursorParams = [...params];
+    if (filters.cursor !== undefined && Number.isFinite(filters.cursor)) {
+      cursorConditions.push("sequence < ?");
+      cursorParams.push(filters.cursor);
+    }
+    const cursorWhere = cursorConditions.join(" AND ");
+
+    const rows = db
+      .prepare(
+        `SELECT sequence, id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version
+         FROM sse_events
+         WHERE ${cursorWhere}
+         ORDER BY sequence DESC
+         LIMIT ?`,
+      )
+      .all(...cursorParams, limit + 1) as unknown as EventRow[];
+
+    const hasMore = rows.length > limit;
+    const pageRows = rows.slice(0, limit);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+
+    return {
+      range: { from: iso(filters.range.from), to: iso(filters.range.to), fromMs: filters.range.from, toMs: filters.range.to },
+      filters: {
+        eventType: filters.eventType,
+        aggregateType: filters.aggregateType,
+        aggregateId: filters.aggregateId,
+        agentId: filters.agentId,
+        query: filters.query,
+      },
+      total,
+      page: 1,
+      pageSize: limit,
+      totalPages,
+      sort: DEFAULT_EVENT_SORT,
+      direction: DEFAULT_EVENT_SORT_DIRECTION,
+      limit,
+      nextCursor: hasMore ? pageRows.at(-1)?.sequence ?? null : null,
+      events: pageRows.map(toEventLogEntry),
+    };
+  }
+
+  const sort = filters.sort ?? DEFAULT_EVENT_SORT;
+  const direction =
+    filters.direction ?? (sort === DEFAULT_EVENT_SORT ? DEFAULT_EVENT_SORT_DIRECTION : "asc");
+  const pageSize = filters.pageSize ?? DEFAULT_EVENT_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const requestedPage = filters.page ?? 1;
+  const page = Math.min(Math.max(requestedPage, 1), totalPages);
+
+  // Sort before slicing: a LIMIT/OFFSET before ORDER BY would paginate an
+  // arbitrary subset and repeat or skip rows across pages.
   const rows = db
     .prepare(
       `SELECT sequence, id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version
        FROM sse_events
-       WHERE ${where}
-       ORDER BY sequence DESC
-       LIMIT ?`,
+       WHERE ${where}`,
     )
-    .all(...params, filters.limit + 1) as unknown as {
-    sequence: number;
-    id: string;
-    timestamp: number;
-    event_type: string;
-    aggregate_type: string;
-    aggregate_id: string;
-    payload: string;
-    schema_version: number;
-  }[];
+    .all(...params) as unknown as EventRow[];
+  rows.sort((left, right) => compareEventRows(left, right, sort, direction));
 
-  const hasMore = rows.length > filters.limit;
-  const page = rows.slice(0, filters.limit);
-
-  const events: EventLogEntry[] = page.map((row) => {
-    const { payload, malformed } = sanitizePayload(row.payload);
-    const snippet = (malformed ? row.payload : JSON.stringify(payload)).slice(0, MAX_SNIPPET_CHARS);
-    return {
-      sequence: row.sequence,
-      id: row.id,
-      timestamp: row.timestamp,
-      timestampIso: iso(row.timestamp),
-      eventType: row.event_type,
-      aggregateType: row.aggregate_type,
-      aggregateId: row.aggregate_id,
-      payload: malformed ? { malformedPayload: true } : payload,
-      snippet,
-    };
-  });
+  const offset = (page - 1) * pageSize;
+  const pageRows = rows.slice(offset, offset + pageSize);
 
   return {
     range: { from: iso(filters.range.from), to: iso(filters.range.to), fromMs: filters.range.from, toMs: filters.range.to },
@@ -822,10 +994,15 @@ export function searchEventLog(db: DatabaseSync, filters: EventSearchFilters): E
       agentId: filters.agentId,
       query: filters.query,
     },
-    total: totalRow?.count ?? 0,
-    limit: filters.limit,
-    nextCursor: hasMore ? page.at(-1)?.sequence ?? null : null,
-    events,
+    total,
+    page,
+    pageSize,
+    totalPages,
+    sort,
+    direction,
+    limit: pageSize,
+    nextCursor: null,
+    events: pageRows.map(toEventLogEntry),
   };
 }
 

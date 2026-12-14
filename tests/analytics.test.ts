@@ -434,9 +434,18 @@ void test("analytics: event explorer filtering, search, and detail endpoint", { 
     const to = new Date(EPOCH + 13 * 1000).toISOString();
     const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
 
-    const all = (await getJson(base).then((r) => r.body)) as { total: number; events: { eventType: string }[] };
+    const all = (await getJson(base).then((r) => r.body)) as {
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      events: { eventType: string }[];
+    };
     assert.equal(all.total, 12);
-    assert.equal(all.events.length, 12);
+    assert.equal(all.events.length, 10);
+    assert.equal(all.page, 1);
+    assert.equal(all.pageSize, 10);
+    assert.equal(all.totalPages, 2);
 
     const createdOnly = (await getJson(`${base}&eventType=task.created`).then((r) => r.body)) as { total: number; events: { eventType: string; id: string }[] };
     assert.equal(createdOnly.total, 5);
@@ -538,6 +547,346 @@ void test("analytics: invalid event filter parameters return 400", { timeout: 15
     assert.equal(badCursor.status, 400);
     const badFrom = await getJson(`${harness.baseUrl}/api/analytics/events?from=yesterday-ish`);
     assert.equal(badFrom.status, 400);
+    const badPage = await getJson(`${harness.baseUrl}/api/analytics/events?page=0`);
+    assert.equal(badPage.status, 400);
+    const fractionalPage = await getJson(`${harness.baseUrl}/api/analytics/events?page=1.5`);
+    assert.equal(fractionalPage.status, 400);
+    const alphaPage = await getJson(`${harness.baseUrl}/api/analytics/events?page=abc`);
+    assert.equal(alphaPage.status, 400);
+    const unsupportedPageSize = await getJson(`${harness.baseUrl}/api/analytics/events?pageSize=20`);
+    assert.equal(unsupportedPageSize.status, 400);
+    const excessivePageSize = await getJson(`${harness.baseUrl}/api/analytics/events?pageSize=1000`);
+    assert.equal(excessivePageSize.status, 400);
+    const alphaPageSize = await getJson(`${harness.baseUrl}/api/analytics/events?pageSize=abc`);
+    assert.equal(alphaPageSize.status, 400);
+    const badSort = await getJson(`${harness.baseUrl}/api/analytics/events?sort=payload`);
+    assert.equal(badSort.status, 400);
+    const badDirection = await getJson(`${harness.baseUrl}/api/analytics/events?direction=sideways`);
+    assert.equal(badDirection.status, 400);
+    const mixedModes = await getJson(`${harness.baseUrl}/api/analytics/events?limit=3&pageSize=10`);
+    assert.equal(mixedModes.status, 400);
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: event pagination returns page metadata and supports requested sizes", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    seedEvents(harness.dbPath);
+    const from = new Date(EPOCH).toISOString();
+    const to = new Date(EPOCH + 13 * 1000).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
+    interface PageBody {
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      sort: string;
+      direction: string;
+      limit: number;
+      nextCursor: number | null;
+      events: { sequence: number }[];
+    }
+
+    const first = (await getJson(base).then((r) => r.body)) as PageBody;
+    assert.equal(first.total, 12);
+    assert.equal(first.page, 1);
+    assert.equal(first.pageSize, 10);
+    assert.equal(first.totalPages, 2);
+    assert.equal(first.sort, "sequence");
+    assert.equal(first.direction, "desc");
+    assert.equal(first.limit, 10);
+    assert.equal(first.nextCursor, null);
+    assert.deepEqual(first.events.map((event) => event.sequence), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
+
+    const second = (await getJson(`${base}&page=2`).then((r) => r.body)) as PageBody;
+    assert.equal(second.page, 2);
+    assert.equal(second.pageSize, 10);
+    assert.equal(second.totalPages, 2);
+    assert.deepEqual(second.events.map((event) => event.sequence), [2, 1]);
+
+    // Asking past the last page clamps to the last page instead of returning
+    // an empty page with misleading metadata.
+    const beyond = (await getJson(`${base}&page=99`).then((r) => r.body)) as PageBody;
+    assert.equal(beyond.page, 2);
+    assert.deepEqual(beyond.events.map((event) => event.sequence), [2, 1]);
+
+    for (const size of [50, 100] as const) {
+      const sized = (await getJson(`${base}&pageSize=${size}`).then((r) => r.body)) as PageBody;
+      assert.equal(sized.total, 12);
+      assert.equal(sized.page, 1);
+      assert.equal(sized.pageSize, size);
+      assert.equal(sized.totalPages, 1);
+      assert.equal(sized.limit, size);
+      assert.equal(sized.events.length, 12);
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: 50- and 100-row pages partition the dataset without duplicates or gaps", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    seedEvents(harness.dbPath);
+    const db = openDatabase(harness.dbPath);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO sse_events (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version)
+         VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      );
+      for (let i = 1; i <= 110; i += 1) {
+        insert.run(
+          `evt_bulk_page_${i}`,
+          EPOCH + 20_000 + i * 1000,
+          "task.created",
+          "task",
+          `task_bulk_${i}`,
+          JSON.stringify({ taskId: `task_bulk_${i}` }),
+        );
+      }
+    } finally {
+      closeDatabase(db);
+    }
+
+    const from = new Date(EPOCH).toISOString();
+    const to = new Date(EPOCH + 200_000).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
+    interface PageBody {
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      events: { sequence: number }[];
+    }
+
+    for (const size of [50, 100] as const) {
+      const seen: number[] = [];
+      const first = (await getJson(`${base}&pageSize=${size}&page=1`).then((r) => r.body)) as PageBody;
+      assert.equal(first.total, 122);
+      assert.equal(first.totalPages, Math.ceil(122 / size));
+      for (let pageNumber = 1; pageNumber <= first.totalPages; pageNumber += 1) {
+        const page = (await getJson(`${base}&pageSize=${size}&page=${pageNumber}`).then((r) => r.body)) as PageBody;
+        assert.equal(page.page, pageNumber);
+        assert.equal(page.pageSize, size);
+        seen.push(...page.events.map((event) => event.sequence));
+      }
+      assert.equal(seen.length, 122);
+      assert.equal(new Set(seen).size, 122);
+      // Newest-first sequence order spans every page boundary.
+      assert.deepEqual(seen, [...seen].sort((a, b) => b - a));
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: event sorting handles numeric, chronological, and locale-aware text values", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    seedEvents(harness.dbPath);
+    // Insert an early-timestamp event with the highest sequence and a text
+    // value that sorts before the seeded event types.
+    const db = openDatabase(harness.dbPath);
+    try {
+      db.prepare(
+        `INSERT INTO sse_events (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version)
+         VALUES ('evt_sort_out_of_order', ?, 'alpha.event', 'execution', 'exec_alpha', '{}', 1)`,
+      ).run(EPOCH + 500);
+    } finally {
+      closeDatabase(db);
+    }
+
+    const from = new Date(EPOCH).toISOString();
+    const to = new Date(EPOCH + 13 * 1000).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}&pageSize=100`;
+    interface SortBody {
+      sort: string;
+      direction: string;
+      total: number;
+      events: { id: string; sequence: number; timestamp: number; eventType: string; aggregateType: string; aggregateId: string }[];
+    }
+
+    const bySequenceAsc = (await getJson(`${base}&sort=sequence&direction=asc`).then((r) => r.body)) as SortBody;
+    assert.equal(bySequenceAsc.sort, "sequence");
+    assert.equal(bySequenceAsc.direction, "asc");
+    assert.equal(bySequenceAsc.total, 13);
+    // True numeric ordering: 1, 2, ..., 13 (lexicographic text order would put
+    // 10 and 11 before 2).
+    assert.deepEqual(bySequenceAsc.events.map((event) => event.sequence), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+
+    const byTimestampAsc = (await getJson(`${base}&sort=timestamp&direction=asc`).then((r) => r.body)) as SortBody;
+    // The early-timestamp row was inserted last (highest sequence), so this
+    // proves chronological ordering by epoch milliseconds rather than sequence.
+    assert.equal(byTimestampAsc.events[0]?.id, "evt_sort_out_of_order");
+    assert.deepEqual(
+      byTimestampAsc.events.map((event) => event.timestamp),
+      [...byTimestampAsc.events.map((event) => event.timestamp)].sort((a, b) => a - b),
+    );
+    const byTimestampDesc = (await getJson(`${base}&sort=timestamp&direction=desc`).then((r) => r.body)) as SortBody;
+    assert.equal(byTimestampDesc.events.at(-1)?.id, "evt_sort_out_of_order");
+    assert.deepEqual(
+      byTimestampDesc.events.map((event) => event.id),
+      [...byTimestampAsc.events.map((event) => event.id)].reverse(),
+    );
+
+    const collator = new Intl.Collator("en", { sensitivity: "base" });
+    const expectedEventTypesAsc = [...bySequenceAsc.events]
+      .sort((left, right) => collator.compare(left.eventType, right.eventType) || left.sequence - right.sequence)
+      .map((event) => event.id);
+    const byEventTypeAsc = (await getJson(`${base}&sort=eventType&direction=asc`).then((r) => r.body)) as SortBody;
+    assert.deepEqual(byEventTypeAsc.events.map((event) => event.id), expectedEventTypesAsc);
+    assert.equal(byEventTypeAsc.events[0]?.eventType, "alpha.event");
+
+    const byEventTypeDesc = (await getJson(`${base}&sort=eventType&direction=desc`).then((r) => r.body)) as SortBody;
+    assert.deepEqual(
+      byEventTypeDesc.events.map((event) => event.id),
+      [...expectedEventTypesAsc].reverse(),
+    );
+
+    for (const column of ["aggregateType", "aggregateId"] as const) {
+      const asc = (await getJson(`${base}&sort=${column}&direction=asc`).then((r) => r.body)) as SortBody;
+      const desc = (await getJson(`${base}&sort=${column}&direction=desc`).then((r) => r.body)) as SortBody;
+      assert.equal(asc.events.length, 13);
+      assert.deepEqual(
+        desc.events.map((event) => event.id),
+        [...asc.events.map((event) => event.id)].reverse(),
+      );
+      const values = asc.events.map((event) => event[column]);
+      const collatorOrdered = [...values].sort((a, b) => collator.compare(a, b));
+      // Equal primary weights may be reordered by the sequence tie-breaker,
+      // but the multiset of collated values must stay non-decreasing.
+      assert.deepEqual(values.map((value) => value.toLowerCase()), collatorOrdered.map((value) => value.toLowerCase()));
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: event sorting happens before pagination with deterministic ties", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    const db = openDatabase(harness.dbPath);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO sse_events (id, timestamp, event_type, aggregate_type, aggregate_id, payload, schema_version)
+         VALUES (?, ?, 'task.created', 'task', ?, '{}', 1)`,
+      );
+      // 25 rows with the same event type and timestamps in two groups of
+      // non-monotonic sequence order to exercise tie-breaks across pages.
+      for (let i = 1; i <= 25; i += 1) {
+        insert.run(`evt_tie_${i}`, EPOCH + 1000 + (i % 5) * 1000, `task_tie_${i}`);
+      }
+    } finally {
+      closeDatabase(db);
+    }
+
+    const from = new Date(EPOCH).toISOString();
+    const to = new Date(EPOCH + 10_000).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}&sort=timestamp&direction=asc`;
+    interface PageBody {
+      total: number;
+      totalPages: number;
+      page: number;
+      events: { id: string; sequence: number; timestamp: number; eventType: string }[];
+    }
+
+    const full = (await getJson(`${base}&pageSize=100`).then((r) => r.body)) as PageBody;
+    assert.equal(full.total, 25);
+    assert.equal(full.events.length, 25);
+
+    const pagedSequences: number[] = [];
+    const first = (await getJson(`${base}&pageSize=10&page=1`).then((r) => r.body)) as PageBody;
+    assert.equal(first.totalPages, 3);
+    for (let page = 1; page <= first.totalPages; page += 1) {
+      const body = (await getJson(`${base}&pageSize=10&page=${page}`).then((r) => r.body)) as PageBody;
+      pagedSequences.push(...body.events.map((event) => event.sequence));
+    }
+    assert.deepEqual(pagedSequences, full.events.map((event) => event.sequence));
+
+    // Sorted by timestamp first, then sequence ascending as the tie-breaker.
+    for (let i = 1; i < full.events.length; i += 1) {
+      const previous = full.events[i - 1];
+      const current = full.events[i];
+      assert.ok(previous !== undefined && current !== undefined);
+      assert.ok(previous.timestamp <= current.timestamp);
+      if (previous.timestamp === current.timestamp) {
+        assert.ok(previous.sequence < current.sequence);
+      }
+    }
+
+    // Descending direction reverses both the primary order and the tie-break.
+    const descending = (await getJson(`${base.replace("direction=asc", "direction=desc")}&pageSize=100`).then((r) => r.body)) as PageBody;
+    assert.deepEqual(
+      descending.events.map((event) => event.id),
+      [...full.events.map((event) => event.id)].reverse(),
+    );
+
+    // Repeating the same request returns an identical page.
+    const repeated = (await getJson(`${base}&pageSize=10&page=2`).then((r) => r.body)) as PageBody;
+    const pageTwoAgain = (await getJson(`${base}&pageSize=10&page=2`).then((r) => r.body)) as PageBody;
+    assert.deepEqual(pageTwoAgain.events.map((event) => event.id), repeated.events.map((event) => event.id));
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: empty event results still return consistent page metadata", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    seedEvents(harness.dbPath);
+    const from = new Date(EPOCH + 30 * DAY).toISOString();
+    const to = new Date(EPOCH + 31 * DAY).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
+    interface EmptyBody {
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      sort: string;
+      direction: string;
+      nextCursor: number | null;
+      events: unknown[];
+    }
+
+    const empty = (await getJson(base).then((r) => r.body)) as EmptyBody;
+    assert.equal(empty.total, 0);
+    assert.equal(empty.page, 1);
+    assert.equal(empty.pageSize, 10);
+    assert.equal(empty.totalPages, 1);
+    assert.equal(empty.sort, "sequence");
+    assert.equal(empty.direction, "desc");
+    assert.equal(empty.nextCursor, null);
+    assert.deepEqual(empty.events, []);
+
+    const customized = (await getJson(`${base}&pageSize=100&page=4&sort=eventType&direction=desc`).then((r) => r.body)) as EmptyBody;
+    assert.equal(customized.total, 0);
+    assert.equal(customized.page, 1);
+    assert.equal(customized.pageSize, 100);
+    assert.equal(customized.totalPages, 1);
+    assert.equal(customized.sort, "eventType");
+    assert.equal(customized.direction, "desc");
+    assert.deepEqual(customized.events, []);
+  } finally {
+    await harness.close();
+  }
+});
+
+void test("analytics: event sorting uses ascending direction by default for non-sequence columns", { timeout: 15_000 }, async () => {
+  const harness = await startHarness();
+  try {
+    seedEvents(harness.dbPath);
+    const from = new Date(EPOCH).toISOString();
+    const to = new Date(EPOCH + 13 * 1000).toISOString();
+    const base = `${harness.baseUrl}/api/analytics/events?from=${from}&to=${to}`;
+    const byType = (await getJson(`${base}&sort=eventType`).then((r) => r.body)) as { sort: string; direction: string; events: { eventType: string }[] };
+    assert.equal(byType.sort, "eventType");
+    assert.equal(byType.direction, "asc");
+    assert.equal(byType.events[0]?.eventType, "task.created");
+    const bySequence = (await getJson(`${base}&sort=sequence`).then((r) => r.body)) as { sort: string; direction: string };
+    assert.equal(bySequence.sort, "sequence");
+    assert.equal(bySequence.direction, "desc");
   } finally {
     await harness.close();
   }
