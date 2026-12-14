@@ -97,7 +97,7 @@ function spawnRecoveryWorker(
   return { ready, done };
 }
 
-test("recovery: two database connections recover exactly one terminal transition and event", async () => {
+void test("recovery: two database connections recover exactly one terminal transition and event", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-multiproc-"));
   const dbPath = path.join(dir, "workflow.db");
   let db: DatabaseSync | undefined;
@@ -200,7 +200,7 @@ test("recovery: two database connections recover exactly one terminal transition
   }
 });
 
-test("recovery service: two service instances recover exactly one terminal transition", async () => {
+void test("recovery service: two service instances recover exactly one terminal transition", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-svc-multiproc-"));
   const dbPath = path.join(dir, "workflow.db");
   // No open connection here: the service workers must own their connections.

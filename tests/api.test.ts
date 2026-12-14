@@ -19,7 +19,7 @@ interface HealthResponse {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-describe("Diakosys API Server", () => {
+void describe("Diakosys API Server", () => {
   let server: ReturnType<typeof createApiServer>;
   let baseUrl: string;
   let dbPath: string | undefined;
@@ -64,8 +64,8 @@ describe("Diakosys API Server", () => {
     }
   });
 
-  describe("Health endpoint", () => {
-    it("should return healthy status", async () => {
+  void describe("Health endpoint", () => {
+    void it("should return healthy status", async () => {
       const response = await fetch(`${baseUrl}/api/health`);
       assert.strictEqual(response.status, 200);
 
@@ -77,9 +77,9 @@ describe("Diakosys API Server", () => {
     });
   });
 
-  describe("Task endpoints", () => {
-    describe("GET /api/tasks", () => {
-      it("should return empty list when no tasks exist", async () => {
+  void describe("Task endpoints", () => {
+    void describe("GET /api/tasks", () => {
+      void it("should return empty list when no tasks exist", async () => {
         const response = await fetch(`${baseUrl}/api/tasks`);
         assert.strictEqual(response.status, 200);
 
@@ -92,7 +92,7 @@ describe("Diakosys API Server", () => {
         });
       });
 
-      it("should support state filter", async () => {
+      void it("should support state filter", async () => {
         // Create a task first
         await createTestTask({ title: "Test task" });
 
@@ -105,7 +105,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.items.length, 1);
       });
 
-      it("should support pagination", async () => {
+      void it("should support pagination", async () => {
         // Create multiple tasks
         for (let i = 0; i < 5; i++) {
           await createTestTask({ title: `Task ${i}` });
@@ -121,7 +121,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.items.length, 2);
       });
 
-      it("should filter tasks by a case-insensitive title/description search", async () => {
+      void it("should filter tasks by a case-insensitive title/description search", async () => {
         await createTestTask({ title: "Searchable needle task", description: "haystack text" });
         await createTestTask({ title: "Unrelated task", description: "nothing relevant" });
 
@@ -142,7 +142,7 @@ describe("Diakosys API Server", () => {
         assert.deepStrictEqual(noMatchData.items, []);
       });
 
-      it("matches exact, partial and case-insensitive queries and rejects split fields", async () => {
+      void it("matches exact, partial and case-insensitive queries and rejects split fields", async () => {
         await createTestTask({ title: "Contract exact match alpha", description: "exact alpha notes" });
         await createTestTask({ title: "Contract partial omega", description: "nothing here" });
 
@@ -163,7 +163,7 @@ describe("Diakosys API Server", () => {
         assert.deepStrictEqual(splitFields.items, []);
       });
 
-      it("returns no records for an empty or whitespace-only query", async () => {
+      void it("returns no records for an empty or whitespace-only query", async () => {
         const empty = await fetch(`${baseUrl}/api/tasks?q=`);
         assert.strictEqual(empty.status, 200);
         const emptyData = (await empty.json()) as { items: any[]; total: number };
@@ -180,7 +180,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(listing.items.length, 1);
       });
 
-      it("normalises repeated whitespace in the query", async () => {
+      void it("normalises repeated whitespace in the query", async () => {
         await createTestTask({ title: "Whitespace probe task", description: "collapsed spaces" });
 
         const data = (await (await fetch(`${baseUrl}/api/tasks?q=Whitespace   probe    task`)).json()) as { items: any[]; total: number };
@@ -188,7 +188,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.items[0].title, "Whitespace probe task");
       });
 
-      it("never returns records that do not contain every query word", async () => {
+      void it("never returns records that do not contain every query word", async () => {
         await createTestTask({ title: "Regression probe alpha one", description: "seed text" });
         await createTestTask({ title: "Regression probe beta two", description: "seed text" });
         await createTestTask({ title: "Totally different task", description: "unrelated alpha here" });
@@ -205,7 +205,7 @@ describe("Diakosys API Server", () => {
         }
       });
 
-      it("applies the result limit after filtering and reports the full match count", async () => {
+      void it("applies the result limit after filtering and reports the full match count", async () => {
         for (let i = 0; i < 12; i++) {
           await createTestTask({ title: `Bulk search item ${i}`, description: "identical words" });
         }
@@ -225,7 +225,7 @@ describe("Diakosys API Server", () => {
         }
       });
 
-      it("treats LIKE wildcards in the query literally", async () => {
+      void it("treats LIKE wildcards in the query literally", async () => {
         await createTestTask({ title: "Literal percent 50% task", description: "wildcard probe" });
 
         const percent = (await (await fetch(`${baseUrl}/api/tasks?q=%25`)).json()) as { items: any[] };
@@ -238,7 +238,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(underscore.total, 0);
       });
 
-      it("rejects invalid pagination values", async () => {
+      void it("rejects invalid pagination values", async () => {
         const badLimit = await fetch(`${baseUrl}/api/tasks?limit=abc`);
         assert.strictEqual(badLimit.status, 400);
         const badLimitBody = (await badLimit.json()) as { message: string };
@@ -251,8 +251,8 @@ describe("Diakosys API Server", () => {
       });
     });
 
-    describe("POST /api/tasks", () => {
-      it("should create a new task", async () => {
+    void describe("POST /api/tasks", () => {
+      void it("should create a new task", async () => {
         const response = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -273,7 +273,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.status, "DISCOVERED");
       });
 
-      it("should reject missing title", async () => {
+      void it("should reject missing title", async () => {
         const response = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -286,7 +286,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(data.error, "Bad Request");
       });
 
-      it("should reject empty title", async () => {
+      void it("should reject empty title", async () => {
         const response = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -300,8 +300,8 @@ describe("Diakosys API Server", () => {
       });
     });
 
-    describe("GET /api/tasks/:id", () => {
-      it("should return task details with events", async () => {
+    void describe("GET /api/tasks/:id", () => {
+      void it("should return task details with events", async () => {
         // Create a fresh task for this test
         const taskRes = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
@@ -320,7 +320,7 @@ describe("Diakosys API Server", () => {
         assert.ok(Array.isArray(data.events));
       });
 
-      it("should return 404 for non-existent task", async () => {
+      void it("should return 404 for non-existent task", async () => {
         const response = await fetch(`${baseUrl}/api/tasks/non-existent-id`);
         assert.strictEqual(response.status, 404);
 
@@ -330,8 +330,8 @@ describe("Diakosys API Server", () => {
       });
     });
 
-    describe("PATCH /api/tasks/:id", () => {
-      it("should update task title", async () => {
+    void describe("PATCH /api/tasks/:id", () => {
+      void it("should update task title", async () => {
         // Create a fresh task for this test
         const taskRes = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
@@ -353,14 +353,14 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(updatedData.title, "Updated title");
       });
 
-      it("should reject updates to leased tasks", async () => {
+      void it("should reject updates to leased tasks", async () => {
         // This would require a leased task which needs the orchestrator to create
         // For now, we document this limitation
         console.log("Note: Leased task update tests require orchestrator integration");
       });
     });
 
-    describe("POST /api/tasks/:id/complete", () => {
+    void describe("POST /api/tasks/:id/complete", () => {
       /** Move a freshly created DISCOVERED task into a completable state. */
       async function taskInPipeline(title: string, state: TaskState): Promise<any> {
         const created = await createTestTask({ title });
@@ -380,7 +380,7 @@ describe("Diakosys API Server", () => {
         return current;
       }
 
-      it("rejects a completion without a result note", async () => {
+      void it("rejects a completion without a result note", async () => {
         const task = await taskInPipeline("Completion note guard", "IN_PROGRESS");
 
         const whitespace = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
@@ -405,7 +405,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(detailData.state, "IN_PROGRESS");
       });
 
-      it("persists the result note and moves the task out of the active states", async () => {
+      void it("persists the result note and moves the task out of the active states", async () => {
         const task = await taskInPipeline("Completed with evidence", "VERIFYING");
 
         const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
@@ -443,7 +443,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(snapshot.DONE ?? 0, 1);
       });
 
-      it("refuses to complete a task twice", async () => {
+      void it("refuses to complete a task twice", async () => {
         const task = await taskInPipeline("Twice completed guard", "IN_PROGRESS");
 
         const first = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
@@ -464,7 +464,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(detail.executionMetadata.completionNote, "closed on the first attempt");
       });
 
-      it("refuses to complete a task that never entered the pipeline", async () => {
+      void it("refuses to complete a task that never entered the pipeline", async () => {
         const task = await createTestTask({ title: "Never started" });
 
         const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
@@ -478,7 +478,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(detail.state, "DISCOVERED");
       });
 
-      it("paginates the completed history", async () => {
+      void it("paginates the completed history", async () => {
         const before = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=1`)).json()) as any;
         const expectedTotal = before.total + 3;
 
@@ -503,8 +503,8 @@ describe("Diakosys API Server", () => {
       });
     });
 
-    describe("DELETE /api/tasks/:id", () => {
-      it("should delete a non-leased task", async () => {
+    void describe("DELETE /api/tasks/:id", () => {
+      void it("should delete a non-leased task", async () => {
         // Create a task for this test
         const createRes = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
@@ -526,7 +526,7 @@ describe("Diakosys API Server", () => {
         assert.strictEqual(deleteRes.status, 204);
       });
 
-      it("should return 404 after deletion", async () => {
+      void it("should return 404 after deletion", async () => {
         // Create a task for this test
         const createRes = await fetch(`${baseUrl}/api/tasks`, {
           method: "POST",
@@ -550,8 +550,8 @@ describe("Diakosys API Server", () => {
     });
   });
 
-  describe("Execution endpoints", () => {
-    it("GET /api/executions should return empty list", async () => {
+  void describe("Execution endpoints", () => {
+    void it("GET /api/executions should return empty list", async () => {
       const response = await fetch(`${baseUrl}/api/executions`);
       assert.strictEqual(response.status, 200);
 
@@ -559,7 +559,7 @@ describe("Diakosys API Server", () => {
       assert.ok(Array.isArray(data));
     });
 
-    it("GET /api/executions/:id should return 404 for non-existent run", async () => {
+    void it("GET /api/executions/:id should return 404 for non-existent run", async () => {
       // First check if there are any runs
       const listRes = await fetch(`${baseUrl}/api/executions`);
       const listData = (await listRes.json()) as any[];
@@ -586,7 +586,7 @@ describe("Diakosys API Server", () => {
     });
   });
 
-  describe("Notification read state", () => {
+  void describe("Notification read state", () => {
     async function createNotificationEvent(title: string): Promise<string> {
       const task = await createTestTask({ title });
       return task.id as string;
@@ -601,7 +601,7 @@ describe("Diakosys API Server", () => {
       };
     }
 
-    it("exposes published task events as unread notifications", async () => {
+    void it("exposes published task events as unread notifications", async () => {
       await createNotificationEvent("Notification unread probe");
 
       const list = await readNotifications();
@@ -614,7 +614,7 @@ describe("Diakosys API Server", () => {
       assert.strictEqual(created.unread, true);
     });
 
-    it("marks every stored notification read and persists that state", async () => {
+    void it("marks every stored notification read and persists that state", async () => {
       const response = await fetch(`${baseUrl}/api/notifications/mark-read`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -646,7 +646,7 @@ describe("Diakosys API Server", () => {
       }
     });
 
-    it("repeating mark-all-read changes nothing and still reports zero unread", async () => {
+    void it("repeating mark-all-read changes nothing and still reports zero unread", async () => {
       const first = await fetch(`${baseUrl}/api/notifications/mark-read`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -658,7 +658,7 @@ describe("Diakosys API Server", () => {
       assert.strictEqual(firstBody.unread, 0);
     });
 
-    it("keeps a notification published after the mark-read transaction unread", async () => {
+    void it("keeps a notification published after the mark-read transaction unread", async () => {
       await createNotificationEvent("Notification after read probe");
 
       const list = await readNotifications();
@@ -706,7 +706,7 @@ describe("Diakosys API Server", () => {
       return collected.join("");
     }
 
-    it("does not change read state when an SSE client reconnects and replays", async () => {
+    void it("does not change read state when an SSE client reconnects and replays", async () => {
       const before = await readNotifications();
       const lastEventId = before.items[0]?.id;
       assert.ok(lastEventId);
@@ -724,7 +724,7 @@ describe("Diakosys API Server", () => {
       assert.strictEqual(after.items[0]?.id, lastEventId);
     });
 
-    it("rejects invalid pagination and read-state payloads", async () => {
+    void it("rejects invalid pagination and read-state payloads", async () => {
       const cases: { query: string; message: string }[] = [
         { query: "?limit=0", message: "limit must be between 1 and 100" },
         { query: "?limit=101", message: "limit must be between 1 and 100" },
@@ -758,8 +758,8 @@ describe("Diakosys API Server", () => {
     });
   });
 
-  describe("SSE endpoint", () => {
-    it("GET /api/events should return SSE stream", async () => {
+  void describe("SSE endpoint", () => {
+    void it("GET /api/events should return SSE stream", async () => {
       const response = await fetch(`${baseUrl}/api/events`);
       assert.strictEqual(response.status, 200);
       assert.strictEqual(response.headers.get("Content-Type"), "text/event-stream");
@@ -768,7 +768,7 @@ describe("Diakosys API Server", () => {
       assert.ok(text.includes("data:"));
     });
 
-    it("GET /api/events should echo the Origin so EventSource clients can connect", async () => {
+    void it("GET /api/events should echo the Origin so EventSource clients can connect", async () => {
       // The streaming path hijacks the response and therefore skips the CORS
       // plugin, so the origin header has to be echoed explicitly.
       const origin = "http://localhost:5173";
@@ -787,8 +787,8 @@ describe("Diakosys API Server", () => {
     });
   });
 
-  describe("Error handling", () => {
-    it("should return consistent error format", async () => {
+  void describe("Error handling", () => {
+    void it("should return consistent error format", async () => {
       const response = await fetch(`${baseUrl}/api/tasks/invalid-id`);
       assert.strictEqual(response.status, 404);
 
@@ -798,20 +798,20 @@ describe("Diakosys API Server", () => {
       assert.ok(typeof data.message === "string");
     });
 
-    it("should handle database errors gracefully", async () => {
+    void it("should handle database errors gracefully", async () => {
       // This test would require a corrupted database scenario
       // Documented as a known limitation
       console.log("Note: Database error tests require specific failure scenarios");
     });
   });
 
-  describe("OpenAPI documentation", () => {
+  void describe("OpenAPI documentation", () => {
     interface OpenAPISpec {
       info: { title: string; version: string };
       paths: Record<string, any>;
     }
 
-    it("should serve OpenAPI spec at /api/docs", async () => {
+    void it("should serve OpenAPI spec at /api/docs", async () => {
       const response = await fetch(`${baseUrl}/api/docs`);
       assert.strictEqual(response.status, 200);
       assert.ok(response.headers.get("content-type")?.includes("application/json"));
@@ -821,7 +821,7 @@ describe("Diakosys API Server", () => {
       assert.strictEqual(data.info.version, "0.1.0");
     });
 
-    it("should document all task endpoints", async () => {
+    void it("should document all task endpoints", async () => {
       const response = await fetch(`${baseUrl}/api/docs`);
       const data = (await response.json()) as OpenAPISpec;
 

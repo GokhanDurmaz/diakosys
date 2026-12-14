@@ -30,8 +30,8 @@ function processError(
   });
 }
 
-describe("MacOsDirectoryPicker", () => {
-  it("returns the selected absolute directory", async () => {
+void describe("MacOsDirectoryPicker", () => {
+  void it("returns the selected absolute directory", async () => {
     let capturedFile = "";
     let capturedArgs: readonly string[] = [];
     let capturedOptions: OsaScriptProcessOptions | undefined;
@@ -70,7 +70,7 @@ describe("MacOsDirectoryPicker", () => {
     assert.equal("shell" in (capturedOptions ?? {}), false);
   });
 
-  it("treats the AppleScript user-cancelled error as cancellation", async () => {
+  void it("treats the AppleScript user-cancelled error as cancellation", async () => {
     const execFileImpl: OsaScriptExecFile = (
       _file,
       _args,
@@ -94,7 +94,7 @@ describe("MacOsDirectoryPicker", () => {
     assert.deepEqual(await picker.selectDirectory(), { status: "cancelled" });
   });
 
-  it("maps a non-cancellation process failure to a failed picker error", async () => {
+  void it("maps a non-cancellation process failure to a failed picker error", async () => {
     const execFileImpl: OsaScriptExecFile = (
       _file,
       _args,
@@ -122,7 +122,7 @@ describe("MacOsDirectoryPicker", () => {
     );
   });
 
-  it("maps a headless AppleScript error to unavailable", async () => {
+  void it("maps a headless AppleScript error to unavailable", async () => {
     const execFileImpl: OsaScriptExecFile = (
       _file,
       _args,
@@ -150,7 +150,7 @@ describe("MacOsDirectoryPicker", () => {
     );
   });
 
-  it("maps a killed process to a timeout error", async () => {
+  void it("maps a killed process to a timeout error", async () => {
     const execFileImpl: OsaScriptExecFile = (
       _file,
       _args,
@@ -183,7 +183,7 @@ describe("MacOsDirectoryPicker", () => {
     );
   });
 
-  it("rejects relative output instead of returning a fake absolute path", async () => {
+  void it("rejects relative output instead of returning a fake absolute path", async () => {
     const execFileImpl: OsaScriptExecFile = (
       _file,
       _args,
@@ -207,7 +207,7 @@ describe("MacOsDirectoryPicker", () => {
     );
   });
 
-  it("fails fast on non-macOS platforms", async () => {
+  void it("fails fast on non-macOS platforms", async () => {
     const picker = createDirectoryPicker({ platform: "linux", env: {} });
 
     await assert.rejects(
@@ -217,7 +217,7 @@ describe("MacOsDirectoryPicker", () => {
     );
   });
 
-  it("fails fast in an SSH session without invoking osascript", async () => {
+  void it("fails fast in an SSH session without invoking osascript", async () => {
     let invoked = false;
     const execFileImpl: OsaScriptExecFile = (
     ) => {

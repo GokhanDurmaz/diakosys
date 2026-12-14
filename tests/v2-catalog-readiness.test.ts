@@ -60,7 +60,7 @@ function makeV2Client(handlers: {
 
 const build: AgentDescriptor = { id: "build", name: "Build", mode: "primary" as const, hidden: false };
 
-test("v2 catalog: empty snapshots are retried until a stable catalog appears", async () => {
+void test("v2 catalog: empty snapshots are retried until a stable catalog appears", async () => {
   const snapshots = [[], [], [build], [build], [build], [build]];
   let firstNonEmptyAt = 0;
   const { client, calls } = makeV2Client({
@@ -80,7 +80,7 @@ test("v2 catalog: empty snapshots are retried until a stable catalog appears", a
   assert.ok(Date.now() - started < FAST.timeoutMs, "should complete within timeout");
 });
 
-test("v2 catalog: readiness requires consecutive identical snapshots", async () => {
+void test("v2 catalog: readiness requires consecutive identical snapshots", async () => {
   const { client, calls } = makeV2Client({
     list: async () => [build],
     get: async () => ({ ...build, description: "Build agent" }),
@@ -94,7 +94,7 @@ test("v2 catalog: readiness requires consecutive identical snapshots", async () 
   assert.ok(calls.list >= 2, "should poll at least twice for consecutive snapshots");
 });
 
-test("v2 catalog: empty until timeout throws CatalogUnavailableError", async () => {
+void test("v2 catalog: empty until timeout throws CatalogUnavailableError", async () => {
   const { client, calls } = makeV2Client({
     list: async () => [],
     get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
@@ -107,7 +107,7 @@ test("v2 catalog: empty until timeout throws CatalogUnavailableError", async () 
   assert.ok(calls.list >= 2, "should have polled at least twice before giving up");
 });
 
-test("v2 catalog: unstable until timeout throws CatalogUnavailableError", async () => {
+void test("v2 catalog: unstable until timeout throws CatalogUnavailableError", async () => {
   let n = 0;
   const { client, calls } = makeV2Client({
     list: async () => {
@@ -123,7 +123,7 @@ test("v2 catalog: unstable until timeout throws CatalogUnavailableError", async 
   assert.ok(calls.list >= 4, "should have polled multiple times for changing snapshots");
 });
 
-test("v2 getAgent: retries AgentNotFoundError then succeeds", async () => {
+void test("v2 getAgent: retries AgentNotFoundError then succeeds", async () => {
   let attempts = 0;
   function agentNotFound(id: string): unknown {
     return { _tag: "AgentNotFoundError", agentID: id, message: `Agent not found: ${id}` };
@@ -141,7 +141,7 @@ test("v2 getAgent: retries AgentNotFoundError then succeeds", async () => {
   assert.equal(calls.get, 3, "should have retried twice before success");
 });
 
-test("v2 getAgent: propagates unrelated errors without retry", async () => {
+void test("v2 getAgent: propagates unrelated errors without retry", async () => {
   const boom = new Error("catalog exploded");
   const { client, calls } = makeV2Client({
     list: async () => [build],
@@ -156,7 +156,7 @@ test("v2 getAgent: propagates unrelated errors without retry", async () => {
   assert.equal(calls.get, 1, "should not retry on unexpected error");
 });
 
-test("v2 getAgent: not-found after timeout rethrows the original error", async () => {
+void test("v2 getAgent: not-found after timeout rethrows the original error", async () => {
   function agentNotFound(id: string): unknown {
     return { _tag: "AgentNotFoundError", agentID: id, message: `Agent not found: ${id}` };
   }
@@ -175,7 +175,7 @@ test("v2 getAgent: not-found after timeout rethrows the original error", async (
   assert.ok(calls.get >= 2, "should have retried before giving up");
 });
 
-test("v2 listAgents: propagates unrelated errors without retry", async () => {
+void test("v2 listAgents: propagates unrelated errors without retry", async () => {
   const boom = new Error("unexpected list failure");
   const { client, calls } = makeV2Client({
     list: async () => {
@@ -190,7 +190,7 @@ test("v2 listAgents: propagates unrelated errors without retry", async () => {
   assert.equal(calls.list, 1, "should not retry on unexpected error");
 });
 
-test("v2 catalog: no excessive delay when already ready", async () => {
+void test("v2 catalog: no excessive delay when already ready", async () => {
   const started = Date.now();
   const { client, calls } = makeV2Client({
     list: async () => [build],

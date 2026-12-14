@@ -73,7 +73,7 @@ async function withEnv(overrides: Record<string, string | undefined>, fn: () => 
   }
 }
 
-test("defaults resolve to the MiMo configuration", async () => {
+void test("defaults resolve to the MiMo configuration", async () => {
   // Clean any existing config file to avoid stale state
   const configPath = path.join(process.env.HOME ?? ".", ".config", "diakosys", "config.json");
   if (fs.existsSync(configPath)) {
@@ -101,7 +101,7 @@ test("defaults resolve to the MiMo configuration", async () => {
   );
 });
 
-test("explicit full model string wins over provider/model-id pair", async () => {
+void test("explicit full model string wins over provider/model-id pair", async () => {
   await withEnv(
     {
       DIAKOSYS_ORCHESTRATOR_MODEL: "Qwen-Mimo/Admin/model.gguf",
@@ -117,7 +117,7 @@ test("explicit full model string wins over provider/model-id pair", async () => 
   );
 });
 
-test("provider + model-id pair is honored without a full model string", async () => {
+void test("provider + model-id pair is honored without a full model string", async () => {
   await withEnv(
     {
       DIAKOSYS_ORCHESTRATOR_MODEL: undefined,
@@ -133,7 +133,7 @@ test("provider + model-id pair is honored without a full model string", async ()
   );
 });
 
-test("numeric env overrides are parsed and validated", async () => {
+void test("numeric env overrides are parsed and validated", async () => {
   await withEnv(
     {
       DIAKOSYS_ORCHESTRATOR_PORT: "4099",
@@ -155,7 +155,7 @@ test("numeric env overrides are parsed and validated", async () => {
   });
 });
 
-test("project directory precedence and agent passthrough", async () => {
+void test("project directory precedence and agent passthrough", async () => {
   await withEnv(
     {
       DIAKOSYS_ORCHESTRATOR_PROJECT_DIR: undefined,
@@ -179,7 +179,7 @@ test("project directory precedence and agent passthrough", async () => {
   );
 });
 
-test("endpoint precedence: env > config file > default", () => {
+void test("endpoint precedence: env > config file > default", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const cfg = path.join(dir, ".config", "diakosys", "config.json");
   fs.mkdirSync(path.dirname(cfg), { recursive: true });
@@ -202,7 +202,7 @@ test("endpoint precedence: env > config file > default", () => {
   }
 });
 
-test("endpoint from the user config file is honored", async () => {
+void test("endpoint from the user config file is honored", async () => {
   await withUserConfig(
     JSON.stringify({ endpoint: "http://localhost:9090/v1", apiKey: "should-not-appear" }),
     async () => {
@@ -213,7 +213,7 @@ test("endpoint from the user config file is honored", async () => {
   );
 });
 
-test("malformed user config fails explicitly instead of silently falling back", async () => {
+void test("malformed user config fails explicitly instead of silently falling back", async () => {
   await withUserConfig("{ not valid json", async () => {
     assert.throws(() => resolveEndpoint(), /malformed/);
   });
@@ -225,7 +225,7 @@ test("malformed user config fails explicitly instead of silently falling back", 
   });
 });
 
-test("invalid endpoint values fail explicitly instead of silently falling back", async () => {
+void test("invalid endpoint values fail explicitly instead of silently falling back", async () => {
   await withUserConfig(JSON.stringify({ endpoint: "not a url" }), async () => {
     assert.throws(() => resolveEndpoint(), /invalid endpoint/);
   });
@@ -256,7 +256,7 @@ test("invalid endpoint values fail explicitly instead of silently falling back",
   });
 });
 
-test("config file endpoint and provider settings are preserved when injecting", async () => {
+void test("config file endpoint and provider settings are preserved when injecting", async () => {
   await withUserConfig(
     JSON.stringify({
       endpoint: "http://localhost:9090/v1",
@@ -277,7 +277,7 @@ test("config file endpoint and provider settings are preserved when injecting", 
   );
 });
 
-test("the task lease is a standalone constant and the lock is derived from it", async () => {
+void test("the task lease is a standalone constant and the lock is derived from it", async () => {
   // With no per-prompt deadline left, the lease no longer derives from prompt
   // or discovery timeouts; it is a standalone constant (overridable via
   // DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS) and the lock is sized from it.
@@ -299,7 +299,7 @@ test("the task lease is a standalone constant and the lock is derived from it", 
   );
 });
 
-test("discovery limits and retry policy env overrides are parsed and validated", async () => {
+void test("discovery limits and retry policy env overrides are parsed and validated", async () => {
   await withEnv(
     {
       DIAKOSYS_ORCHESTRATOR_DISCOVERY_MAX_PROPOSALS: "7",
@@ -323,7 +323,7 @@ test("discovery limits and retry policy env overrides are parsed and validated",
   });
 });
 
-test("recoverOnStart parses booleans strictly", async () => {
+void test("recoverOnStart parses booleans strictly", async () => {
   await withEnv({}, async () => {
     const c = await resolveConfig();
     assert.equal(c.recoverOnStart, true); // default: recover at cycle start
@@ -345,7 +345,7 @@ test("recoverOnStart parses booleans strictly", async () => {
   });
 });
 
-test("recovery interval defaults to 30s and rejects non-positive values", async () => {
+void test("recovery interval defaults to 30s and rejects non-positive values", async () => {
   await withEnv({}, async () => {
     const c = await resolveConfig();
     assert.equal(c.recoveryCheckIntervalMs, 30_000);

@@ -50,27 +50,27 @@ function proposal(title: string, priority: number, complexity: "low" | "medium" 
   };
 }
 
-test("selectAreas caps an explicit request", () => {
+void test("selectAreas caps an explicit request", () => {
   assert.deepEqual(selectAreas(undefined, 2).map((a) => a.key), ["architecture", "reliability"]);
   assert.deepEqual(selectAreas(undefined, 1).map((a) => a.key), ["architecture"]);
   assert.deepEqual(selectAreas(undefined, 99).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
   assert.deepEqual(selectAreas(["architecture", "tests"], 1).map((a) => a.key), ["architecture"]);
 });
 
-test("selectAreas honours maxAreas=0 with the Math.max(1, ...) floor (never zero areas)", () => {
+void test("selectAreas honours maxAreas=0 with the Math.max(1, ...) floor (never zero areas)", () => {
   assert.equal(selectAreas(undefined, 0).length, 1);
   assert.deepEqual(selectAreas(undefined, 0).map((a) => a.key), ["architecture"]);
   assert.equal(selectAreas(["architecture"], 0).length, 1);
 });
 
-test("selectAreas treats empty-string entries like unknown entries (fallback to all areas)", () => {
+void test("selectAreas treats empty-string entries like unknown entries (fallback to all areas)", () => {
   assert.deepEqual(selectAreas([""]).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
   assert.deepEqual(selectAreas(["", "reliability"]).map((a) => a.key), ["reliability"]);
   assert.deepEqual(selectAreas(["", "zzz"], 2).map((a) => a.key), ["architecture", "reliability"]);
   assert.deepEqual(selectAreas(["reliability", ""]).map((a) => a.key), ["reliability"]);
 });
 
-test("engine writes only to an explicit cacheDir, never to the real home cache dir", async () => {
+void test("engine writes only to an explicit cacheDir, never to the real home cache dir", async () => {
   const repoDir = tmpRepo();
   const homeCache = path.join(process.env.HOME ?? os.homedir(), "Cache", "diakosys-orchestrator", "discovery-runs", "runs.json");
   const before = fs.existsSync(homeCache) ? fs.readFileSync(homeCache, "utf8") : null;
@@ -96,20 +96,20 @@ test("engine writes only to an explicit cacheDir, never to the real home cache d
   }
 });
 
-test("selectAreas falls back to all areas for unknown entries instead of returning an empty list", () => {
+void test("selectAreas falls back to all areas for unknown entries instead of returning an empty list", () => {
   assert.deepEqual(selectAreas(["zzz"]).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
   assert.deepEqual(selectAreas(["zzz"], 2).map((a) => a.key), ["architecture", "reliability"]);
   assert.deepEqual(selectAreas(["zzz", "build"]).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
   assert.deepEqual(selectAreas(["architecture", "zzz"]).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
 });
 
-test("validateRequestedAreas throws for unknown areas and accepts known ones", () => {
+void test("validateRequestedAreas throws for unknown areas and accepts known ones", () => {
   assert.equal(validateRequestedAreas(["architecture", "tests"]), undefined);
   assert.throws(() => validateRequestedAreas(["zzz"]));
   assert.throws(() => validateRequestedAreas(["zzz", "build"]));
 });
 
-test("collectEvidence reports per-area files and flags missing evidence files", async () => {
+void test("collectEvidence reports per-area files and flags missing evidence files", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   fs.writeFileSync(path.join(dir, "src/main/java/io/diakosys/HealthSampler.java"), "class HealthSampler {}");
@@ -134,7 +134,7 @@ test("collectEvidence reports per-area files and flags missing evidence files", 
   }
 });
 
-test("extraction below the per-area cap is not distorted by junk items", async () => {
+void test("extraction below the per-area cap is not distorted by junk items", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   // A bare single proposal whose evidence entries previously leaked into the
@@ -174,7 +174,7 @@ test("extraction below the per-area cap is not distorted by junk items", async (
   }
 });
 
-test("runArea reports a concise diagnostic when the reply contains no JSON at all", async () => {
+void test("runArea reports a concise diagnostic when the reply contains no JSON at all", async () => {
   // A reply with neither parseable nor malformed JSON used to vanish as a
   // silent "ok (0 proposals, 0 rejected)" — the operator saw nothing at all.
   const dir = tmpRepo();
@@ -205,7 +205,7 @@ test("runArea reports a concise diagnostic when the reply contains no JSON at al
   }
 });
 
-test("runArea names finish=tool-calls for an empty-text reply (the model ended on a tool call)", async () => {
+void test("runArea names finish=tool-calls for an empty-text reply (the model ended on a tool call)", async () => {
   // Observed live: a model whose tools were unconstrained ended its run with
   // finish=tool-calls and an empty text reply — the JSON deliverable never
   // existed. The diagnostic must say so instead of reporting silent success.
@@ -232,7 +232,7 @@ test("runArea names finish=tool-calls for an empty-text reply (the model ended o
   }
 });
 
-test("a plausible truncated JSON reply surfaces a truncation diagnostic with the finish reason", async () => {
+void test("a plausible truncated JSON reply surfaces a truncation diagnostic with the finish reason", async () => {
   // Live failure mode: the reply was cut off mid-array, the segmenter dropped
   // the unterminated segment silently, and the run looked like a clean
   // "ok (0 proposals, 0 rejected)". The cut deliverable must surface as a
@@ -262,7 +262,7 @@ test("a plausible truncated JSON reply surfaces a truncation diagnostic with the
   }
 });
 
-test("truncation is still detected when balanced junk segments accompany the cut deliverable", async () => {
+void test("truncation is still detected when balanced junk segments accompany the cut deliverable", async () => {
   // Balanced prose brackets around a truncated array: the junk ([1], [from
   // docs]) must not mask the cut, and must not add rejections of its own.
   const dir = tmpRepo();
@@ -287,7 +287,7 @@ test("truncation is still detected when balanced junk segments accompany the cut
   }
 });
 
-test("ordinary prose with unmatched brackets keeps the no-JSON diagnostic, not truncation", async () => {
+void test("ordinary prose with unmatched brackets keeps the no-JSON diagnostic, not truncation", async () => {
   // Prose brackets ("see [note about {things and such") are not JSON: no
   // truncation diagnostic, no parse errors — the no-JSON rejection is the
   // honest report for such a reply.
@@ -313,7 +313,7 @@ test("ordinary prose with unmatched brackets keeps the no-JSON diagnostic, not t
   }
 });
 
-test("a valid empty JSON array still reports ok with no rejections (not a no-JSON failure)", async () => {
+void test("a valid empty JSON array still reports ok with no rejections (not a no-JSON failure)", async () => {
   // The diagnostic must not misfire on the legitimate "nothing worth
   // proposing" reply: [] parses fine, so segments > 0 and no rejection.
   const dir = tmpRepo();
@@ -338,7 +338,7 @@ test("a valid empty JSON array still reports ok with no rejections (not a no-JSO
   }
 });
 
-test("onAreaStart reports each area with a 1-based index and the total", async () => {
+void test("onAreaStart reports each area with a 1-based index and the total", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new MockOpenCodeAdapter(() => "[]");
@@ -363,7 +363,7 @@ test("onAreaStart reports each area with a 1-based index and the total", async (
   }
 });
 
-test("collectEvidence flags an evidence file that does not exist in the repository", () => {
+void test("collectEvidence flags an evidence file that does not exist in the repository", () => {
   const dir = tmpRepo();
   const result: DiscoveryResult = {
     areas: [
@@ -389,7 +389,7 @@ test("collectEvidence flags an evidence file that does not exist in the reposito
   assert.deepEqual(report.missingFiles, ["src/main/java/io/diakosys/NoSuchFile.java"]);
 });
 
-test("repoManifestStats counts walk entries, unique files and skips", () => {
+void test("repoManifestStats counts walk entries, unique files and skips", () => {
   const dir = tmpRepo();
   fs.mkdirSync(path.join(dir, "src/main/resources"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src/main/resources/application.properties"), "diakosys.discovery=true");
@@ -402,7 +402,7 @@ test("repoManifestStats counts walk entries, unique files and skips", () => {
   assert.equal(stats.walkSkipped, 0);
 });
 
-test("repoManifestStats reports the 220-entry file cap and the 4000-entry walk cap", () => {
+void test("repoManifestStats reports the 220-entry file cap and the 4000-entry walk cap", () => {
   const dir = tmpRepo(); // seeds one file (HealthEvaluator.java)
   fs.mkdirSync(path.join(dir, "src/main/resources"), { recursive: true });
   // 221 unique files -> the file cap slices the manifest to exactly 220 lines,
@@ -425,7 +425,7 @@ test("repoManifestStats reports the 220-entry file cap and the 4000-entry walk c
   assert.equal(repoManifest(dir).trim().split("\n").length, 220);
 });
 
-test("repoManifestStats counts files dropped by the 4000-entry walk cap", () => {
+void test("repoManifestStats counts files dropped by the 4000-entry walk cap", () => {
   const dir = tmpRepo(); // seeds one file (HealthEvaluator.java)
   for (let i = 0; i < 9000; i++) fs.writeFileSync(path.join(dir, `src/main/java/io/diakosys/H${i}.java`), "class H {}");
   const stats = repoManifestStats(dir);
@@ -437,7 +437,7 @@ test("repoManifestStats counts files dropped by the 4000-entry walk cap", () => 
   assert.equal(repoManifest(dir).trim().split("\n").length, 220);
 });
 
-test("reliability discovery prompt is targeted: scoped manifest, tighter cap, smaller read budget", async () => {
+void test("reliability discovery prompt is targeted: scoped manifest, tighter cap, smaller read budget", async () => {
   const dir = tmpRepo();
   // compiled output that must never reach the manifest after the bin/target
   // exclusion
@@ -489,7 +489,7 @@ test("reliability discovery prompt is targeted: scoped manifest, tighter cap, sm
   assert.ok(manifestLines(architecture).includes("src/test/java/io/diakosys/HealthEvaluatorTest.java"));
 });
 
-test("areaInstruction is exported, states the read-only tool budget, and describes the per-area manifest scope", () => {
+void test("areaInstruction is exported, states the read-only tool budget, and describes the per-area manifest scope", () => {
   const area = DISCOVERY_AREAS.find((a) => a.key === "reliability")!;
   const prompt = areaInstruction(area, 3, repoManifest(REPO_DIR, 120, ["src/main/"]));
   assert.equal(typeof areaInstruction, "function");
@@ -499,7 +499,7 @@ test("areaInstruction is exported, states the read-only tool budget, and describ
   assert.ok(prompt.includes("src/main/"), "the scope note must name the prioritized prefix");
 });
 
-test("areaInstruction requires verification as a non-empty array of concrete command strings", () => {
+void test("areaInstruction requires verification as a non-empty array of concrete command strings", () => {
   const area = DISCOVERY_AREAS.find((a) => a.key === "reliability")!;
   const prompt = areaInstruction(area, 3, repoManifest(REPO_DIR, 120, ["src/main/"]));
   // the schema block keeps the verification field with an example grounded in
@@ -513,7 +513,7 @@ test("areaInstruction requires verification as a non-empty array of concrete com
   assert.ok(prompt.includes("validation rejects any proposal whose \"verification\""), "the rejection consequence must be stated");
 });
 
-test("areaInstruction's example object is valid JSON using this repository's real test command", () => {
+void test("areaInstruction's example object is valid JSON using this repository's real test command", () => {
   const area = DISCOVERY_AREAS.find((a) => a.key === "reliability")!;
   const prompt = areaInstruction(area, 3, repoManifest(REPO_DIR, 120, ["src/main/"]));
   // The example must be pasteable, syntactically valid JSON: the failed live
@@ -527,7 +527,7 @@ test("areaInstruction's example object is valid JSON using this repository's rea
   assert.ok(prompt.includes("node --test"), "the real test command must appear in the instruction");
 });
 
-test("areaInstruction forbids invented evidence paths and points at the manifest and SOURCE excerpts", () => {
+void test("areaInstruction forbids invented evidence paths and points at the manifest and SOURCE excerpts", () => {
   // The failed live run hallucinated tests/clock.test.ts by pattern-matching
   // the tests/*.test.ts naming convention against src/clock.ts — the prompt
   // must state that evidence paths come from the supplied manifest/excerpts.
@@ -538,7 +538,7 @@ test("areaInstruction forbids invented evidence paths and points at the manifest
   assert.ok(prompt.includes("citing a file that does not exist"), "the hallucinated-path consequence must be stated");
 });
 
-test("reliability manifest cap (120) applies per area while other areas keep the engine cap", async () => {
+void test("reliability manifest cap (120) applies per area while other areas keep the engine cap", async () => {
   const dir = tmpRepo(); // seeds HealthEvaluator.java
   // 130 src/main files so both caps bite: reliability must slice at its
   // manifestLimit=120, architecture at the default 220
@@ -573,7 +573,7 @@ function manifestLines(prompt: string): string[] {
   return prompt.slice(start + header.length).trim().split("\n");
 }
 
-test("DiscoveryRunStore.persist writes the run result to a manifest the caller can read back", async () => {
+void test("DiscoveryRunStore.persist writes the run result to a manifest the caller can read back", async () => {
   const repoDir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const dbPath = path.join(cacheDir, "tasks.db");
@@ -604,7 +604,7 @@ function openDb(dir: string): { dbPath: string; close(): void; db: DatabaseSync 
   return { dbPath, close: () => closeDatabase(db), db };
 }
 
-test("collectEvidence isolates missing files per area instead of leaking them across areas", () => {
+void test("collectEvidence isolates missing files per area instead of leaking them across areas", () => {
   const dir = tmpRepo();
   const result: DiscoveryResult = {
     areas: [
@@ -648,7 +648,7 @@ test("collectEvidence isolates missing files per area instead of leaking them ac
   assert.deepEqual(report.missingFiles, ["src/main/java/io/diakosys/NoSuchFile.java"]);
 });
 
-test("dry run does not persist the run manifest", async () => {
+void test("dry run does not persist the run manifest", async () => {
   const repoDir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new MockOpenCodeAdapter(() => JSON.stringify([proposal("Guard evaluator against NaN samples", 6, "low")]));
@@ -672,7 +672,7 @@ test("dry run does not persist the run manifest", async () => {
   }
 });
 
-test("DiscoveryRunStore.fail marks a running run failed and complete cannot resurrect it", () => {
+void test("DiscoveryRunStore.fail marks a running run failed and complete cannot resurrect it", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -693,7 +693,7 @@ test("DiscoveryRunStore.fail marks a running run failed and complete cannot resu
 
 const RUN_AREAS = [{ key: "tests", focus: "Missing or weak test coverage: untested public behavior, brittle tests, missing edge-case tests." }];
 
-test("ordinary store opening never mutates discovery-run state", () => {
+void test("ordinary store opening never mutates discovery-run state", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const first = openDb(dir);
   const runs = new DiscoveryRunStore(first.db);
@@ -717,7 +717,7 @@ test("ordinary store opening never mutates discovery-run state", () => {
   }
 });
 
-test("explicit coordinator-authorized recovery interrupts crashed runs (confirmed)", () => {
+void test("explicit coordinator-authorized recovery interrupts crashed runs (confirmed)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -745,7 +745,7 @@ test("explicit coordinator-authorized recovery interrupts crashed runs (confirme
   }
 });
 
-test("disowned coordinator cannot recover discovery runs", () => {
+void test("disowned coordinator cannot recover discovery runs", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -785,7 +785,7 @@ test("disowned coordinator cannot recover discovery runs", () => {
   }
 });
 
-test("legacy running rows (no lease) need operator confirmation", () => {
+void test("legacy running rows (no lease) need operator confirmation", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -817,7 +817,7 @@ test("legacy running rows (no lease) need operator confirmation", () => {
   }
 });
 
-test("close and reopen keeps run state; recovery stays explicit after reopen", () => {
+void test("close and reopen keeps run state; recovery stays explicit after reopen", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const first = openDb(dir);
   const runs = new DiscoveryRunStore(first.db);
@@ -853,7 +853,7 @@ test("close and reopen keeps run state; recovery stays explicit after reopen", (
   }
 });
 
-test("listRuns and latestRun reflect recorded run states in order", () => {
+void test("listRuns and latestRun reflect recorded run states in order", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -879,7 +879,7 @@ test("listRuns and latestRun reflect recorded run states in order", () => {
   }
 });
 
-test("complete with an error records partial area failures under a completed status", () => {
+void test("complete with an error records partial area failures under a completed status", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -900,7 +900,7 @@ test("complete with an error records partial area failures under a completed sta
   }
 });
 
-test("title-similar proposals from different areas are deduped cross-area with first-seen wins", async () => {
+void test("title-similar proposals from different areas are deduped cross-area with first-seen wins", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   fs.writeFileSync(path.join(dir, "src/main/java/io/diakosys/HealthSampler.java"), "class HealthSampler {}");
@@ -1045,7 +1045,7 @@ function orphanEngine(adapter: OpenCodeAdapter, dir: string, cacheDir: string): 
   });
 }
 
-test("a failed area prompt interrupts the shared session before the next area submits", async () => {
+void test("a failed area prompt interrupts the shared session before the next area submits", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new OrphanTurnAdapter(["no-terminal", "reply"]);
@@ -1072,7 +1072,7 @@ test("a failed area prompt interrupts the shared session before the next area su
   }
 });
 
-test("a rejecting abort must not mask the original prompt error", async () => {
+void test("a rejecting abort must not mask the original prompt error", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new OrphanTurnAdapter(["no-terminal", "reply"], "rejecting");
@@ -1091,7 +1091,7 @@ test("a rejecting abort must not mask the original prompt error", async () => {
   }
 });
 
-test("a never-settling abort cannot stall discovery past the grace period", async () => {
+void test("a never-settling abort cannot stall discovery past the grace period", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const adapter = new OrphanTurnAdapter(["no-terminal", "reply"], "hanging");
@@ -1117,7 +1117,7 @@ test("a never-settling abort cannot stall discovery past the grace period", asyn
 // target), and extractSourceEvidence's readFileSync of it threw EISDIR —
 // aborting the ENTIRE run before any area could complete.
 
-test("a symlinked directory in the repo never aborts the run: both areas still complete", async () => {
+void test("a symlinked directory in the repo never aborts the run: both areas still complete", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   // a symlinked directory under src/main: a real directory behind a link
@@ -1284,7 +1284,7 @@ function statsEngine(
   });
 }
 
-test("a completed prompt emits exactly one turn-stats event per prompt with area context", async () => {
+void test("a completed prompt emits exactly one turn-stats event per prompt with area context", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1320,7 +1320,7 @@ test("a completed prompt emits exactly one turn-stats event per prompt with area
   }
 });
 
-test("a failed prompt emits one turn-stats event and keeps the original error verdict", async () => {
+void test("a failed prompt emits one turn-stats event and keeps the original error verdict", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1354,7 +1354,7 @@ test("a failed prompt emits one turn-stats event and keeps the original error ve
   }
 });
 
-test("adapters without turn statistics emit no turn-stats event", async () => {
+void test("adapters without turn statistics emit no turn-stats event", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1369,7 +1369,7 @@ test("adapters without turn statistics emit no turn-stats event", async () => {
   }
 });
 
-test("a throwing lifecycle observer cannot mask the original prompt error", async () => {
+void test("a throwing lifecycle observer cannot mask the original prompt error", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1400,7 +1400,7 @@ test("a throwing lifecycle observer cannot mask the original prompt error", asyn
   }
 });
 
-test("a complete proposal with an empty dependencies array is accepted end-to-end", async () => {
+void test("a complete proposal with an empty dependencies array is accepted end-to-end", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   // the prompt documents "omit the field or use [] when there are none" —
@@ -1429,7 +1429,7 @@ test("a complete proposal with an empty dependencies array is accepted end-to-en
   }
 });
 
-test("the example JSON embedded in the discovery prompt passes validateProposal", () => {
+void test("the example JSON embedded in the discovery prompt passes validateProposal", () => {
   // drift guard: the prompt teaches a concrete example shape; if either the
   // example or the validator changes, this test fails before a discovery run
   // wastes a full model turn on proposals that would all be rejected
@@ -1484,7 +1484,7 @@ function stageEngine(
   return { adapter, engine, events };
 }
 
-test("stage events fire in pipeline order for a successful run", async () => {
+void test("stage events fire in pipeline order for a successful run", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   try {
@@ -1532,7 +1532,7 @@ test("stage events fire in pipeline order for a successful run", async () => {
   }
 });
 
-test("stage events carry per-area correlation (areaId + session id)", async () => {
+void test("stage events carry per-area correlation (areaId + session id)", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   try {
@@ -1586,7 +1586,7 @@ test("stage events carry per-area correlation (areaId + session id)", async () =
   }
 });
 
-test("evidence extraction failure is reported per area without aborting the run", async () => {
+void test("evidence extraction failure is reported per area without aborting the run", async () => {
   const dir = tmpRepo();
   // HealthEvaluator.java contains no reliability keyword, so the area's
   // keyword table matches nothing: no excerpts, and the engine must still
@@ -1618,7 +1618,7 @@ test("evidence extraction failure is reported per area without aborting the run"
   }
 });
 
-test("evidence failure durations are real elapsed times, never invented", async () => {
+void test("evidence failure durations are real elapsed times, never invented", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   // A clock that advances 100 ms per reading: the evidence stage's start
@@ -1638,7 +1638,7 @@ test("evidence failure durations are real elapsed times, never invented", async 
   }
 });
 
-test("every started stage completes once per area with a real duration", async () => {
+void test("every started stage completes once per area with a real duration", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const { adapter, engine, events } = stageEngine(dir, cacheDir);
@@ -1674,7 +1674,7 @@ test("every started stage completes once per area with a real duration", async (
   }
 });
 
-test("prompt budget failure emits prompt.failed and never starts the model stages", async () => {
+void test("prompt budget failure emits prompt.failed and never starts the model stages", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const { adapter, engine, events } = stageEngine(dir, cacheDir, {
@@ -1709,7 +1709,7 @@ test("prompt budget failure emits prompt.failed and never starts the model stage
   }
 });
 
-test("opencode failure events carry the error, the elapsed time and the session id", async () => {
+void test("opencode failure events carry the error, the elapsed time and the session id", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1750,7 +1750,7 @@ test("opencode failure events carry the error, the elapsed time and the session 
   }
 });
 
-test("proposal accept and reject events carry the reason, never the raw model reply", async () => {
+void test("proposal accept and reject events carry the reason, never the raw model reply", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1780,7 +1780,7 @@ test("proposal accept and reject events carry the reason, never the raw model re
   }
 });
 
-test("a rejected proposal emits proposal.rejected with the validator's reason", async () => {
+void test("a rejected proposal emits proposal.rejected with the validator's reason", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1808,7 +1808,7 @@ test("a rejected proposal emits proposal.rejected with the validator's reason", 
   }
 });
 
-test("a throwing stage observer cannot break discovery", async () => {
+void test("a throwing stage observer cannot break discovery", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];
@@ -1842,7 +1842,7 @@ test("a throwing stage observer cannot break discovery", async () => {
   }
 });
 
-test("dry run still emits the full stage set", async () => {
+void test("dry run still emits the full stage set", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-cache-"));
   const events: LifecycleEvent[] = [];

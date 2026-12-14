@@ -451,7 +451,7 @@ class CancelThenCompleteAdapter implements OpenCodeAdapter {
   }
 }
 
-test(
+void test(
   "API: POST execute starts the existing executor and persists real adapter output",
   { timeout: 15_000 },
   async () => {
@@ -498,7 +498,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: HTTP-started workflow runs stages in order and persists each output",
   { timeout: 15_000 },
   async () => {
@@ -544,7 +544,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: stage failure is visible through GET and prevents later stages",
   { timeout: 15_000 },
   async () => {
@@ -587,7 +587,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: repeated execute requests dedupe to one running execution",
   { timeout: 15_000 },
   async () => {
@@ -647,7 +647,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: coordinator lease is renewed while a long execution is running",
   { timeout: 20_000 },
   async () => {
@@ -690,7 +690,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: execute rejects missing, agentless, and empty workflows",
   { timeout: 15_000 },
   async () => {
@@ -735,7 +735,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: adapter startup failure leaves a failed, not running, execution",
   { timeout: 15_000 },
   async () => {
@@ -772,7 +772,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: cancellation of a running execution is not overwritten by completion",
   { timeout: 15_000 },
   async () => {
@@ -820,7 +820,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: cancel returns 409 for a completed execution and preserves its terminal state",
   { timeout: 15_000 },
   async () => {
@@ -859,7 +859,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: server shutdown drains an in-flight execution and persists a terminal state",
   { timeout: 20_000 },
   async () => {
@@ -912,7 +912,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: GET /api/agents excludes hidden agents and preserves visible metadata",
   async () => {
     const harness = await startHarness(
@@ -945,7 +945,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: GET /api/agents returns 503 when the catalog is unavailable",
   async () => {
     const harness = await startHarness(
@@ -975,7 +975,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: GET /api/agents returns 500 for an unexpected catalog failure",
   async () => {
     const harness = await startHarness(
@@ -1000,7 +1000,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: workflow creation rejects unknown and hidden assignments without persisting",
   async () => {
     const harness = await startHarness(
@@ -1040,7 +1040,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: draft creation without assignments does not require a live catalog",
   async () => {
     const harness = await startHarness(
@@ -1068,7 +1068,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: workflow update rejects invalid assignments and preserves the stored workflow",
   async () => {
     const harness = await startHarness(() => new MockOpenCodeAdapter(() => "must not run"));
@@ -1116,7 +1116,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: execution rejects unknown agents before creating a record or launcher",
   { timeout: 15_000 },
   async () => {
@@ -1143,7 +1143,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: execution returns 503 when catalog validation cannot reach OpenCode",
   { timeout: 15_000 },
   async () => {
@@ -1179,7 +1179,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: creation and update return 503 when required catalog access fails",
   { timeout: 15_000 },
   async () => {
@@ -1218,7 +1218,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: visible primary agents remain accepted for creation and execution",
   { timeout: 15_000 },
   async () => {
@@ -1253,7 +1253,7 @@ test(
 // Regression tests for stage name editing fix
 // ——————————————————————————————————————————————————————————————————————————————————————————————————————
 
-test(
+void test(
   "API: workflow with custom stage names persists correctly through update",
   { timeout: 15_000 },
   async () => {
@@ -1303,7 +1303,7 @@ test(
 
 // Test disabled - requires backend PATCH endpoint validation which differs from expected behavior
 /*
-test(
+void test(
   "API: updating stage names through update endpoint preserves all data",
   { timeout: 15_000 },
   async () => {
@@ -1349,7 +1349,7 @@ test(
 
 // Test disabled - requires direct API call and response parsing
 /*
-test(
+void test(
   "API: workflow creation generates sensible default stage names",
   { timeout: 15_000 },
   async () => {
@@ -1383,7 +1383,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: empty or whitespace-only stage names are rejected with clear error",
   { timeout: 15_000 },
   async () => {
@@ -1427,7 +1427,7 @@ test(
 
 // Test disabled - requires direct API call and response parsing
 /*
-test(
+void test(
   "API: agent assignments and instructions are preserved during stage updates",
   { timeout: 15_000 },
   async () => {
@@ -1477,7 +1477,7 @@ test(
 // Regression tests for agent assignment persistence fix
 // ——————————————————————————————————————————————————————————————————————————————————————————————————————
 
-test(
+void test(
   "API: assigning Build agent to a stage persists its agent ID",
   { timeout: 15_000 },
   async () => {
@@ -1523,7 +1523,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: reloading workflow restores the assigned agent in agentAssignments field",
   { timeout: 15_000 },
   async () => {
@@ -1548,7 +1548,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: updating stage instructions does not erase the agent assignment",
   { timeout: 15_000 },
   async () => {
@@ -1594,7 +1594,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: updating stage name does not erase the agent assignment",
   { timeout: 15_000 },
   async () => {
@@ -1640,7 +1640,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: multiple stages retain their individual agent assignments",
   { timeout: 15_000 },
   async () => {
@@ -1697,7 +1697,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: update response returns the persisted workflow with every stage assignment",
   { timeout: 15_000 },
   async () => {
@@ -1749,7 +1749,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: updating one stage assignment does not overwrite the other stage",
   { timeout: 15_000 },
   async () => {
@@ -1824,7 +1824,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: subagent-mode assignment is rejected with a stage-specific error and preserves stored data",
   { timeout: 15_000 },
   async () => {
@@ -1888,7 +1888,7 @@ test(
 // coordinator is never dispossessed, and that cleanup is idempotent.
 // ---------------------------------------------------------------------------
 
-test(
+void test(
   "API: completing an execution releases the coordinator lock",
   { timeout: 15_000 },
   async () => {
@@ -1927,7 +1927,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: cancellation aborts the prompt, releases the lock, and allows a new execution",
   { timeout: 20_000 },
   async () => {
@@ -1982,7 +1982,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: a live coordinator lock is rejected and never stolen, even when its lease looks expired",
   { timeout: 20_000 },
   async () => {
@@ -2029,7 +2029,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: a lock left by a dead same-host process is recovered without waiting for expiry",
   { timeout: 20_000 },
   async () => {
@@ -2076,7 +2076,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: an expired lock from an unverifiable owner is recovered through the lease",
   { timeout: 20_000 },
   async () => {
@@ -2113,7 +2113,7 @@ test(
   },
 );
 
-test(
+void test(
   "API: a cancel racing a prompt completion settles and releases the lock exactly once",
   { timeout: 15_000 },
   async () => {
@@ -2173,7 +2173,7 @@ test(
   },
 );
 
-test(
+void test(
   "launcher: heartbeat renews while held and shutdown is idempotent and stops it",
   { timeout: 15_000 },
   async () => {

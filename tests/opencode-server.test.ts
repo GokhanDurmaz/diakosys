@@ -76,7 +76,7 @@ async function untilDead(pid: number, deadlineMs: number): Promise<boolean> {
 
 const BANNER = 'echo "server listening on http://localhost:1"';
 
-test(
+void test(
   "close() terminates a child that swallows SIGTERM (escalates to SIGKILL)",
   { skip: process.platform === "win32" },
   async () => {
@@ -100,7 +100,7 @@ test(
   },
 );
 
-test(
+void test(
   "close() terminates a child that honours SIGTERM without escalating",
   { skip: process.platform === "win32" },
   async () => {

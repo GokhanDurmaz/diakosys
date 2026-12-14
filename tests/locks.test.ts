@@ -73,7 +73,7 @@ function seedLock(
   ).run(owner, generation, expiresAt, ownerHost, ownerPid);
 }
 
-test("free acquire, denial while fresh, expired takeover, and release", () => {
+void test("free acquire, denial while fresh, expired takeover, and release", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -124,7 +124,7 @@ test("free acquire, denial while fresh, expired takeover, and release", () => {
   }
 });
 
-test("coordinator guard renews inside the transaction and a stale generation is rejected", () => {
+void test("coordinator guard renews inside the transaction and a stale generation is rejected", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -151,7 +151,7 @@ test("coordinator guard renews inside the transaction and a stale generation is 
   }
 });
 
-test("in-transaction clock advancement between protected statements forces a fresh rejection", () => {
+void test("in-transaction clock advancement between protected statements forces a fresh rejection", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -190,7 +190,7 @@ test("in-transaction clock advancement between protected statements forces a fre
   }
 });
 
-test("two independent connections: claim ordering, recovery takeover, lease expiry", () => {
+void test("two independent connections: claim ordering, recovery takeover, lease expiry", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-locks2-"));
   const dbA = openDatabase(path.join(dir, "tasks.db"));
   const dbB = openDatabase(path.join(dir, "tasks.db"));
@@ -237,7 +237,7 @@ test("two independent connections: claim ordering, recovery takeover, lease expi
   }
 });
 
-test("a foreign owner with a valid generation is rejected and renews nothing", () => {
+void test("a foreign owner with a valid generation is rejected and renews nothing", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -264,7 +264,7 @@ test("a foreign owner with a valid generation is rejected and renews nothing", (
   }
 });
 
-test("task-lease renewal enforces all four authorization conditions", () => {
+void test("task-lease renewal enforces all four authorization conditions", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -322,7 +322,7 @@ test("task-lease renewal enforces all four authorization conditions", () => {
   }
 });
 
-test("an expired IN_PROGRESS lease goes through recovery, then becomes claimable again", () => {
+void test("an expired IN_PROGRESS lease goes through recovery, then becomes claimable again", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-locks3-"));
   const dbA = openDatabase(path.join(dir, "tasks.db"));
   const dbB = openDatabase(path.join(dir, "tasks.db"));
@@ -391,7 +391,7 @@ test("an expired IN_PROGRESS lease goes through recovery, then becomes claimable
   }
 });
 
-test("a dead same-host owner is reclaimed before expiry; a live owner is never stolen", () => {
+void test("a dead same-host owner is reclaimed before expiry; a live owner is never stolen", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -434,7 +434,7 @@ test("a dead same-host owner is reclaimed before expiry; a live owner is never s
   }
 });
 
-test("legacy owner strings are probed by their embedded pid", () => {
+void test("legacy owner strings are probed by their embedded pid", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -467,7 +467,7 @@ test("legacy owner strings are probed by their embedded pid", () => {
   }
 });
 
-test("an owner on another host is governed by the lease", () => {
+void test("an owner on another host is governed by the lease", () => {
   const s = tempDb();
   try {
     setNowSource(clock());
@@ -494,7 +494,7 @@ test("an owner on another host is governed by the lease", () => {
   }
 });
 
-test("release only clears the matching owner and generation", () => {
+void test("release only clears the matching owner and generation", () => {
   const s = tempDb();
   try {
     setNowSource(clock());

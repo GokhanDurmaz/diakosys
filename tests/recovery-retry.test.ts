@@ -38,7 +38,7 @@ function driveTo(store: TaskStore, id: string, status: "READY" | "IN_PROGRESS" |
   if (status === "VERIFYING") store.transition(id, "VERIFYING");
 }
 
-test("recovery: expired-lease takeover follows the state matrix", () => {
+void test("recovery: expired-lease takeover follows the state matrix", () => {
   const s = tempDb();
   try {
     t = 100;
@@ -99,7 +99,7 @@ function makeFailed(store: TaskStore, title: string, attempts: number, meta: Rec
 
 const SMALL_POLICY: RetryPolicy = { maxAttempts: 3, baseMs: 100, maxMs: 250 };
 
-test("retry scheduling: categories, cap, exhaustion and idempotence", () => {
+void test("retry scheduling: categories, cap, exhaustion and idempotence", () => {
   const s = tempDb();
   try {
     t = 1000;
@@ -147,7 +147,7 @@ test("retry scheduling: categories, cap, exhaustion and idempotence", () => {
   }
 });
 
-test("retry backoff uses the canonical policy values (60s base, 30m cap)", () => {
+void test("retry backoff uses the canonical policy values (60s base, 30m cap)", () => {
   assert.equal(retryBackoffMs(DEFAULT_RETRY_POLICY, 1), 60_000);
   assert.equal(retryBackoffMs(DEFAULT_RETRY_POLICY, 2), 120_000);
   assert.equal(retryBackoffMs(DEFAULT_RETRY_POLICY, 3), 240_000);
@@ -155,7 +155,7 @@ test("retry backoff uses the canonical policy values (60s base, 30m cap)", () =>
   assert.equal(retryBackoffMs(DEFAULT_RETRY_POLICY, 99), 1_800_000);
 });
 
-test("retry-due pass requeues only after eligibility passes (backoff honored)", () => {
+void test("retry-due pass requeues only after eligibility passes (backoff honored)", () => {
   const s = tempDb();
   try {
     t = 1000;
@@ -188,7 +188,7 @@ test("retry-due pass requeues only after eligibility passes (backoff honored)", 
   }
 });
 
-test("exhausted attempts stay FAILED (the cap is never bypassed by retries)", () => {
+void test("exhausted attempts stay FAILED (the cap is never bypassed by retries)", () => {
   const s = tempDb();
   try {
     t = 1000;
@@ -213,7 +213,7 @@ test("exhausted attempts stay FAILED (the cap is never bypassed by retries)", ()
   }
 });
 
-test("a FAILED dependency keeps its dependent out of the queue", () => {
+void test("a FAILED dependency keeps its dependent out of the queue", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-rec-repo-"));
   fs.mkdirSync(path.join(repo, "src/main/java/io/diakosys"), { recursive: true });
   fs.writeFileSync(path.join(repo, "src/main/java/io/diakosys/HealthEvaluator.java"), "class HealthEvaluator {}");

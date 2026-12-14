@@ -128,7 +128,7 @@ async function toVerifying(s: ReturnType<typeof setup>): Promise<string> {
   return t.id;
 }
 
-test("execution captures tool-call count and distinct tool names", async () => {
+void test("execution captures tool-call count and distinct tool names", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -141,7 +141,7 @@ test("execution captures tool-call count and distinct tool names", async () => {
   }
 });
 
-test("verification pass moves VERIFYING → DONE and records the verdict", async () => {
+void test("verification pass moves VERIFYING → DONE and records the verdict", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -166,7 +166,7 @@ test("verification pass moves VERIFYING → DONE and records the verdict", async
   }
 });
 
-test("verification failure moves VERIFYING → FAILED, rejecting direct DONE", async () => {
+void test("verification failure moves VERIFYING → FAILED, rejecting direct DONE", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -185,7 +185,7 @@ test("verification failure moves VERIFYING → FAILED, rejecting direct DONE", a
   }
 });
 
-test("DONE is terminal: no further verification from DONE", async () => {
+void test("DONE is terminal: no further verification from DONE", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -283,7 +283,7 @@ async function toVerifyingWithTtl(s: ReturnType<typeof setup>, ttlMs = 1000): Pr
 
 // ——— ownership, lease and generation guards ————————————————————————————————————————
 
-test("valid ownership: a held lease lets the verifier pass through to DONE", async () => {
+void test("valid ownership: a held lease lets the verifier pass through to DONE", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -310,7 +310,7 @@ test("valid ownership: a held lease lets the verifier pass through to DONE", asy
   }
 });
 
-test("expired lease: verification is skipped, nothing is written", async () => {
+void test("expired lease: verification is skipped, nothing is written", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -338,7 +338,7 @@ test("expired lease: verification is skipped, nothing is written", async () => {
   }
 });
 
-test("wrong owner: verification is skipped, nothing is written", async () => {
+void test("wrong owner: verification is skipped, nothing is written", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -364,7 +364,7 @@ test("wrong owner: verification is skipped, nothing is written", async () => {
   }
 });
 
-test("wrong generation: verification is skipped, stale exec_gen rejected", async () => {
+void test("wrong generation: verification is skipped, stale exec_gen rejected", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -390,7 +390,7 @@ test("wrong generation: verification is skipped, stale exec_gen rejected", async
   }
 });
 
-test("stale verifier: a stale authority is rejected before the prompt fires", async () => {
+void test("stale verifier: a stale authority is rejected before the prompt fires", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);
@@ -415,7 +415,7 @@ test("stale verifier: a stale authority is rejected before the prompt fires", as
   }
 });
 
-test("lease loss during verification: the prompt is aborted and its result discarded", async () => {
+void test("lease loss during verification: the prompt is aborted and its result discarded", async () => {
   const s = setup();
   try {
     const { id, task } = await toVerifyingWithTtl(s);
@@ -441,7 +441,7 @@ test("lease loss during verification: the prompt is aborted and its result disca
   }
 });
 
-test("atomic verdict and event persistence: one write, one transition event", async () => {
+void test("atomic verdict and event persistence: one write, one transition event", async () => {
   const s = setup();
   try {
     const id = await toVerifying(s);

@@ -177,7 +177,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<v
 
 // ——— readOpencodeCatalog: parsing the global opencode config ———
 
-test("readOpencodeCatalog parses the current schema: providers, models, endpoints and configured agents", () => {
+void test("readOpencodeCatalog parses the current schema: providers, models, endpoints and configured agents", () => {
   const file = path.join(tempDir("diakosys-catalog-"), "opencode.json");
   writeJson(file, CURRENT_FORMAT_CONFIG());
   const catalog = readOpencodeCatalog(file);
@@ -198,7 +198,7 @@ test("readOpencodeCatalog parses the current schema: providers, models, endpoint
   assert.deepEqual(catalog.agents, ["explore"]);
 });
 
-test("readOpencodeCatalog parses the legacy schema: provider.<id>.options.baseURL and the top-level model fallback", () => {
+void test("readOpencodeCatalog parses the legacy schema: provider.<id>.options.baseURL and the top-level model fallback", () => {
   const file = path.join(tempDir("diakosys-catalog-"), "opencode.json");
   writeJson(file, LEGACY_FORMAT_CONFIG());
   const catalog = readOpencodeCatalog(file);
@@ -212,7 +212,7 @@ test("readOpencodeCatalog parses the legacy schema: provider.<id>.options.baseUR
   assert.deepEqual(catalog.agents, []);
 });
 
-test("readOpencodeCatalog returns undefined for missing, malformed or non-object configs", () => {
+void test("readOpencodeCatalog returns undefined for missing, malformed or non-object configs", () => {
   const dir = tempDir("diakosys-catalog-");
   assert.equal(readOpencodeCatalog(path.join(dir, "missing.json")), undefined);
 
@@ -229,7 +229,7 @@ test("readOpencodeCatalog returns undefined for missing, malformed or non-object
   assert.equal(readOpencodeCatalog(str), undefined);
 });
 
-test("readOpencodeCatalog keeps an empty catalog distinct from an unreadable config and skips unusable entries", () => {
+void test("readOpencodeCatalog keeps an empty catalog distinct from an unreadable config and skips unusable entries", () => {
   const dir = tempDir("diakosys-catalog-");
   const empty = path.join(dir, "empty.json");
   writeJson(empty, {});
@@ -270,7 +270,7 @@ test("readOpencodeCatalog keeps an empty catalog distinct from an unreadable con
 
 // ——— choice building ———
 
-test("buildModelChoices flattens providers in config order and skips providers without an endpoint", () => {
+void test("buildModelChoices flattens providers in config order and skips providers without an endpoint", () => {
   const catalog: OpencodeCatalog = {
     providers: [
       { id: "a", name: "Provider A", endpoint: undefined, models: [{ id: "a1", name: "A One" }] },
@@ -286,7 +286,7 @@ test("buildModelChoices flattens providers in config order and skips providers w
   ]);
 });
 
-test("buildAgentChoices lists the built-in primary agents first, then configured agents without duplicates", () => {
+void test("buildAgentChoices lists the built-in primary agents first, then configured agents without duplicates", () => {
   assert.deepEqual(
     buildAgentChoices({ providers: [], agents: [] }).map((c) => c.id),
     ["build", "plan"],
@@ -299,7 +299,7 @@ test("buildAgentChoices lists the built-in primary agents first, then configured
   assert.match(choices[2]?.label ?? "", /configured in the global opencode config/);
 });
 
-test("formatModelChoices and formatAgentChoices render 1-based numbered menus", () => {
+void test("formatModelChoices and formatAgentChoices render 1-based numbered menus", () => {
   const models = buildModelChoices({
     providers: [{ id: "p", name: "Prov", endpoint: REMOTE_ENDPOINT, models: [{ id: "m", name: "Model" }] }],
     agents: [],
@@ -317,7 +317,7 @@ test("formatModelChoices and formatAgentChoices render 1-based numbered menus", 
 
 // ——— runFirstRunSelection: the interactive flow ———
 
-test("first-run selection saves the picked provider, model, display name, endpoint and agent; parent dirs are created", async () => {
+void test("first-run selection saves the picked provider, model, display name, endpoint and agent; parent dirs are created", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, CURRENT_FORMAT_CONFIG());
@@ -369,7 +369,7 @@ test("first-run selection saves the picked provider, model, display name, endpoi
   assert.match(output, /Saved: provider mimo-q8-m5, model mimo-q8, agent build/);
 });
 
-test("first-run selection works for the legacy schema (top-level model fallback)", async () => {
+void test("first-run selection works for the legacy schema (top-level model fallback)", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, LEGACY_FORMAT_CONFIG());
@@ -394,7 +394,7 @@ test("first-run selection works for the legacy schema (top-level model fallback)
   });
 });
 
-test("first-run selection can save a configured agent from the global opencode config", async () => {
+void test("first-run selection can save a configured agent from the global opencode config", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, CURRENT_FORMAT_CONFIG());
@@ -412,7 +412,7 @@ test("first-run selection can save a configured agent from the global opencode c
   assert.equal(result.config.agent, "explore");
 });
 
-test("first-run selection never overwrites an existing user config and never prompts", async () => {
+void test("first-run selection never overwrites an existing user config and never prompts", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, CURRENT_FORMAT_CONFIG());
@@ -441,7 +441,7 @@ test("first-run selection never overwrites an existing user config and never pro
   assert.equal(fs.readFileSync(diakosysConfig, "utf8"), existing, "the file is untouched");
 });
 
-test("first-run selection fails with an actionable error when the global config is missing or malformed", async () => {
+void test("first-run selection fails with an actionable error when the global config is missing or malformed", async () => {
   const dir = tempDir("diakosys-first-run-");
   const diakosysConfig = path.join(dir, ".config", "diakosys", "config.json");
 
@@ -471,7 +471,7 @@ test("first-run selection fails with an actionable error when the global config 
   assert.equal(fs.existsSync(diakosysConfig), false, "no config is written on failure");
 });
 
-test("first-run selection fails when no provider offers both models and an endpoint", async () => {
+void test("first-run selection fails when no provider offers both models and an endpoint", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, {
@@ -495,7 +495,7 @@ test("first-run selection fails when no provider offers both models and an endpo
   assert.equal(fs.existsSync(diakosysConfig), false);
 });
 
-test("an out-of-range model or agent selection aborts without writing anything", async () => {
+void test("an out-of-range model or agent selection aborts without writing anything", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, CURRENT_FORMAT_CONFIG());
@@ -526,7 +526,7 @@ test("an out-of-range model or agent selection aborts without writing anything",
   assert.equal(fs.existsSync(diakosysConfig), false);
 });
 
-test("both selections are made before anything is written: a failing agent pick leaves no file", async () => {
+void test("both selections are made before anything is written: a failing agent pick leaves no file", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   writeJson(globalConfig, CURRENT_FORMAT_CONFIG());
@@ -549,7 +549,7 @@ test("both selections are made before anything is written: a failing agent pick 
 
 // ——— saved-config loading: resolveConfig / resolveEndpoint ———
 
-test("without a user config, resolveConfig falls back to the documented defaults", async () => {
+void test("without a user config, resolveConfig falls back to the documented defaults", async () => {
   const home = tempDir("diakosys-resolve-");
   process.env.HOME = home;
   // Disable auto-discovery to test fallback behavior
@@ -565,7 +565,7 @@ test("without a user config, resolveConfig falls back to the documented defaults
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
-test("a saved first-run config supplies provider, model, agent and the remote endpoint", async () => {
+void test("a saved first-run config supplies provider, model, agent and the remote endpoint", async () => {
   const home = tempDir("diakosys-resolve-");
   writeJson(diakosysConfigPath(home), {
     version: 1,
@@ -588,7 +588,7 @@ test("a saved first-run config supplies provider, model, agent and the remote en
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
-test("environment variables win over the saved first-run config", async () => {
+void test("environment variables win over the saved first-run config", async () => {
   const home = tempDir("diakosys-resolve-");
   writeJson(diakosysConfigPath(home), {
     version: 1,
@@ -616,7 +616,7 @@ test("environment variables win over the saved first-run config", async () => {
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
-test("DIAKOSYS_ORCHESTRATOR_MODEL replaces provider/model entirely, the saved agent still applies", async () => {
+void test("DIAKOSYS_ORCHESTRATOR_MODEL replaces provider/model entirely, the saved agent still applies", async () => {
   const home = tempDir("diakosys-resolve-");
   writeJson(diakosysConfigPath(home), {
     version: 1,
@@ -640,7 +640,7 @@ test("DIAKOSYS_ORCHESTRATOR_MODEL replaces provider/model entirely, the saved ag
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
-test("a partially saved config fills the missing side from the defaults", async () => {
+void test("a partially saved config fills the missing side from the defaults", async () => {
   const home = tempDir("diakosys-resolve-");
   writeJson(diakosysConfigPath(home), { provider: "mimo-q8-m5" });
   process.env.HOME = home;
@@ -655,7 +655,7 @@ test("a partially saved config fills the missing side from the defaults", async 
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the cleanup is best-effort */ }
 });
 
-test("junk saved values are ignored: defaults win and nothing crashes", async () => {
+void test("junk saved values are ignored: defaults win and nothing crashes", async () => {
   const home = tempDir("diakosys-resolve-");
   writeJson(diakosysConfigPath(home), {
     version: 1,
@@ -679,7 +679,7 @@ test("junk saved values are ignored: defaults win and nothing crashes", async ()
 
 // ——— shouldRunFirstRunSetup: the interactive gate ———
 
-test("shouldRunFirstRunSetup only fires for real TTY command runs without --mock or help", () => {
+void test("shouldRunFirstRunSetup only fires for real TTY command runs without --mock or help", () => {
   const tty = { isTTY: true };
   const pipe = { isTTY: false };
   const none = {};
@@ -708,7 +708,7 @@ test("shouldRunFirstRunSetup only fires for real TTY command runs without --mock
 
 // ——— improvement regressions: endpoint validation, consolidated gate, menu re-ask ———
 
-test("first-run setup rejects an unusable provider endpoint before the agent question and writes nothing", async () => {
+void test("first-run setup rejects an unusable provider endpoint before the agent question and writes nothing", async () => {
   const dir = tempDir("diakosys-first-run-");
   const globalConfig = path.join(dir, "opencode.json");
   const diakosysConfig = path.join(dir, ".config", "diakosys", "config.json");
@@ -762,7 +762,7 @@ test("first-run setup rejects an unusable provider endpoint before the agent que
   assert.equal(fs.existsSync(diakosysConfig), false);
 });
 
-test("maybeFirstRunSetup runs the setup when the gate permits (TTY + ordinary argv), reporting failures itself", async () => {
+void test("maybeFirstRunSetup runs the setup when the gate permits (TTY + ordinary argv), reporting failures itself", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     process.env.HOME = home;
@@ -784,7 +784,7 @@ test("maybeFirstRunSetup runs the setup when the gate permits (TTY + ordinary ar
   });
 });
 
-test("maybeFirstRunSetup itself blocks --mock and help arguments even with an interactive stdin", async () => {
+void test("maybeFirstRunSetup itself blocks --mock and help arguments even with an interactive stdin", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     process.env.HOME = home;
@@ -805,7 +805,7 @@ test("maybeFirstRunSetup itself blocks --mock and help arguments even with an in
   });
 });
 
-test("maybeFirstRunSetup skips entirely for a non-interactive stdin", async () => {
+void test("maybeFirstRunSetup skips entirely for a non-interactive stdin", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     process.env.HOME = home;
@@ -824,7 +824,7 @@ test("maybeFirstRunSetup skips entirely for a non-interactive stdin", async () =
   });
 });
 
-test("maybeFirstRunSetup lets a bare invocation (empty argv) enter first-run setup on a TTY", async () => {
+void test("maybeFirstRunSetup lets a bare invocation (empty argv) enter first-run setup on a TTY", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     process.env.HOME = home;
@@ -847,7 +847,7 @@ test("maybeFirstRunSetup lets a bare invocation (empty argv) enter first-run set
   });
 });
 
-test("maybeFirstRunSetup returns silently for a bare invocation when a config already exists", async () => {
+void test("maybeFirstRunSetup returns silently for a bare invocation when a config already exists", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     const existing = { version: 1, endpoint: REMOTE_ENDPOINT };
@@ -872,7 +872,7 @@ test("maybeFirstRunSetup returns silently for a bare invocation when a config al
   });
 });
 
-test("maybeFirstRunSetup completes the whole setup from scripted stdin and persists the selection", async () => {
+void test("maybeFirstRunSetup completes the whole setup from scripted stdin and persists the selection", async () => {
   const home = tempDir("diakosys-gate-");
   await withIsolatedEnvAsync(async () => {
     writeJson(path.join(home, ".config", "opencode", "opencode.json"), CURRENT_FORMAT_CONFIG());
@@ -924,7 +924,7 @@ test("maybeFirstRunSetup completes the whole setup from scripted stdin and persi
   });
 });
 
-test("numberPrompt re-asks on non-numeric and out-of-range input instead of aborting", async () => {
+void test("numberPrompt re-asks on non-numeric and out-of-range input instead of aborting", async () => {
   const input = new PassThrough();
   const output = new PassThrough();
   let out = "";
@@ -956,7 +956,7 @@ test("numberPrompt re-asks on non-numeric and out-of-range input instead of abor
   input.end();
 });
 
-test("numberPrompt aborts with a clear error when stdin closes without an answer", async () => {
+void test("numberPrompt aborts with a clear error when stdin closes without an answer", async () => {
   const input = new PassThrough();
   const output = new PassThrough();
   // The call registers the pending question synchronously; then signal EOF
@@ -1013,7 +1013,7 @@ async function runCli(args: string[], home: string, extraEnv: NodeJS.ProcessEnv 
   }
 }
 
-test("non-interactive `status` without any config completes instantly and silently (no prompt, no hang)", async () => {
+void test("non-interactive `status` without any config completes instantly and silently (no prompt, no hang)", async () => {
   const home = tempDir("diakosys-cli-run-");
   const r = await runCli(["status"], home);
   assert.equal(r.code, 0, `status must exit 0, stderr: ${r.stderr}`);
@@ -1021,7 +1021,7 @@ test("non-interactive `status` without any config completes instantly and silent
   assert.equal(fs.existsSync(diakosysConfigPath(home)), false, "no config is written without interaction");
 });
 
-test("non-interactive `doctor --mock` with a global opencode config present does not hang and exits cleanly", async () => {
+void test("non-interactive `doctor --mock` with a global opencode config present does not hang and exits cleanly", async () => {
   const home = tempDir("diakosys-cli-run-");
   writeJson(path.join(home, ".config", "opencode", "opencode.json"), CURRENT_FORMAT_CONFIG());
   const r = await runCli(["doctor", "--mock"], home);
@@ -1031,7 +1031,7 @@ test("non-interactive `doctor --mock` with a global opencode config present does
   assert.equal(fs.existsSync(diakosysConfigPath(home)), false);
 });
 
-test("`doctor --mock` with an existing diakosys config skips the first-run setup entirely", async () => {
+void test("`doctor --mock` with an existing diakosys config skips the first-run setup entirely", async () => {
   const home = tempDir("diakosys-cli-run-");
   writeJson(path.join(home, ".config", "opencode", "opencode.json"), CURRENT_FORMAT_CONFIG());
   const saved = {
@@ -1049,7 +1049,7 @@ test("`doctor --mock` with an existing diakosys config skips the first-run setup
   assert.deepEqual(JSON.parse(fs.readFileSync(diakosysConfigPath(home), "utf8")), saved, "the config is untouched");
 });
 
-test("non-interactive bare invocation (`npm start` equivalent) prints usage, exits 0 and writes no config", async () => {
+void test("non-interactive bare invocation (`npm start` equivalent) prints usage, exits 0 and writes no config", async () => {
   const home = tempDir("diakosys-cli-run-");
   const r = await runCli([], home);
   assert.equal(r.code, 0, `a bare non-TTY run must exit 0, stderr: ${r.stderr}`);
@@ -1171,7 +1171,7 @@ function clearHolder(): void {
 const findRequest = (requests: CapturedRequest[], pred: (r: CapturedRequest) => boolean): CapturedRequest | undefined =>
   requests.find(pred);
 
-test("v1: the configured agent reaches prompt_async when the caller passes none", async () => {
+void test("v1: the configured agent reaches prompt_async when the caller passes none", async () => {
   const stub = await startV1Stub();
   setHolder(stub.url);
   const adapter = new LiveOpenCodeAdapter({
@@ -1199,7 +1199,7 @@ test("v1: the configured agent reaches prompt_async when the caller passes none"
   }
 });
 
-test("v1: without a configured agent the prompt body carries no agent field (server default)", async () => {
+void test("v1: without a configured agent the prompt body carries no agent field (server default)", async () => {
   const stub = await startV1Stub();
   setHolder(stub.url);
   const adapter = new LiveOpenCodeAdapter({
@@ -1224,7 +1224,7 @@ test("v1: without a configured agent the prompt body carries no agent field (ser
   }
 });
 
-test("v1: an explicit per-call agent wins over the configured one", async () => {
+void test("v1: an explicit per-call agent wins over the configured one", async () => {
   const stub = await startV1Stub();
   setHolder(stub.url);
   const adapter = new LiveOpenCodeAdapter({
@@ -1293,7 +1293,7 @@ async function startV2SessionStub(): Promise<{ url: string; bodies: Record<strin
   };
 }
 
-test("v2: session.create carries the configured agent", async () => {
+void test("v2: session.create carries the configured agent", async () => {
   const stub = await startV2SessionStub();
   const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,
@@ -1315,7 +1315,7 @@ test("v2: session.create carries the configured agent", async () => {
   await stub.close();
 });
 
-test("v2: without an agent the session.create body is unchanged (no agent key at all)", async () => {
+void test("v2: without an agent the session.create body is unchanged (no agent key at all)", async () => {
   const stub = await startV2SessionStub();
   const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,
@@ -1334,7 +1334,7 @@ test("v2: without an agent the session.create body is unchanged (no agent key at
   await stub.close();
 });
 
-test("v2: an explicit create directory overrides the adapter location", async () => {
+void test("v2: an explicit create directory overrides the adapter location", async () => {
   const stub = await startV2SessionStub();
   const client = createV2Client({ url: stub.url, close() { /* no-op */ } }, {
     directory: PROJECT_DIR,

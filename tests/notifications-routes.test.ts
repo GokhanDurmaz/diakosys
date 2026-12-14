@@ -86,7 +86,7 @@ async function postJson(port: number, route: string, body: unknown): Promise<{ s
   return { status: response.status, body: await response.json() };
 }
 
-describe("Notification routes via the application entrypoint", () => {
+void describe("Notification routes via the application entrypoint", () => {
   let port: number;
   let child: ChildProcess;
 
@@ -104,7 +104,7 @@ describe("Notification routes via the application entrypoint", () => {
     if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
   });
 
-  it("registers GET /api/notifications on the process the frontend proxies to", async () => {
+  void it("registers GET /api/notifications on the process the frontend proxies to", async () => {
     const { status, body } = await getJson(port, "/api/notifications?limit=20");
 
     assert.strictEqual(status, 200, "the entrypoint answered 404 for the notification route");
@@ -118,7 +118,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.ok(Array.isArray(body.items));
   });
 
-  it("returns an explicit empty list when no events have been published", async () => {
+  void it("returns an explicit empty list when no events have been published", async () => {
     const { status, body } = await getJson(port, "/api/notifications?limit=20");
 
     assert.strictEqual(status, 200);
@@ -127,7 +127,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.deepStrictEqual(body.items, []);
   });
 
-  it("exposes events created through the API as unread notifications", async () => {
+  void it("exposes events created through the API as unread notifications", async () => {
     const created = await postJson(port, "/api/tasks", {
       title: "Entrypoint notification probe",
       description: "publishes a task.created event",
@@ -147,7 +147,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.strictEqual(item.unread, true);
   });
 
-  it("uses the default limit when none is given and honours an explicit one", async () => {
+  void it("uses the default limit when none is given and honours an explicit one", async () => {
     const withoutLimit = await getJson(port, "/api/notifications");
     assert.strictEqual(withoutLimit.status, 200);
     assert.strictEqual(withoutLimit.body.limit, 20);
@@ -158,7 +158,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.strictEqual(withLimit.body.items.length, 1);
   });
 
-  it("pages notifications without double counting or dropping records", async () => {
+  void it("pages notifications without double counting or dropping records", async () => {
     for (let i = 0; i < 3; i++) {
       await postJson(port, "/api/tasks", { title: `Notification paging probe ${i}` });
     }
@@ -184,7 +184,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.deepStrictEqual(beyond.body.items, []);
   });
 
-  it("rejects invalid pagination parameters", async () => {
+  void it("rejects invalid pagination parameters", async () => {
     const cases = [
       ["limit=abc", "limit must be an integer"],
       ["limit=0", "limit must be between 1 and 100"],
@@ -200,7 +200,7 @@ describe("Notification routes via the application entrypoint", () => {
     }
   });
 
-  it("marks every stored notification read and reports it on a fresh GET", async () => {
+  void it("marks every stored notification read and reports it on a fresh GET", async () => {
     const markRead = await postJson(port, "/api/notifications/mark-read", {});
     assert.strictEqual(markRead.status, 200);
     assert.ok(markRead.body.marked >= 1);
@@ -220,7 +220,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.strictEqual(again.body.marked, 0);
   });
 
-  it("keeps a notification published after mark-read unread", async () => {
+  void it("keeps a notification published after mark-read unread", async () => {
     const before = await getJson(port, "/api/notifications?limit=1");
     assert.strictEqual(before.body.unread, 0);
 
@@ -233,7 +233,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.strictEqual(after.body.items[0].readAt, null);
   });
 
-  it("keeps read state after the entrypoint is stopped and started again", async () => {
+  void it("keeps read state after the entrypoint is stopped and started again", async () => {
     await stopEntrypoint(child);
 
     const restartPort = await pickFreePort();
@@ -250,7 +250,7 @@ describe("Notification routes via the application entrypoint", () => {
     assert.strictEqual(unread[0].eventType, "task.created");
   });
 
-  it("does not lose read state when the SSE stream replays history", async () => {
+  void it("does not lose read state when the SSE stream replays history", async () => {
     // The SSE stream stays open, so only the first replayed chunk is read and
     // the connection is then aborted.
     const controller = new AbortController();

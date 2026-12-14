@@ -133,7 +133,7 @@ function openEventStream(port: number, live = true): {
   };
 }
 
-describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
+void describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
   let port: number;
   let child: ChildProcess;
 
@@ -151,7 +151,7 @@ describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
     if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
   });
 
-  it("publishes task.deleted on the live stream with the deleted task's data", async () => {
+  void it("publishes task.deleted on the live stream with the deleted task's data", async () => {
     const created = await postJson(port, "/api/tasks", {
       title: "Deletion event probe",
       description: "removed over the API while a client is connected",
@@ -184,7 +184,7 @@ describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
     }
   });
 
-  it("stores the deleted event so the notification panel can replay it", async () => {
+  void it("stores the deleted event so the notification panel can replay it", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Replay probe", state: "BACKLOG" });
     const taskId = created.body.id as string;
     assert.strictEqual(await deleteTask(port, taskId), 204);
@@ -195,7 +195,7 @@ describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
     assert.ok(deleted, "the task.deleted event is missing from the persisted event log");
   });
 
-  it("removes the task from the store", async () => {
+  void it("removes the task from the store", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Removed from store", state: "READY" });
     const taskId = created.body.id as string;
     assert.strictEqual(await deleteTask(port, taskId), 204);
@@ -204,7 +204,7 @@ describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
     assert.strictEqual(status, 404, "the deleted task is still readable");
   });
 
-  it("publishes nothing when the task does not exist", async () => {
+  void it("publishes nothing when the task does not exist", async () => {
     const stream = openEventStream(port);
     try {
       const status = await deleteTask(port, "task-that-does-not-exist");
@@ -220,7 +220,7 @@ describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
     }
   });
 
-  it("keeps the deletion event ordered after the creation event in replay", async () => {
+  void it("keeps the deletion event ordered after the creation event in replay", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Order probe", state: "DISCOVERED" });
     const taskId = created.body.id as string;
     assert.strictEqual(await deleteTask(port, taskId), 204);

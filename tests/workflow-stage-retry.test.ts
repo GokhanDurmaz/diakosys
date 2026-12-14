@@ -88,7 +88,7 @@ async function failExecutionAt(
   return execution.id;
 }
 
-test("retry: a failed stage is re-run from that stage and predecessors are preserved", async () => {
+void test("retry: a failed stage is re-run from that stage and predecessors are preserved", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -165,7 +165,7 @@ test("retry: a failed stage is re-run from that stage and predecessors are prese
   }
 });
 
-test("retry: a cancelled execution can be resumed from its failed stage", async () => {
+void test("retry: a cancelled execution can be resumed from its failed stage", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -194,7 +194,7 @@ test("retry: a cancelled execution can be resumed from its failed stage", async 
   }
 });
 
-test("retry: a stage whose predecessor did not succeed cannot be retried", async () => {
+void test("retry: a stage whose predecessor did not succeed cannot be retried", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -233,7 +233,7 @@ test("retry: a stage whose predecessor did not succeed cannot be retried", async
   }
 });
 
-test("retry: a live lease owned by another executor blocks the retry claim", async () => {
+void test("retry: a live lease owned by another executor blocks the retry claim", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [{ id: "st_l1", name: "LeaseOne", instructions: "only" }]);
@@ -266,7 +266,7 @@ test("retry: a live lease owned by another executor blocks the retry claim", asy
   }
 });
 
-test("retry: an expired foreign lease is claimable, a concurrent retry is not", async () => {
+void test("retry: an expired foreign lease is claimable, a concurrent retry is not", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -304,7 +304,7 @@ test("retry: an expired foreign lease is claimable, a concurrent retry is not", 
   }
 });
 
-test("retry: a retried stage that fails again leaves the execution failed and the lease free", async () => {
+void test("retry: a retried stage that fails again leaves the execution failed and the lease free", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [

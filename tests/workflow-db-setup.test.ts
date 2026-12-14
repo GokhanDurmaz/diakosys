@@ -18,7 +18,7 @@ import { createWorkflowsTable, createExecutionTables } from "../src/workflow.ts"
  * This test proves the repository's real initialization path plus correctly
  * parameterized SQL works end to end.
  */
-test("database setup: real migrations and workflow tables accept parameterized inserts", () => {
+void test("database setup: real migrations and workflow tables accept parameterized inserts", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-db-setup-"));
   const dbPath = path.join(dir, "setup.db");
   const db = openDatabase(dbPath);

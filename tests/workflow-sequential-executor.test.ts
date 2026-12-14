@@ -92,7 +92,7 @@ function taskRow(db: DatabaseSync, taskId: string) {
 
 // ——— single-stage success ————————————————————————————————————————————————
 
-test("sequential executor: single-stage success persists actual output", async () => {
+void test("sequential executor: single-stage success persists actual output", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -135,7 +135,7 @@ test("sequential executor: single-stage success persists actual output", async (
 
 // ——— two-stage sequential success and ordering ——————————————————————————
 
-test("sequential executor: two stages run in order and both outputs persist", async () => {
+void test("sequential executor: two stages run in order and both outputs persist", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -199,7 +199,7 @@ test("sequential executor: two stages run in order and both outputs persist", as
   }
 });
 
-test("sequential executor: stage 2 cannot start before stage 1 result is persisted", async () => {
+void test("sequential executor: stage 2 cannot start before stage 1 result is persisted", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -238,7 +238,7 @@ test("sequential executor: stage 2 cannot start before stage 1 result is persist
 
 // ——— failure semantics ———————————————————————————————————————————————————
 
-test("sequential executor: stage 1 failure prevents stage 2 and preserves the real error", async () => {
+void test("sequential executor: stage 1 failure prevents stage 2 and preserves the real error", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -284,7 +284,7 @@ test("sequential executor: stage 1 failure prevents stage 2 and preserves the re
 
 // ——— task identity ———————————————————————————————————————————————————————
 
-test("sequential executor: unrelated higher-priority READY task is never executed", async () => {
+void test("sequential executor: unrelated higher-priority READY task is never executed", async () => {
   const h = setup();
   try {
     // An unrelated READY task outranks the workflow task by priority.
@@ -326,7 +326,7 @@ test("sequential executor: unrelated higher-priority READY task is never execute
   }
 });
 
-test("task identity: a BACKLOG stage task is invisible to the queue-wide claimer", () => {
+void test("task identity: a BACKLOG stage task is invisible to the queue-wide claimer", () => {
   const h = setup();
   try {
     // Workflow stage tasks are inserted in BACKLOG so the queue-wide runner
@@ -360,7 +360,7 @@ test("task identity: a BACKLOG stage task is invisible to the queue-wide claimer
 
 // ——— duplicate execution ——————————————————————————————————————————————————
 
-test("sequential executor: completed execution cannot be resumed or re-executed", async () => {
+void test("sequential executor: completed execution cannot be resumed or re-executed", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -397,7 +397,7 @@ test("sequential executor: completed execution cannot be resumed or re-executed"
   }
 });
 
-test("sequential executor: direct duplicate stage execution is rejected", async () => {
+void test("sequential executor: direct duplicate stage execution is rejected", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -426,7 +426,7 @@ test("sequential executor: direct duplicate stage execution is rejected", async 
 
 // ——— concurrency —————————————————————————————————————————————————————————
 
-test("sequential executor: competing executors cannot both run the same execution", async () => {
+void test("sequential executor: competing executors cannot both run the same execution", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -471,7 +471,7 @@ test("sequential executor: competing executors cannot both run the same executio
 
 // ——— terminal states —————————————————————————————————————————————————————
 
-test("sequential executor: failed and cancelled executions cannot resume", async () => {
+void test("sequential executor: failed and cancelled executions cannot resume", async () => {
   const h = setup();
   try {
     const failedWorkflow = makeWorkflow(h.db, {
@@ -516,7 +516,7 @@ test("sequential executor: failed and cancelled executions cannot resume", async
   }
 });
 
-test("terminal state: a concurrent cancellation is never overwritten by completion", async () => {
+void test("terminal state: a concurrent cancellation is never overwritten by completion", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -584,7 +584,7 @@ test("terminal state: a concurrent cancellation is never overwritten by completi
 
 // ——— recovery ————————————————————————————————————————————————————————————
 
-test("recovery: a stage left running is marked interrupted, never retried blindly", async () => {
+void test("recovery: a stage left running is marked interrupted, never retried blindly", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -624,7 +624,7 @@ test("recovery: a stage left running is marked interrupted, never retried blindl
   }
 });
 
-test("recovery: execution resumes from the next stage between completed stages", async () => {
+void test("recovery: execution resumes from the next stage between completed stages", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -666,7 +666,7 @@ test("recovery: execution resumes from the next stage between completed stages",
   }
 });
 
-test("recovery: crash after the last stage completes finishes the execution safely", async () => {
+void test("recovery: crash after the last stage completes finishes the execution safely", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -705,7 +705,7 @@ test("recovery: crash after the last stage completes finishes the execution safe
 
 // ——— lifecycle events —————————————————————————————————————————————————————
 
-test("lifecycle events agree with persisted success state", async () => {
+void test("lifecycle events agree with persisted success state", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -743,7 +743,7 @@ test("lifecycle events agree with persisted success state", async () => {
   }
 });
 
-test("lifecycle events agree with persisted failure state", async () => {
+void test("lifecycle events agree with persisted failure state", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -781,7 +781,7 @@ test("lifecycle events agree with persisted failure state", async () => {
 
 // ——— schema compatibility ————————————————————————————————————————————————
 
-test("schema: legacy execution tables are upgraded in place without losing rows", () => {
+void test("schema: legacy execution tables are upgraded in place without losing rows", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-wf-legacy-"));
   const db = openDatabase(path.join(dir, "workflow.db"));
   try {
@@ -852,7 +852,7 @@ test("schema: legacy execution tables are upgraded in place without losing rows"
 
 // ——— agent forwarding ——————————————————————————————————————————————————————
 
-test("agent forwarding: selected stage agent reaches adapter prompt", async () => {
+void test("agent forwarding: selected stage agent reaches adapter prompt", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -876,7 +876,7 @@ test("agent forwarding: selected stage agent reaches adapter prompt", async () =
   }
 });
 
-test("agent forwarding: invalid agent assignment fails safely", async () => {
+void test("agent forwarding: invalid agent assignment fails safely", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -899,7 +899,7 @@ test("agent forwarding: invalid agent assignment fails safely", async () => {
   }
 });
 
-test("agent forwarding: agent is recorded in execution metadata", async () => {
+void test("agent forwarding: agent is recorded in execution metadata", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -932,7 +932,7 @@ test("agent forwarding: agent is recorded in execution metadata", async () => {
 
 // ——— fresh session behavior ——————————————————————————————————————————————————————
 
-test("fresh session: workflow stages create new sessions per stage", async () => {
+void test("fresh session: workflow stages create new sessions per stage", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -957,7 +957,7 @@ test("fresh session: workflow stages create new sessions per stage", async () =>
   }
 });
 
-test("fresh session: consecutive stages with same agent get distinct sessions", async () => {
+void test("fresh session: consecutive stages with same agent get distinct sessions", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -983,7 +983,7 @@ test("fresh session: consecutive stages with same agent get distinct sessions", 
   }
 });
 
-test("fresh session: prompt uses the session created for that stage", async () => {
+void test("fresh session: prompt uses the session created for that stage", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -1016,7 +1016,7 @@ test("fresh session: prompt uses the session created for that stage", async () =
   }
 });
 
-test("fresh session: a stage session is scoped to the workflow project directory", async () => {
+void test("fresh session: a stage session is scoped to the workflow project directory", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -1041,7 +1041,7 @@ test("fresh session: a stage session is scoped to the workflow project directory
   }
 });
 
-test("fresh session: a workflow without a project directory falls back to the orchestrator directory", async () => {
+void test("fresh session: a workflow without a project directory falls back to the orchestrator directory", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -1061,7 +1061,7 @@ test("fresh session: a workflow without a project directory falls back to the or
   }
 });
 
-test("project directory isolation: two workflows never share a session directory", async () => {
+void test("project directory isolation: two workflows never share a session directory", async () => {
   const h = setup();
   try {
     const workflowA = makeWorkflow(h.db, {
@@ -1117,7 +1117,7 @@ test("project directory isolation: two workflows never share a session directory
 
 // ——— adapter readiness ————————————————————————————————————————————————————
 
-test("sequential executor: an unavailable adapter fails before any stage work", async () => {
+void test("sequential executor: an unavailable adapter fails before any stage work", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {

@@ -12,7 +12,7 @@ import {resolveConfig} from "../src/config.ts";
 const OXCODER_GGUF = "/Users/example/Desktop/llama.cpp/models/OxCoder-9B-Q8_0.gguf";
 
 
-test("automatic model discovery runs when no explicit model or saved config exists", async () => {
+void test("automatic model discovery runs when no explicit model or saved config exists", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const configPath = path.join(dir, ".config", "diakosys", "config.json");
   const opencodePath = path.join(dir, ".config", "opencode", "opencode.json");
@@ -68,7 +68,7 @@ test("automatic model discovery runs when no explicit model or saved config exis
   }
 });
 
-test("discovered model configuration is persisted to user config", async () => {
+void test("discovered model configuration is persisted to user config", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const configPath = path.join(dir, ".config", "diakosys", "config.json");
   const opencodePath = path.join(dir, ".config", "opencode", "opencode.json");

@@ -326,7 +326,7 @@ async function waitUntil(cond: () => boolean, timeoutMs: number): Promise<boolea
 
 // ——— behavioral tests ———
 
-test("probe succeeds against the stub, reports its url and reuses the server handle", async () => {
+void test("probe succeeds against the stub, reports its url and reuses the server handle", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -348,7 +348,7 @@ test("probe succeeds against the stub, reports its url and reuses the server han
   }
 });
 
-test("probe fails loudly when the /agent endpoint returns an HTTP error", async () => {
+void test("probe fails loudly when the /agent endpoint returns an HTTP error", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", agentsStatus: 500 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -360,7 +360,7 @@ test("probe fails loudly when the /agent endpoint returns an HTTP error", async 
   }
 });
 
-test("isReady: true when the probe succeeds, false (never throws) when it fails", async () => {
+void test("isReady: true when the probe succeeds, false (never throws) when it fails", async () => {
   const okStub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(okStub.url);
   const okAdapter = makeAdapter();
@@ -385,7 +385,7 @@ test("isReady: true when the probe succeeds, false (never throws) when it fails"
   }
 });
 
-test("start: concurrent readiness checks share one server spawn", async () => {
+void test("start: concurrent readiness checks share one server spawn", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -403,7 +403,7 @@ test("start: concurrent readiness checks share one server spawn", async () => {
   }
 });
 
-test("prompt: session create, promptAsync request shape, SSE idle, final assistant message", async () => {
+void test("prompt: session create, promptAsync request shape, SSE idle, final assistant message", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -457,7 +457,7 @@ test("prompt: session create, promptAsync request shape, SSE idle, final assista
   }
 });
 
-test("prompt: session create failure rejects and never sends a prompt", async () => {
+void test("prompt: session create failure rejects and never sends a prompt", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", createStatus: 500 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -474,7 +474,7 @@ test("prompt: session create failure rejects and never sends a prompt", async ()
   }
 });
 
-test("prompt: promptAsync HTTP error rejects with the session id in the message", async () => {
+void test("prompt: promptAsync HTTP error rejects with the session id in the message", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", promptStatus: 500 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -490,7 +490,7 @@ test("prompt: promptAsync HTTP error rejects with the session id in the message"
   }
 });
 
-test("prompt: a session.error SSE event fails the prompt and no messages are read", async () => {
+void test("prompt: a session.error SSE event fails the prompt and no messages are read", async () => {
   const stub = await startStub({ sseMode: "error-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -506,7 +506,7 @@ test("prompt: a session.error SSE event fails the prompt and no messages are rea
   }
 });
 
-test("prompt: an SSE stream that ends without session.idle fails with a no-terminal-event error", async () => {
+void test("prompt: an SSE stream that ends without session.idle fails with a no-terminal-event error", async () => {
   const stub = await startStub({ sseMode: "end-without-idle", sseEndAfterMs: 300 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -528,7 +528,7 @@ test("prompt: an SSE stream that ends without session.idle fails with a no-termi
   }
 });
 
-test("abort: posts to /session/{id}/abort, supports explicit ids, ignores HTTP errors", async () => {
+void test("abort: posts to /session/{id}/abort, supports explicit ids, ignores HTTP errors", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", abortStatus: 500 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -548,7 +548,7 @@ test("abort: posts to /session/{id}/abort, supports explicit ids, ignores HTTP e
   }
 });
 
-test("abort: no request without a session, and close() resets the active session", async () => {
+void test("abort: no request without a session, and close() resets the active session", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -569,7 +569,7 @@ test("abort: no request without a session, and close() resets the active session
   }
 });
 
-test("abort while a prompt is in flight names the in-flight session; the result still resolves", async () => {
+void test("abort while a prompt is in flight names the in-flight session; the result still resolves", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", promptDelayMs: 250 });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -594,7 +594,7 @@ test("abort while a prompt is in flight names the in-flight session; the result 
   }
 });
 
-test("messages: a failed read is retried (1s interval) and the retry succeeds", async () => {
+void test("messages: a failed read is retried (1s interval) and the retry succeeds", async () => {
   const stub = await startStub({
     sseMode: "idle-after-prompt",
     messagesResponses: [{ status: 500 }],
@@ -612,7 +612,7 @@ test("messages: a failed read is retried (1s interval) and the retry succeeds", 
   }
 });
 
-test("close: releases the server handle once and a later call re-acquires a new one", async () => {
+void test("close: releases the server handle once and a later call re-acquires a new one", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt" });
   setHolder(stub.url);
   const adapter = makeAdapter();
@@ -630,7 +630,7 @@ test("close: releases the server handle once and a later call re-acquires a new 
   }
 });
 
-test(
+void test(
   "endpoint override: injected into the provider options.baseURL of the server config " +
     "through the user's global opencode config",
   async () => {
@@ -693,7 +693,7 @@ test(
   },
 );
 
-test(
+void test(
   "endpoint override: fails loudly when no parsable provider block exists",
   async () => {
     // Intended contract: with an endpoint override and no parsable provider block
@@ -723,7 +723,7 @@ test(
   },
 );
 
-test(
+void test(
   "configOverrides are shallow-merged over the endpoint-patched global config",
   async () => {
     // Intended contract: configOverrides replaces a whole top-level key of the
@@ -841,7 +841,7 @@ function doctorHome(dir: string): string {
   return home;
 }
 
-test(
+void test(
   "doctor: opencode probe is ok through the stub and the configured endpoint reaches server options",
   async () => {
     const stub = await startStub({ sseMode: "idle-after-prompt" });
@@ -871,7 +871,7 @@ test(
   },
 );
 
-test("doctor: a failing opencode probe marks the check failed and exits 1", async () => {
+void test("doctor: a failing opencode probe marks the check failed and exits 1", async () => {
   const stub = await startStub({ sseMode: "idle-after-prompt", agentsStatus: 500 });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-live-cli-"));
   try {
@@ -914,7 +914,7 @@ async function runDiscover(
   }
 }
 
-test(
+void test(
   "discover spawns its server read-only (DISCOVERY_SERVER_CONFIG) while the endpoint patch survives",
   async () => {
     // One valid proposal so the area completes with a clean ok line; the

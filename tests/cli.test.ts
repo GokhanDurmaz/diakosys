@@ -102,7 +102,7 @@ function seedFailedTask(db: DatabaseSync, title: string, attempts: number, meta:
   return task.id;
 }
 
-test("global CLI help exits cleanly and never creates the database", async () => {
+void test("global CLI help exits cleanly and never creates the database", async () => {
   const { dbPath, home } = tempTarget();
   const cases: { args: string[]; code: number; stderr?: RegExp }[] = [
     { args: [], code: 0 },
@@ -126,7 +126,7 @@ test("global CLI help exits cleanly and never creates the database", async () =>
   }
 });
 
-test("mock CLI cycle completes a discovered task end-to-end (success path)", async () => {
+void test("mock CLI cycle completes a discovered task end-to-end (success path)", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -150,7 +150,7 @@ test("mock CLI cycle completes a discovered task end-to-end (success path)", asy
   assert.equal(fs.existsSync(path.join(home, "Cache", "diakosys-orchestrator", "discovery-runs", "runs.json")), true);
 });
 
-test("mock CLI verification failure marks the task FAILED and exits 1", async () => {
+void test("mock CLI verification failure marks the task FAILED and exits 1", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock", "--mock-fail"], dbPath, home);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -169,7 +169,7 @@ test("mock CLI verification failure marks the task FAILED and exits 1", async ()
   }
 });
 
-test("cycle rejects a non-numeric --max-executions and exits 1", async () => {
+void test("cycle rejects a non-numeric --max-executions and exits 1", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock", "--max-executions", "abc"], dbPath, home);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -180,7 +180,7 @@ test("cycle rejects a non-numeric --max-executions and exits 1", async () => {
   assert.equal(fs.existsSync(runsJsonPath(home)), false);
 });
 
-test("cycle rejects a non-numeric --max-rounds and exits 1", async () => {
+void test("cycle rejects a non-numeric --max-rounds and exits 1", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock", "--max-rounds", "abc"], dbPath, home);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -190,7 +190,7 @@ test("cycle rejects a non-numeric --max-rounds and exits 1", async () => {
   assert.equal(fs.existsSync(runsJsonPath(home)), false);
 });
 
-test("cycle rejects a missing numeric value and exits 1", async () => {
+void test("cycle rejects a missing numeric value and exits 1", async () => {
   const { dbPath, home } = tempTarget();
   for (const flag of ["--max-executions", "--max-rounds"]) {
     const r = await cli(["cycle", "--mock", flag], dbPath, home);
@@ -201,7 +201,7 @@ test("cycle rejects a missing numeric value and exits 1", async () => {
   }
 });
 
-test("cycle accepts the lower-bound boundary values 0 and 1", async () => {
+void test("cycle accepts the lower-bound boundary values 0 and 1", async () => {
   const { dbPath, home } = tempTarget();
   const zero = await cli(["cycle", "--mock", "--max-executions", "0"], dbPath, home);
   assert.equal(zero.code, 0, `stdout: ${zero.stdout}\nstderr: ${zero.stderr}`);
@@ -223,7 +223,7 @@ test("cycle accepts the lower-bound boundary values 0 and 1", async () => {
 // separate handle and releases it at the end, so no sleeps or races are
 // involved.
 
-test("cycle refuses to run when a foreign coordinator holds the instance lock", async () => {
+void test("cycle refuses to run when a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   let holder: DatabaseSync | undefined;
@@ -267,7 +267,7 @@ test("cycle refuses to run when a foreign coordinator holds the instance lock", 
   if (holder !== undefined) holder.close();
 });
 
-test("cycle refuses the lock even with --mock, --no-discovery and --max flags", async () => {
+void test("cycle refuses the lock even with --mock, --no-discovery and --max flags", async () => {
   const { dbPath, home } = tempTarget();
   let holder: DatabaseSync | undefined;
   const seed = readDb(dbPath);
@@ -287,7 +287,7 @@ test("cycle refuses the lock even with --mock, --no-discovery and --max flags", 
   if (holder !== undefined) holder.close();
 });
 
-test("task retry requeues a classified FAILED task without extra confirmation", async () => {
+void test("task retry requeues a classified FAILED task without extra confirmation", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -315,7 +315,7 @@ test("task retry requeues a classified FAILED task without extra confirmation", 
   }
 });
 
-test("task retry demands --confirm-unsafe for ambiguous failures and never bypasses the cap", async () => {
+void test("task retry demands --confirm-unsafe for ambiguous failures and never bypasses the cap", async () => {
   const { dbPath, home } = tempTarget();
   let ambiguous: string;
   let capped: string;
@@ -358,7 +358,7 @@ test("task retry demands --confirm-unsafe for ambiguous failures and never bypas
   }
 });
 
-test("orchestrator recover re-stamps expired leases, schedules retries and reports pending discovery runs", async () => {
+void test("orchestrator recover re-stamps expired leases, schedules retries and reports pending discovery runs", async () => {
   const { dbPath, home } = tempTarget();
   let interruptedId: string;
   const seed = readDb(dbPath);
@@ -447,7 +447,7 @@ test("orchestrator recover re-stamps expired leases, schedules retries and repor
   }
 });
 
-test("a foreign coordinator lock denies CLI write commands (disownership at the CLI boundary)", async () => {
+void test("a foreign coordinator lock denies CLI write commands (disownership at the CLI boundary)", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -485,7 +485,7 @@ test("a foreign coordinator lock denies CLI write commands (disownership at the 
 
 // ——— Stage 10.2.1: task CRUD and inspection commands (subprocess level) ———
 
-test("task add creates a DISCOVERED task and refuses a missing title", async () => {
+void test("task add creates a DISCOVERED task and refuses a missing title", async () => {
   const { dbPath, home } = tempTarget();
   const created = await cli(
     ["task", "add", "write the README", "--description", "why", "--priority", "2"],
@@ -513,7 +513,7 @@ test("task add creates a DISCOVERED task and refuses a missing title", async () 
   }
 });
 
-test("task add ignores the usage-documented --state flag (known discrepancy)", async () => {
+void test("task add ignores the usage-documented --state flag (known discrepancy)", async () => {
   // usage() advertises `task add <title> [--state <s>]` (src/cli.ts:139) but the
   // parser (src/cli.ts:196-204) only reads --description/--priority: --state is
   // silently ignored and the task is always seeded DISCOVERED. This test records
@@ -531,7 +531,7 @@ test("task add ignores the usage-documented --state flag (known discrepancy)", a
   }
 });
 
-test("task add --priority abc surfaces a raw SQLite error (characterization, not endorsement)", async () => {
+void test("task add --priority abc surfaces a raw SQLite error (characterization, not endorsement)", async () => {
   // src/cli.ts:200-201 coerces --priority with Number() and never validates it,
   // so a non-numeric value becomes NaN → NULL → the catch-all handler
   // (src/cli.ts:125-128) prints the raw constraint failure. This pins only the
@@ -549,7 +549,7 @@ test("task add --priority abc surfaces a raw SQLite error (characterization, not
   }
 });
 
-test("task list lists tasks, filters by --state, truncates err= and rejects unknown states", async () => {
+void test("task list lists tasks, filters by --state, truncates err= and rejects unknown states", async () => {
   const { dbPath, home } = tempTarget();
   let plain: string;
   let withErr: string;
@@ -585,14 +585,14 @@ test("task list lists tasks, filters by --state, truncates err= and rejects unkn
   assert.equal(bad.stderr, "unknown state: not-a-state\n");
 });
 
-test("task list shows (no tasks) on an empty database", async () => {
+void test("task list shows (no tasks) on an empty database", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["task", "list"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
   assert.match(r.stdout, /^database: .*tasks\.db\n\(no tasks\)\n$/);
 });
 
-test("tasks renders plan metadata columns and omits the database line when empty (known asymmetry)", async () => {
+void test("tasks renders plan metadata columns and omits the database line when empty (known asymmetry)", async () => {
   const { dbPath, home } = tempTarget();
   // Empty database: only "(no tasks)" and NO "database:" line. `task list` DOES
   // print the database line when empty (src/cli.ts:232-235 vs src/cli.ts:790-792).
@@ -628,7 +628,7 @@ test("tasks renders plan metadata columns and omits the database line when empty
   );
 });
 
-test("task show prints the task JSON and event history; a missing id fails with exit 1", async () => {
+void test("task show prints the task JSON and event history; a missing id fails with exit 1", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -665,7 +665,7 @@ test("task show prints the task JSON and event history; a missing id fails with 
   assert.equal(noArg.stderr, "task show requires a task id\n");
 });
 
-test("status reports the database path and zero counts on an empty database", async () => {
+void test("status reports the database path and zero counts on an empty database", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["status"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -676,7 +676,7 @@ test("status reports the database path and zero counts on an empty database", as
   }
 });
 
-test("task CRUD round-trip: add → list → tasks → show → status on one isolated database", async () => {
+void test("task CRUD round-trip: add → list → tasks → show → status on one isolated database", async () => {
   const { dbPath, home } = tempTarget();
 
   const added = await cli(
@@ -750,7 +750,7 @@ function seedVerifyingTask(db: DatabaseSync, title: string): string {
   return id;
 }
 
-test("task verify --pass completes a leaseless VERIFYING task as DONE", async () => {
+void test("task verify --pass completes a leaseless VERIFYING task as DONE", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -782,7 +782,7 @@ test("task verify --pass completes a leaseless VERIFYING task as DONE", async ()
   }
 });
 
-test("task verify --fail --note records the note and marks the task FAILED", async () => {
+void test("task verify --fail --note records the note and marks the task FAILED", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -814,7 +814,7 @@ test("task verify --fail --note records the note and marks the task FAILED", asy
   }
 });
 
-test("task verify refuses verification from DISCOVERED with an exact transition error", async () => {
+void test("task verify refuses verification from DISCOVERED with an exact transition error", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -844,7 +844,7 @@ test("task verify refuses verification from DISCOVERED with an exact transition 
   }
 });
 
-test("task verify refuses an actively leased task and changes nothing", async () => {
+void test("task verify refuses an actively leased task and changes nothing", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -877,7 +877,7 @@ test("task verify refuses an actively leased task and changes nothing", async ()
   }
 });
 
-test("task verify validates its arguments exactly", async () => {
+void test("task verify validates its arguments exactly", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -921,7 +921,7 @@ test("task verify validates its arguments exactly", async () => {
 // marks the task FAILED and exits 1"). The exit-code characterization below
 // therefore pins the observable half of the gap and documents the source.
 
-test("run --mock executes a READY task to VERIFYING and keeps the lease held", async () => {
+void test("run --mock executes a READY task to VERIFYING and keeps the lease held", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -959,7 +959,7 @@ test("run --mock executes a READY task to VERIFYING and keeps the lease held", a
   }
 });
 
-test("run --mock executes up to --max tasks then reports an empty queue", async () => {
+void test("run --mock executes up to --max tasks then reports an empty queue", async () => {
   const { dbPath, home } = tempTarget();
   let first: string;
   let second: string;
@@ -993,7 +993,7 @@ test("run --mock executes up to --max tasks then reports an empty queue", async 
   }
 });
 
-test("run --mock prints queue empty on an empty database", async () => {
+void test("run --mock prints queue empty on an empty database", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["run", "--mock"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -1003,7 +1003,7 @@ test("run --mock prints queue empty on an empty database", async () => {
   assert.equal(fs.existsSync(dbPath), true);
 });
 
-test("run --max abc is a silent no-op while --max 0 executes one task (characterization)", async () => {
+void test("run --max abc is a silent no-op while --max 0 executes one task (characterization)", async () => {
   // src/cli.ts:527 clamps with Math.max(1, Number(arg)): a non-numeric value
   // becomes NaN and `i < NaN` never runs — run exits 0 WITHOUT output and
   // without touching the queue. A --max of 0 clamps up to 1 and executes.
@@ -1045,7 +1045,7 @@ test("run --max abc is a silent no-op while --max 0 executes one task (character
   }
 });
 
-test("run exits 1 when an execution fails (FAILED outcome sets the exit code)", async () => {
+void test("run exits 1 when an execution fails (FAILED outcome sets the exit code)", async () => {
   // Intended exit-code contract (Stage 10.3.2): runner.ts:8 defines exactly two
   // terminal execution outcomes — VERIFYING (success; verification pending, so
   // exit 0 is correct and asserted by the `run --mock executes a READY task…`
@@ -1335,7 +1335,7 @@ async function runStubbed(
 
 // ——— doctor ———
 
-test("doctor --mock passes every check, creates the database and ignores unknown flags", async () => {
+void test("doctor --mock passes every check, creates the database and ignores unknown flags", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["doctor", "--mock", "--bogus-flag"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -1356,7 +1356,7 @@ test("doctor --mock passes every check, creates the database and ignores unknown
   assert.equal(fs.existsSync(dbPath), true, "the db check opens and creates the database");
 });
 
-test("doctor fails fast on invalid configuration before touching the database", async () => {
+void test("doctor fails fast on invalid configuration before touching the database", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["doctor", "--mock"], dbPath, home, { DIAKOSYS_ORCHESTRATOR_PORT: "abc" });
   assert.equal(r.code, 1);
@@ -1365,7 +1365,7 @@ test("doctor fails fast on invalid configuration before touching the database", 
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on config failure");
 });
 
-test("doctor reports the database check as failed and skips the queue probe", async () => {
+void test("doctor reports the database check as failed and skips the queue probe", async () => {
   // safe failure injection: the configured db path lies BELOW a regular file,
   // so openStore's mkdir of its parent fails with EEXIST (no chmod needed)
   const { dir, dbPath, home } = tempTarget();
@@ -1390,7 +1390,7 @@ test("doctor reports the database check as failed and skips the queue probe", as
 
 // ——— discover (SDK stub; no real adapter can start) ———
 
-test("discover --area bogus is rejected before any adapter or database is touched", async () => {
+void test("discover --area bogus is rejected before any adapter or database is touched", async () => {
   const { dbPath, home } = tempTarget();
   // plain spawn: area validation happens before liveAdapter() is built
   // (src/cli.ts:632-645) and before the database is opened
@@ -1408,7 +1408,7 @@ test("discover --area bogus is rejected before any adapter or database is touche
   assert.equal(fs.existsSync(runsJsonPath(home)), false, "no manifest may be written");
 });
 
-test("discover --dry-run prints proposals and persists nothing (no database, no manifest)", async () => {
+void test("discover --dry-run prints proposals and persists nothing (no database, no manifest)", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(DISCOVERY_STUB_REPLY);
   try {
@@ -1489,7 +1489,7 @@ class ThrowingCloseAdapter extends MockOpenCodeAdapter {
   }
 }
 
-test("discover --dry-run releases the coordinator lock it acquired", async () => {
+void test("discover --dry-run releases the coordinator lock it acquired", async () => {
   const { lockState, close } = await discoverWithMock(["--dry-run", "--area", "tests"], MOCK_DISCOVERY_REPLY);
   try {
     assert.equal(lockState(), "", "a dry run never reaches the persistence branch, which used to be the only place the lock was released");
@@ -1498,7 +1498,7 @@ test("discover --dry-run releases the coordinator lock it acquired", async () =>
   }
 });
 
-test("discover releases the coordinator lock on the persistence path", async () => {
+void test("discover releases the coordinator lock on the persistence path", async () => {
   const { lockState, close } = await discoverWithMock(["--area", "tests"], MOCK_DISCOVERY_REPLY);
   try {
     assert.equal(lockState(), "", "the persistence path must release the coordinator lock");
@@ -1507,7 +1507,7 @@ test("discover releases the coordinator lock on the persistence path", async () 
   }
 });
 
-test("discover releases the coordinator lock when discovery throws", async () => {
+void test("discover releases the coordinator lock when discovery throws", async () => {
   const { dbPath, close, env } = await discoverWithMock(["--area", "tests"], MOCK_DISCOVERY_REPLY);
   const savedEnv: NodeJS.ProcessEnv = { DIAKOSYS_ORCHESTRATOR_DB: process.env.DIAKOSYS_ORCHESTRATOR_DB, DIAKOSYS_ORCHESTRATOR_MODEL: process.env.DIAKOSYS_ORCHESTRATOR_MODEL };
   try {
@@ -1538,7 +1538,7 @@ test("discover releases the coordinator lock when discovery throws", async () =>
   }
 });
 
-test("discover skips lock release but still closes the database when it cannot be opened", async () => {
+void test("discover skips lock release but still closes the database when it cannot be opened", async () => {
   const { dir, home } = tempTarget();
   const badDb = path.join(dir, "notadir", "tasks.db");
   fs.writeFileSync(path.join(dir, "notadir"), "regular file, not a directory");
@@ -1564,7 +1564,7 @@ test("discover skips lock release but still closes the database when it cannot b
   }
 });
 
-test("restoring an absent DIAKOSYS_ORCHESTRATOR_DB leaves it absent, not the string \"undefined\"", () => {
+void test("restoring an absent DIAKOSYS_ORCHESTRATOR_DB leaves it absent, not the string \"undefined\"", () => {
   const wasAbsent = process.env.DIAKOSYS_ORCHESTRATOR_DB === undefined;
   assert.ok(wasAbsent, "the test runs with the variable originally absent");
   const savedEnv: NodeJS.ProcessEnv = { DIAKOSYS_ORCHESTRATOR_DB: process.env.DIAKOSYS_ORCHESTRATOR_DB };
@@ -1575,7 +1575,7 @@ test("restoring an absent DIAKOSYS_ORCHESTRATOR_DB leaves it absent, not the str
   if (wasAbsent) delete process.env.DIAKOSYS_ORCHESTRATOR_DB;
 });
 
-test("discover persists the proposal as a DISCOVERED task plus a completed run row and manifest", async () => {
+void test("discover persists the proposal as a DISCOVERED task plus a completed run row and manifest", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(DISCOVERY_STUB_REPLY);
   try {
@@ -1633,7 +1633,7 @@ test("discover persists the proposal as a DISCOVERED task plus a completed run r
   }
 });
 
-test("discover stores an empty discovery result without creating tasks", async () => {
+void test("discover stores an empty discovery result without creating tasks", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub("[]");
   try {
@@ -1666,7 +1666,7 @@ test("discover stores an empty discovery result without creating tasks", async (
   }
 });
 
-test("discover --dry-run also exits 1 when an area fails (same contract as the persistence path)", async () => {
+void test("discover --dry-run also exits 1 when an area fails (same contract as the persistence path)", async () => {
   // A dry run that fails every area used to print `area tests: ERROR — …`
   // and still exit 0 — observed live when the reliability area hit the 420s
   // model prompt timeout. The dry-run branch must set the same exit code the
@@ -1684,7 +1684,7 @@ test("discover --dry-run also exits 1 when an area fails (same contract as the p
   }
 });
 
-test("discover exits 1 when a discovery area fails, with the area error on stdout and empty stderr", async () => {
+void test("discover exits 1 when a discovery area fails, with the area error on stdout and empty stderr", async () => {
   // Area errors are printed as `area <key>: ERROR — …` and folded into the run
   // row's error field (src/cli.ts:672-718), but discover() previously never set
   // process.exitCode for them — a fully failed discovery run exited 0. Now at
@@ -1746,7 +1746,7 @@ function snippet(title: string, evidenceFile: string): string {
   return `${text.length > 160 ? `${text.slice(0, 157)}...` : text} — evidence file does not exist in repo: ${evidenceFile}`;
 }
 
-test("discover lists every rejected proposal on stdout and stores the rejections in the run row (all-rejected case)", async () => {
+void test("discover lists every rejected proposal on stdout and stores the rejections in the run row (all-rejected case)", async () => {
   // The adapter delivered well-formed JSON for every area, so the area
   // status stays "ok" and the rejection-only run is not an "area failure":
   // the current contract exits 0 and reports the rejections on stdout. That
@@ -1802,7 +1802,7 @@ test("discover lists every rejected proposal on stdout and stores the rejections
   }
 });
 
-test("discover keeps accepted proposals when the adapter also returns rejected ones (mixed case)", async () => {
+void test("discover keeps accepted proposals when the adapter also returns rejected ones (mixed case)", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(JSON.stringify([
     JSON.parse(DISCOVERY_STUB_REPLY)[0],
@@ -1882,7 +1882,7 @@ function groundingRejectedProposal(title: string): unknown {
   };
 }
 
-test("discover --dry-run --area quality prints the post-audit rejection (no lifecycle)", async () => {
+void test("discover --dry-run --area quality prints the post-audit rejection (no lifecycle)", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([groundingRejectedProposal("Claim the lease before it expires")]),
@@ -1897,7 +1897,7 @@ test("discover --dry-run --area quality prints the post-audit rejection (no life
   }
 });
 
-test("discover --dry-run --area quality --lifecycle logs the audit-completed event with final counts", async () => {
+void test("discover --dry-run --area quality --lifecycle logs the audit-completed event with final counts", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([groundingRejectedProposal("Claim the lease before it expires")]),
@@ -1918,7 +1918,7 @@ test("discover --dry-run --area quality --lifecycle logs the audit-completed eve
   }
 });
 
-test("discover --dry-run --verbose exposes the same detailed lifecycle and stage events", async () => {
+void test("discover --dry-run --verbose exposes the same detailed lifecycle and stage events", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([groundingRejectedProposal("Claim the lease before it expires")]),
@@ -1939,7 +1939,7 @@ test("discover --dry-run --verbose exposes the same detailed lifecycle and stage
   }
 });
 
-test("discover --dry-run --area 'quality,tests' attributes the rejection to every area that reports it", async () => {
+void test("discover --dry-run --area 'quality,tests' attributes the rejection to every area that reports it", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([groundingRejectedProposal("Claim the lease before it expires")]),
@@ -1998,7 +1998,7 @@ function auditorRejectedProposal(title: string, evidenceFile: string): unknown {
 // `discover` in-process with a mock adapter — no real adapter, no model
 // calls — and assert the corrected manifest contents.
 
-test("discover re-persists the audited manifest with only VALID proposals", async () => {
+void test("discover re-persists the audited manifest with only VALID proposals", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
@@ -2023,7 +2023,7 @@ test("discover re-persists the audited manifest with only VALID proposals", asyn
   }
 });
 
-test("discover records the auditor's rejections in the manifest's existing rejected array", async () => {
+void test("discover records the auditor's rejections in the manifest's existing rejected array", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
@@ -2047,7 +2047,7 @@ test("discover records the auditor's rejections in the manifest's existing rejec
   }
 });
 
-test("discover reports persisted: true on the post-audit manifest write", async () => {
+void test("discover reports persisted: true on the post-audit manifest write", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
@@ -2074,7 +2074,7 @@ test("discover reports persisted: true on the post-audit manifest write", async 
   }
 });
 
-test("discover --dry-run still creates no manifest after the post-audit re-persist", async () => {
+void test("discover --dry-run still creates no manifest after the post-audit re-persist", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
     JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
@@ -2099,7 +2099,7 @@ test("discover --dry-run still creates no manifest after the post-audit re-persi
   }
 });
 
-test("discover reports persisted: false and leaves no manifest when the post-audit write fails", async () => {
+void test("discover reports persisted: false and leaves no manifest when the post-audit write fails", async () => {
   const { dbPath, home } = tempTarget();
   // Make the manifest directory unwritable: defaultCacheDir() is
   // $HOME/Cache/diakosys-orchestrator, so a regular file at $HOME/Cache makes
@@ -2134,7 +2134,7 @@ test("discover reports persisted: false and leaves no manifest when the post-aud
   }
 });
 
-test("discover persists successful areas' proposals when another area fails (partial success)", async () => {
+void test("discover persists successful areas' proposals when another area fails (partial success)", async () => {
   // Areas run sequentially and each consumes one session create (src/opencode.ts:200),
   // so failing session 1 fails the first requested area (architecture) while the
   // second (tests) still succeeds. The run must exit 1 (an area failed) even
@@ -2191,7 +2191,7 @@ test("discover persists successful areas' proposals when another area fails (par
 // intended contract (refuse up front, exit 1, empty stdout) and therefore fail
 // against the original implementation until src/cli.ts is fixed.
 
-test("discover refuses to run when a foreign coordinator holds the instance lock", async () => {
+void test("discover refuses to run when a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let holder: DatabaseSync | undefined;
   const seed = readDb(dbPath);
@@ -2235,7 +2235,7 @@ test("discover refuses to run when a foreign coordinator holds the instance lock
   if (holder !== undefined) holder.close();
 });
 
-test("discover --dry-run refuses to run when a foreign coordinator holds the instance lock", async () => {
+void test("discover --dry-run refuses to run when a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let holder: DatabaseSync | undefined;
   const seed = readDb(dbPath);
@@ -2272,7 +2272,7 @@ test("discover --dry-run refuses to run when a foreign coordinator holds the ins
 
 // ——— plan ———
 
-test("plan promotes a validated proposal to READY and records plan metadata", async () => {
+void test("plan promotes a validated proposal to READY and records plan metadata", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -2315,7 +2315,7 @@ test("plan promotes a validated proposal to READY and records plan metadata", as
   }
 });
 
-test("plan rejects unknown arguments before opening the database", async () => {
+void test("plan rejects unknown arguments before opening the database", async () => {
   const { dbPath, home } = tempTarget();
   // plan() validates its args before opening the database, so an unknown flag
   // is reported on stderr, exits 1, and never creates tasks.db or touches the
@@ -2327,7 +2327,7 @@ test("plan rejects unknown arguments before opening the database", async () => {
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on an invalid argument");
 });
 
-test("plan rejects an unknown flag in equals form", async () => {
+void test("plan rejects an unknown flag in equals form", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["plan", "--bogus=1"], dbPath, home);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -2336,7 +2336,7 @@ test("plan rejects an unknown flag in equals form", async () => {
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on an invalid argument");
 });
 
-test("plan rejects a flag with a missing value", async () => {
+void test("plan rejects a flag with a missing value", async () => {
   const { dbPath, home } = tempTarget();
   // No plan flag takes a value in the current contract (PLAN_VALUE_FLAGS is
   // empty), so a bare --flag is already rejected as unknown. The value-taking
@@ -2348,7 +2348,7 @@ test("plan rejects a flag with a missing value", async () => {
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on an invalid argument");
 });
 
-test("plan rejects a malformed numeric value", async () => {
+void test("plan rejects a malformed numeric value", async () => {
   const { dbPath, home } = tempTarget();
   // Same as above: the current contract declares no numeric plan flags, so a
   // bare --flag is rejected as unknown before any value check runs.
@@ -2359,7 +2359,7 @@ test("plan rejects a malformed numeric value", async () => {
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on an invalid argument");
 });
 
-test("plan with no arguments still works (valid existing combination)", async () => {
+void test("plan with no arguments still works (valid existing combination)", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -2390,7 +2390,7 @@ test("plan with no arguments still works (valid existing combination)", async ()
   }
 });
 
-test("plan invalid arguments leave the database and manifest unchanged", async () => {
+void test("plan invalid arguments leave the database and manifest unchanged", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -2432,22 +2432,22 @@ test("plan invalid arguments leave the database and manifest unchanged", async (
 // argv, its IIFE takes the harmless `command === undefined` branch and just
 // prints usage.
 
-test("validatePlanArgs returns no unknown arguments for an empty list", () => {
+void test("validatePlanArgs returns no unknown arguments for an empty list", () => {
   assert.deepEqual(validatePlanArgs([]), []);
   // positional (non-flag) words are never treated as unknown
   assert.deepEqual(validatePlanArgs(["plain", "positional"]), []);
 });
 
-test("validatePlanArgs rejects every unknown flag and keeps positional words", () => {
+void test("validatePlanArgs rejects every unknown flag and keeps positional words", () => {
   const unknown = validatePlanArgs(["--bogus", "positional-word"]);
   assert.deepEqual(unknown, ["--bogus"]);
 });
 
-test("validatePlanArgs rejects the equals form of an unknown flag", () => {
+void test("validatePlanArgs rejects the equals form of an unknown flag", () => {
   assert.deepEqual(validatePlanArgs(["--bogus=1"]), ["--bogus=1"]);
 });
 
-test("validatePlanArgs reports a clear stderr message and exit code 1", () => {
+void test("validatePlanArgs reports a clear stderr message and exit code 1", () => {
   // The validator returns the offending arguments; the caller (plan())
   // writes the stderr message and sets process.exitCode = 1.
   process.exitCode = 0;
@@ -2456,7 +2456,7 @@ test("validatePlanArgs reports a clear stderr message and exit code 1", () => {
   process.exitCode = 0;
 });
 
-test("plan skips DISCOVERED tasks without a proposal payload", async () => {
+void test("plan skips DISCOVERED tasks without a proposal payload", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -2490,7 +2490,7 @@ test("plan skips DISCOVERED tasks without a proposal payload", async () => {
   }
 });
 
-test("plan fails fast on invalid configuration before opening the database", async () => {
+void test("plan fails fast on invalid configuration before opening the database", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["plan"], dbPath, home, { DIAKOSYS_ORCHESTRATOR_PORT: "abc" });
   assert.equal(r.code, 1);
@@ -2499,7 +2499,7 @@ test("plan fails fast on invalid configuration before opening the database", asy
   assert.equal(fs.existsSync(dbPath), false, "the database is never created on config failure");
 });
 
-test("plan is refused while a foreign coordinator holds the instance lock", async () => {
+void test("plan is refused while a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   const seed = readDb(dbPath);
@@ -2535,7 +2535,7 @@ test("plan is refused while a foreign coordinator holds the instance lock", asyn
 // observable contract (refuse up front, exit 1, empty stdout, nothing mutated)
 // against that behavior.
 
-test("run refuses to execute while a foreign coordinator holds the instance lock", async () => {
+void test("run refuses to execute while a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   let holder: DatabaseSync | undefined;
@@ -2578,7 +2578,7 @@ test("run refuses to execute while a foreign coordinator holds the instance lock
   if (holder !== undefined) holder.close();
 });
 
-test("run --mock refuses while a foreign coordinator holds the instance lock", async () => {
+void test("run --mock refuses while a foreign coordinator holds the instance lock", async () => {
   const { dbPath, home } = tempTarget();
   let id: string;
   let holder: DatabaseSync | undefined;

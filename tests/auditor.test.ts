@@ -65,7 +65,7 @@ function makeProposalForFile(repo: string, file: string, symbol: string, observa
   });
 }
 
-test("a fully evidence-backed proposal is accepted with a VALID verdict", () => {
+void test("a fully evidence-backed proposal is accepted with a VALID verdict", () => {
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const { proposal } = makeProposalFixture(repo);
@@ -91,7 +91,7 @@ test("a fully evidence-backed proposal is accepted with a VALID verdict", () => 
   assert.equal(results.rejected.length, 0);
 });
 
-test("an unreadable evidence file is INVALID", () => {
+void test("an unreadable evidence file is INVALID", () => {
   const repo = tmpRepo();
   writeTree(repo, { "src/queue.ts": "export class Queue {}" });
   const proposal = makeProposalForFile(repo, "src/queue.ts", "Queue", "does not exist", "The queue grows without limit.");
@@ -104,7 +104,7 @@ test("an unreadable evidence file is INVALID", () => {
   assert.match(results.rejected[0]!.reason, /unreadable/);
 });
 
-test("a cited symbol that is not present is INVALID", () => {
+void test("a cited symbol that is not present is INVALID", () => {
   const repo = tmpRepo();
   writeTree(repo, { "src/queue.ts": "export class Queue {}" });
   const proposal = makeProposalForFile(repo, "src/queue.ts", "Backpressure", "the class has a cap", "The queue grows without limit.");
@@ -114,7 +114,7 @@ test("a cited symbol that is not present is INVALID", () => {
   assert.equal(results.rejected[0]!.reason, `evidence symbol "${"Backpressure"}" does not appear in src/queue.ts`);
 });
 
-test("an observation not grounded in its cited file is INVALID", () => {
+void test("an observation not grounded in its cited file is INVALID", () => {
   const repo = tmpRepo();
   writeTree(repo, { "src/queue.ts": "export class Queue { enqueue(item) {} }" });
   const proposal = makeProposalForFile(
@@ -130,7 +130,7 @@ test("an observation not grounded in its cited file is INVALID", () => {
   assert.equal(results.rejected[0]!.reason, "observation in src/queue.ts is not supported by the file's contents");
 });
 
-test("a claim whose behaviour terms are absent from the cited source is INVALID", () => {
+void test("a claim whose behaviour terms are absent from the cited source is INVALID", () => {
   const repo = tmpRepo();
   writeTree(repo, { "src/queue.ts": "export class Queue { enqueue(item) { this.items.push(item); } }" });
   const proposal = makeProposalForFile(
@@ -146,7 +146,7 @@ test("a claim whose behaviour terms are absent from the cited source is INVALID"
   assert.equal(results.rejected[0]!.reason, "observation in src/queue.ts is not supported by the file's contents");
 });
 
-test("a tests-area claim already covered by an existing test is INVALID", () => {
+void test("a tests-area claim already covered by an existing test is INVALID", () => {
   const repo = tmpRepo();
   writeTree(repo, {
     "src/queue.ts":
@@ -177,7 +177,7 @@ test("a tests-area claim already covered by an existing test is INVALID", () => 
   assert.match(results.rejected[0]!.reason, /already covered/);
 });
 
-test("a proposal that duplicates an earlier claim in the same run is PARTIALLY_VALID and rejected", () => {
+void test("a proposal that duplicates an earlier claim in the same run is PARTIALLY_VALID and rejected", () => {
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const first = makeProposalFixture(repo).proposal;
@@ -194,7 +194,7 @@ test("a proposal that duplicates an earlier claim in the same run is PARTIALLY_V
   assert.match(results.rejected[0]!.reason, /duplicates an earlier proposal in this run/);
 });
 
-test("rejection area is derived from the evidence file path, not from the proposal", () => {
+void test("rejection area is derived from the evidence file path, not from the proposal", () => {
   const repo = tmpRepo();
   writeTree(repo, {});
 
@@ -211,7 +211,7 @@ test("rejection area is derived from the evidence file path, not from the propos
   assert.deepEqual(areas, ["architecture", "repository", "tests"]);
 });
 
-test("rejected entries carry the RejectedProposal shape", () => {
+void test("rejected entries carry the RejectedProposal shape", () => {
   const repo = tmpRepo();
   const { proposal } = makeProposalFixture(repo);
   writeTree(repo, makeProposalFixture(repo).files);
@@ -228,7 +228,7 @@ test("rejected entries carry the RejectedProposal shape", () => {
   assert.notEqual(results.rejected[0]!.raw, undefined);
 });
 
-test("original proposal data is preserved verbatim for accepted proposals", () => {
+void test("original proposal data is preserved verbatim for accepted proposals", () => {
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const { proposal } = makeProposalFixture(repo);
@@ -240,7 +240,7 @@ test("original proposal data is preserved verbatim for accepted proposals", () =
   assert.deepEqual(results.proposals[0]!, original);
 });
 
-test("the same input produces the same output (deterministic, no model)", () => {
+void test("the same input produces the same output (deterministic, no model)", () => {
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const { proposal } = makeProposalFixture(repo);
@@ -251,7 +251,7 @@ test("the same input produces the same output (deterministic, no model)", () => 
   assert.deepEqual(first, second);
 });
 
-test("the whole deduplicated run is audited exactly once, not per area", () => {
+void test("the whole deduplicated run is audited exactly once, not per area", () => {
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const { proposal } = makeProposalFixture(repo);
@@ -270,7 +270,7 @@ test("the whole deduplicated run is audited exactly once, not per area", () => {
   assert.deepEqual(results.proposals.map((p) => p.title).sort(), [unrelated.title, proposal.title]);
 });
 
-test("coverage is found in tests the proposal never cited", () => {
+void test("coverage is found in tests the proposal never cited", () => {
   const repo = tmpRepo();
   writeTree(repo, {
     "src/queue.ts":
@@ -304,7 +304,7 @@ test("coverage is found in tests the proposal never cited", () => {
   assert.match(results.rejected[0]!.reason, /already covered/);
 });
 
-test("a proposal with no evidence is accepted as VALID (nothing to audit)", () => {
+void test("a proposal with no evidence is accepted as VALID (nothing to audit)", () => {
   const repo = tmpRepo();
   const proposal = makeProposal({
     title: "Ungrounded proposal",
@@ -366,7 +366,7 @@ const coveredClaimFiles: Record<string, string> = {
     "// the Queue class has an enqueue method that pushes items without a limit",
 };
 
-test("a single incidental term in a project test file does not reject a tests-area proposal", () => {
+void test("a single incidental term in a project test file does not reject a tests-area proposal", () => {
   const repo = tmpRepo();
   writeTree(repo, {
     "src/queue.ts":
@@ -392,7 +392,7 @@ test("a single incidental term in a project test file does not reject a tests-ar
   assert.equal(results.rejected.length, 0);
 });
 
-test("genuine coverage in one project test file still rejects the proposal, naming the matched terms", () => {
+void test("genuine coverage in one project test file still rejects the proposal, naming the matched terms", () => {
   const repo = tmpRepo();
   writeTree(repo, coveredClaimFiles);
 
@@ -409,7 +409,7 @@ test("genuine coverage in one project test file still rejects the proposal, nami
   assert.equal(results.rejected[0]!.reason, "already covered by an existing test (queue, without, limit)");
 });
 
-test("test files under dependency directories never provide coverage evidence", () => {
+void test("test files under dependency directories never provide coverage evidence", () => {
   const repo = tmpRepo();
   writeTree(repo, {
     "src/queue.ts":
@@ -436,7 +436,7 @@ test("test files under dependency directories never provide coverage evidence", 
   assert.equal(results.rejected.length, 0);
 });
 
-test("an unreadable directory under the repo does not crash the audit; coverage is still found", { skip: process.platform === "win32" ? "POSIX directory permissions only" : false }, () => {
+void test("an unreadable directory under the repo does not crash the audit; coverage is still found", { skip: process.platform === "win32" ? "POSIX directory permissions only" : false }, () => {
   const repo = tmpRepo();
   writeTree(repo, coveredClaimFiles);
   const lockedDir = path.join(repo, "locked-dir");

@@ -12,7 +12,7 @@ function tmpConfig(content: string): string {
   return file;
 }
 
-test("endpoint is injected into the provider options.baseURL", () => {
+void test("endpoint is injected into the provider options.baseURL", () => {
   const file = tmpConfig(
     JSON.stringify({
       model: "Qwen-Mimo/model.gguf",
@@ -37,20 +37,20 @@ test("endpoint is injected into the provider options.baseURL", () => {
   assert.equal(options.timeout, false, "provider request cap must be disabled for agentic runs");
 });
 
-test("returns undefined for missing or unparsable config", () => {
+void test("returns undefined for missing or unparsable config", () => {
   assert.equal(configWithEndpoint(path.join(os.tmpdir(), "does-not-exist.json"), "Qwen-Mimo", "http://x/v1"), undefined);
   const bad = tmpConfig("not json {");
   assert.equal(configWithEndpoint(bad, "Qwen-Mimo", "http://x/v1"), undefined);
 });
 
-test("returns undefined when the provider block is missing", () => {
+void test("returns undefined when the provider block is missing", () => {
   const file = tmpConfig(JSON.stringify({ provider: { Other: { options: {} } } }));
   assert.equal(configWithEndpoint(file, "Qwen-Mimo", "http://x/v1"), undefined);
   const empty = tmpConfig(JSON.stringify({}));
   assert.equal(configWithEndpoint(empty, "Qwen-Mimo", "http://x/v1"), undefined);
 });
 
-test("creates options object when provider block lacks one", () => {
+void test("creates options object when provider block lacks one", () => {
   const file = tmpConfig(JSON.stringify({ provider: { "Qwen-Mimo": { npm: "@ai-sdk/openai-compatible" } } }));
   const content = configWithEndpoint(file, "Qwen-Mimo", "http://localhost:9999/v1");
   assert.ok(content);
@@ -60,7 +60,7 @@ test("creates options object when provider block lacks one", () => {
   assert.equal(options.baseURL, "http://localhost:9999/v1");
 });
 
-test("endpoint is injected into the current providers.settings.baseURL format", () => {
+void test("endpoint is injected into the current providers.settings.baseURL format", () => {
   const file = tmpConfig(
     JSON.stringify({
       $schema: "https://opencode.ai/config.json",
@@ -83,7 +83,7 @@ test("endpoint is injected into the current providers.settings.baseURL format", 
   assert.equal(settings.timeout, false, "provider request cap must be disabled for agentic runs");
 });
 
-test("current format preserves unrelated fields and model definitions", () => {
+void test("current format preserves unrelated fields and model definitions", () => {
   const models = { "mimo-2.6-9b-q6": { id: "mimo-2.6-9b-q6", name: "MiMo", limit: { context: 131072 } } };
   const lsp = { typescript: { enabled: true } };
   const other = { settings: { baseURL: "http://elsewhere:1/v1" } };
@@ -108,7 +108,7 @@ test("current format preserves unrelated fields and model definitions", () => {
   assert.deepEqual(otherAfter, other, "other provider entries must survive untouched");
 });
 
-test("updates both blocks when the provider exists in both formats", () => {
+void test("updates both blocks when the provider exists in both formats", () => {
   const file = tmpConfig(
     JSON.stringify({
       provider: { "Qwen-Mimo": { options: { baseURL: "http://legacy:0/v1" } } },
@@ -125,7 +125,7 @@ test("updates both blocks when the provider exists in both formats", () => {
   assert.equal((current.settings as Record<string, unknown>).baseURL, "http://localhost:9999/v1");
 });
 
-test("creates settings object when current-format block lacks one", () => {
+void test("creates settings object when current-format block lacks one", () => {
   const file = tmpConfig(
     JSON.stringify({ providers: { "mimo-llama-m5": { name: "MiMo Llama M5", models: {} } } }),
   );
@@ -137,14 +137,14 @@ test("creates settings object when current-format block lacks one", () => {
   assert.equal(settings.baseURL, "http://localhost:9999/v1");
 });
 
-test("returns undefined when the named provider is absent from providers", () => {
+void test("returns undefined when the named provider is absent from providers", () => {
   const file = tmpConfig(JSON.stringify({ providers: { Other: { settings: { baseURL: "http://x/v1" } } } }));
   assert.equal(configWithEndpoint(file, "mimo-llama-m5", "http://x/v1"), undefined);
   const empty = tmpConfig(JSON.stringify({ providers: {} }));
   assert.equal(configWithEndpoint(empty, "mimo-llama-m5", "http://x/v1"), undefined);
 });
 
-test("returns undefined for malformed provider blocks in either format", () => {
+void test("returns undefined for malformed provider blocks in either format", () => {
   const legacyBad = tmpConfig(JSON.stringify({ provider: { "Qwen-Mimo": "not-an-object" } }));
   assert.equal(configWithEndpoint(legacyBad, "Qwen-Mimo", "http://x/v1"), undefined);
   const legacyArray = tmpConfig(JSON.stringify({ provider: { "Qwen-Mimo": ["nope"] } }));
@@ -167,7 +167,7 @@ test("returns undefined for malformed provider blocks in either format", () => {
   assert.equal(configWithEndpoint(mixed, "Qwen-Mimo", "http://x/v1"), undefined);
 });
 
-test("returns undefined for non-object top-level configs", () => {
+void test("returns undefined for non-object top-level configs", () => {
   const nullConfig = tmpConfig("null");
   assert.equal(configWithEndpoint(nullConfig, "Qwen-Mimo", "http://x/v1"), undefined);
   const stringConfig = tmpConfig('"just a string"');
@@ -176,7 +176,7 @@ test("returns undefined for non-object top-level configs", () => {
   assert.equal(configWithEndpoint(arrayConfig, "Qwen-Mimo", "http://x/v1"), undefined);
 });
 
-test("global config path follows the user home", () => {
+void test("global config path follows the user home", () => {
   assert.equal(
     globalOpencodeConfigPath("/home/u"),
     path.join("/home/u", ".config", "opencode", "opencode.json"),

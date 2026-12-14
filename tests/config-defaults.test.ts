@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
  * module is loaded. Keeping this in its own test file guarantees a fresh module
  * graph (the test runner isolates files in separate processes).
  */
-test("endpoint default is the local llama.cpp server when no config exists", async () => {
+void test("endpoint default is the local llama.cpp server when no config exists", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-config-default-"));
   const saved = {
     HOME: process.env.HOME,
