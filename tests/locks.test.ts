@@ -45,7 +45,7 @@ function grant(db: DatabaseSync, owner: string, ttlMs = TTL): void {
 
 function authority(db: DatabaseSync, owner: string, ttlMs = TTL): CoordinatorAuthority {
   const row = readLockRow(db);
-  if (row === undefined || row.owner !== owner) throw new Error(`lock not held by ${owner}`);
+  if (row?.owner !== owner) throw new Error(`lock not held by ${owner}`);
   return { owner, generation: row.generation, lockTtlMs: ttlMs };
 }
 

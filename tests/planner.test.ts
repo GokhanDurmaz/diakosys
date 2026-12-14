@@ -25,7 +25,7 @@ function coordinatorAuth(db: DatabaseSync): CoordinatorAuthority {
   const row = db.prepare("SELECT owner, generation FROM instance_locks WHERE id = 1").get() as
     | { owner: string; generation: number }
     | undefined;
-  if (row === undefined || row.owner !== owner) {
+  if (row?.owner !== owner) {
     db.prepare(
       "UPDATE instance_locks SET owner = ?, generation = generation + 1, expires_at = ? WHERE id = 1",
     ).run(owner, Date.now() + 600_000);

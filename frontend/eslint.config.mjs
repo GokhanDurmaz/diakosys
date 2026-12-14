@@ -56,7 +56,8 @@ export default tseslint.config(
       // Style, not correctness: `||` is deliberate where an empty string or a
       // zero is a legitimate fallback. Rewriting to `??` would change behaviour.
       '@typescript-eslint/prefer-nullish-coalescing': 'warn',
-      '@typescript-eslint/prefer-optional-chain': 'warn',
+      // Closed (issue #18 stage 3): no `a && a.b` chain is left in src/.
+      '@typescript-eslint/prefer-optional-chain': 'error',
       '@typescript-eslint/require-await': 'warn',
       // A leading underscore marks a deliberately unused parameter or binding.
       '@typescript-eslint/no-unused-vars': [

@@ -59,8 +59,7 @@ export function renewInstanceLock(db: DatabaseSync, authority: CoordinatorAuthor
 export function holdsInstanceLock(db: DatabaseSync, authority: CoordinatorAuthority): boolean {
   const row = readLockRow(db);
   return (
-    row !== undefined &&
-    row.owner === authority.owner &&
+    row?.owner === authority.owner &&
     row.generation === authority.generation &&
     row.expiresAt > now()
   );

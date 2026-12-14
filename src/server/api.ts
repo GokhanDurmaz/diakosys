@@ -1415,7 +1415,7 @@ export async function createApiServer(
     async (request: FastifyRequest<{ Params: { id: string; executionId: string } }>, reply) => {
       try {
         const execution = getExecution(db, request.params.executionId);
-        if (!execution || execution.workflowId !== request.params.id) {
+        if (execution?.workflowId !== request.params.id) {
           return reply.status(404).send({
             statusCode: 404,
             error: "Not Found",
@@ -1445,7 +1445,7 @@ export async function createApiServer(
     ) => {
       try {
         const execution = getExecution(db, request.params.executionId);
-        if (!execution || execution.workflowId !== request.params.id) {
+        if (execution?.workflowId !== request.params.id) {
           return reply.status(404).send({
             statusCode: 404,
             error: "Not Found",
@@ -1582,7 +1582,7 @@ export async function createApiServer(
     async (request: FastifyRequest<{ Params: { id: string; executionId: string } }>, reply) => {
       try {
         const execution = getExecution(db, request.params.executionId);
-        if (!execution || execution.workflowId !== request.params.id) {
+        if (execution?.workflowId !== request.params.id) {
           return reply.status(404).send({
             statusCode: 404,
             error: "Not Found",
@@ -1633,7 +1633,7 @@ export async function createApiServer(
     async (request: FastifyRequest<{ Params: { id: string; executionId: string; stageIndex: number } }>, reply) => {
       try {
         const execution = getExecution(db, request.params.executionId);
-        if (!execution || execution.workflowId !== request.params.id) {
+        if (execution?.workflowId !== request.params.id) {
           return reply.status(404).send({
             statusCode: 404,
             error: "Not Found",
@@ -1673,7 +1673,7 @@ export async function createApiServer(
         }
 
         const targetStage = stages.find((stage) => stage.stageIndex === targetStageIndex);
-        if (!targetStage || targetStage.status !== "failed") {
+        if (targetStage?.status !== "failed") {
           return reply.status(400).send({
             statusCode: 400,
             error: "Bad Request",
@@ -1694,7 +1694,7 @@ export async function createApiServer(
         // Validate that all preceding stages have completed successfully
         for (let i = 0; i < targetStageIndex; i++) {
           const prevStage = stages.find(s => s.stageIndex === i);
-          if (!prevStage || prevStage.status !== "success") {
+          if (prevStage?.status !== "success") {
             return reply.status(400).send({
               statusCode: 400,
               error: "Bad Request",
@@ -2194,7 +2194,7 @@ export async function createApiServer(
       );
     }
     // FIX: Close database when it IS open (was inverted before)
-    if (db && db.isOpen) {
+    if (db?.isOpen) {
       closeDatabase(db);
     }
     done();
