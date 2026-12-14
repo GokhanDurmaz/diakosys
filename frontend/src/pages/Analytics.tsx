@@ -427,7 +427,7 @@ export function AnalyticsPage() {
               <LoadingState label="execution metrics" />
             ) : executionsError ? (
               <ErrorState message={executionsError} onRetry={() => void load(range)} />
-            ) : executions && executions.totals.total === 0 ? (
+            ) : executions?.totals.total === 0 ? (
               <EmptyState label="No executions recorded in this range." />
             ) : executions ? (
               <>

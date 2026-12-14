@@ -301,7 +301,7 @@ export function Header({ onSidebarToggle }: HeaderProps) {
                 <p className="text-sm text-muted-foreground" data-testid="search-loading" role="status">
                   Searching…
                 </p>
-              ) : results && results.length === 0 ? (
+              ) : results?.length === 0 ? (
                 <p className="text-sm text-muted-foreground" data-testid="search-empty">
                   No tasks match “{query.trim()}”
                 </p>

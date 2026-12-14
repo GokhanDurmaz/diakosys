@@ -420,7 +420,7 @@ export function extractSourceEvidence(repoDir: string, area: DiscoveryArea, file
     const hits: number[] = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
-      if (keywordTable !== undefined && keywordTable.some((kw) => line.includes(kw))) hits.push(i);
+      if (keywordTable?.some((kw) => line.includes(kw))) hits.push(i);
       else if (keywordTable === undefined && line.trim() !== "") hits.push(i);
     }
     if (hits.length === 0) continue;
@@ -617,7 +617,7 @@ function walk(dir: string, repoDir: string, out: string[], skipped: { count: num
       } catch {
         stat = undefined; // broken symlink or vanished entry: skip, keep walking
       }
-      if (stat !== undefined && stat.isFile()) out.push(rel);
+      if (stat?.isFile()) out.push(rel);
       else skipped.count += 1;
     } else {
       skipped.count += 1;

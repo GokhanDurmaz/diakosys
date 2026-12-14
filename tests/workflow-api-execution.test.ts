@@ -1914,7 +1914,7 @@ void test(
 
       await waitUntil(() => {
         const row = readLockRow(db);
-        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+        return row?.owner === "" && row?.expiresAt === 0;
       }, "coordinator lock release after completion");
 
       const row = readLockRow(db);
@@ -1955,7 +1955,7 @@ void test(
 
       await waitUntil(() => {
         const row = readLockRow(db);
-        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+        return row?.owner === "" && row?.expiresAt === 0;
       }, "coordinator lock release after cancellation");
 
       // The cancelled execution must not leave the instance lock behind: a
@@ -1973,7 +1973,7 @@ void test(
 
       await waitUntil(() => {
         const row = readLockRow(db);
-        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+        return row?.owner === "" && row?.expiresAt === 0;
       }, "coordinator lock release after the second execution");
     } finally {
       closeDatabase(db);
@@ -2163,7 +2163,7 @@ void test(
 
       await waitUntil(() => {
         const row = readLockRow(db);
-        return row !== undefined && row.owner === "" && row.expiresAt === 0;
+        return row?.owner === "" && row?.expiresAt === 0;
       }, "coordinator lock release after the cancel/completion race");
     } finally {
       release();

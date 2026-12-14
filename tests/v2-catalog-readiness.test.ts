@@ -73,7 +73,7 @@ void test("v2 catalog: empty snapshots are retried until a stable catalog appear
   });
   const started = Date.now();
   const agents = await client.listAgents("/tmp/project");
-  assert.ok(agents !== undefined && agents.length === 1);
+  assert.ok(agents?.length === 1);
   assert.equal(agents?.[0]?.id, "build");
   assert.ok(calls.list >= 3, "should have polled after empty responses");
   assert.ok(Date.now() - firstNonEmptyAt >= FAST.settleMs, "should wait settle interval after first non-empty");
@@ -87,7 +87,7 @@ void test("v2 catalog: readiness requires consecutive identical snapshots", asyn
   });
   const started = Date.now();
   const agents = await client.listAgents("/tmp/project");
-  assert.ok(agents !== undefined && agents.length === 1);
+  assert.ok(agents?.length === 1);
   assert.equal(agents?.[0]?.id, "build");
   assert.ok(Date.now() - started >= FAST.settleMs, "should wait settle interval even when already ready");
   assert.ok(Date.now() - started < FAST.timeoutMs, "should not wait for full timeout");
@@ -197,7 +197,7 @@ void test("v2 catalog: no excessive delay when already ready", async () => {
     get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   }, { pollIntervalMs: 10, settleMs: 60, timeoutMs: 1_000 });
   const agents = await client.listAgents("/tmp/project");
-  assert.ok(agents !== undefined && agents.length === 1);
+  assert.ok(agents?.length === 1);
   assert.equal(agents?.[0]?.id, "build");
   const elapsed = Date.now() - started;
   assert.ok(elapsed >= FAST.settleMs, "should still respect settle interval");

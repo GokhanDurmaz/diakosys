@@ -24,7 +24,7 @@ export const TRANSITIONS: Readonly<Record<TaskState, readonly TaskState[]>> = {
 
 export function canTransition(from: TaskState, to: TaskState): boolean {
   const allowed = TRANSITIONS[from];
-  return allowed !== undefined && allowed.includes(to);
+  return allowed?.includes(to);
 }
 
 /**

@@ -318,7 +318,7 @@ export function WorkflowPage() {
 
   const handleCancelExecution = async (workflow: Workflow) => {
     const execution = executionStates[workflow.id];
-    if (!execution || execution.status !== 'running') return;
+    if (execution?.status !== 'running') return;
 
     try {
       const updated = await api.workflowExecutions.cancel(workflow.id, execution.id);

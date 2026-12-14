@@ -805,7 +805,7 @@ export function BacklogPage() {
             </p>
           )}
 
-          {!loadingHistory && historyData && historyData.items.length === 0 && (
+          {!loadingHistory && historyData?.items.length === 0 && (
             <p className="text-sm text-muted-foreground" data-testid="completed-empty">
               {historySearch.trim()
                 ? `No completed tasks match “${historySearch.trim()}”.`

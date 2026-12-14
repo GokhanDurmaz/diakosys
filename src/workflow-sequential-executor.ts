@@ -501,7 +501,7 @@ export async function retryStage(
       .get(executionId, targetStageIndex) as
       | { stage_index: number; status: string; error: string | null; retry_history: string | null }
       | undefined;
-    if (targetStage === undefined || targetStage.status !== "failed") {
+    if (targetStage?.status !== "failed") {
       const status = targetStage?.status ?? "missing";
       return rejectRetry(`Stage ${targetStageIndex} is ${status} and cannot be retried`);
     }
