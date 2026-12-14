@@ -254,10 +254,20 @@ void describe("Event Ordering Regression Tests", () => {
 
     const receivedEvents: string[] = [];
 
-    // Publish events with various ID formats
+    // Publish events with various ID formats.
+    //
+    // The timestamps are explicit and strictly increasing. With Date.now() the
+    // three publishes landed in the same millisecond on a fast runner, the ID
+    // tie-breaker then reordered them ("custom_id..." sorts before
+    // "custom-id..." in localeCompare) and the comparison below failed although
+    // nothing about the event ordering was wrong (issue #32). The replay order
+    // is the monotonic `sequence` column, so the assertion is only meaningful
+    // when the timestamps it compares against are fixed.
+    const baseTimestamp = 1_700_000_000_000;
+
     bus.publish({
       id: "custom-id-with-dashes",
-      timestamp: Date.now(),
+      timestamp: baseTimestamp,
       eventType: "test.dash" as any,
       aggregateType: "test",
       aggregateId: "a1",
@@ -267,7 +277,7 @@ void describe("Event Ordering Regression Tests", () => {
 
     bus.publish({
       id: "custom_id_with_underscores",
-      timestamp: Date.now(),
+      timestamp: baseTimestamp + 1,
       eventType: "test.underscore" as any,
       aggregateType: "test",
       aggregateId: "a1",
@@ -277,7 +287,7 @@ void describe("Event Ordering Regression Tests", () => {
 
     bus.publish({
       id: "customid.with.dots",
-      timestamp: Date.now(),
+      timestamp: baseTimestamp + 2,
       eventType: "test.dot" as any,
       aggregateType: "test",
       aggregateId: "a1",
