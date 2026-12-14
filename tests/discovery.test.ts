@@ -281,7 +281,7 @@ void test("discovery tool contract: only read is enabled on both the v1 and v2 s
   assert.equal(permission.read, undefined, "read must stay allowed by the wildcard");
 });
 
-void test("discovery runs are persisted and recoverable after a crash", async () => {
+void test("discovery runs are persisted and recoverable after a crash", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   const runs = new DiscoveryRunStore(settings.db);

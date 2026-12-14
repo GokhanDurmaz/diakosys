@@ -47,15 +47,15 @@ export const STUB_AGENTS: readonly AgentDescriptor[] = [
 ];
 
 /** Return the shared stub catalog as a fresh array. */
-export async function listStubAgents(): Promise<AgentDescriptor[]> {
-  return [...STUB_AGENTS];
+export function listStubAgents(): Promise<AgentDescriptor[]> {
+  return Promise.resolve([...STUB_AGENTS]);
 }
 
 /** Look up a stub agent by ID; unknown IDs raise the typed project error. */
-export async function getStubAgent(agentId: string): Promise<AgentDescriptor> {
+export function getStubAgent(agentId: string): Promise<AgentDescriptor> {
   const agent = STUB_AGENTS.find((candidate) => candidate.id === agentId);
-  if (agent === undefined) throw new UnknownAgentError(agentId);
-  return agent;
+  if (agent === undefined) return Promise.reject(new UnknownAgentError(agentId));
+  return Promise.resolve(agent);
 }
 
 /** Fully valid proposal used as the base for test payloads. Evidence file

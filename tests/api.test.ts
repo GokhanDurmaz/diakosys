@@ -353,7 +353,7 @@ void describe("Diakosys API Server", () => {
         assert.strictEqual(updatedData.title, "Updated title");
       });
 
-      void it("should reject updates to leased tasks", async () => {
+      void it("should reject updates to leased tasks", () => {
         // This would require a leased task which needs the orchestrator to create
         // For now, we document this limitation
         console.log("Note: Leased task update tests require orchestrator integration");
@@ -798,7 +798,7 @@ void describe("Diakosys API Server", () => {
       assert.ok(typeof data.message === "string");
     });
 
-    void it("should handle database errors gracefully", async () => {
+    void it("should handle database errors gracefully", () => {
       // This test would require a corrupted database scenario
       // Documented as a known limitation
       console.log("Note: Database error tests require specific failure scenarios");

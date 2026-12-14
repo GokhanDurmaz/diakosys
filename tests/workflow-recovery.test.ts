@@ -68,7 +68,7 @@ function makeWorkflow(
 
 // ——— Active execution protection ————————————————————————————————————————
 
-void test("recovery: a running execution with a valid lease is not recovered", async () => {
+void test("recovery: a running execution with a valid lease is not recovered", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -102,7 +102,7 @@ void test("recovery: a running execution with a valid lease is not recovered", a
   }
 });
 
-void test("recovery: a recently renewed lease is not recovered", async () => {
+void test("recovery: a recently renewed lease is not recovered", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -137,7 +137,7 @@ void test("recovery: a recently renewed lease is not recovered", async () => {
 
 // ——— Abandoned execution recovery ——————————————————————————————————————
 
-void test("recovery: an expired lease is recovered", async () => {
+void test("recovery: an expired lease is recovered", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -186,7 +186,7 @@ void test("recovery: an expired lease is recovered", async () => {
   }
 });
 
-void test("recovery: a fresh null-owner execution is inside the ownership-acquisition window", async () => {
+void test("recovery: a fresh null-owner execution is inside the ownership-acquisition window", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -219,7 +219,7 @@ void test("recovery: a fresh null-owner execution is inside the ownership-acquis
   }
 });
 
-void test("recovery: a stale null-owner execution is recovered after the grace period", async () => {
+void test("recovery: a stale null-owner execution is recovered after the grace period", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -261,7 +261,7 @@ void test("recovery: a stale null-owner execution is recovered after the grace p
 
 // ——— Data integrity ——————————————————————————————————————————————————————
 
-void test("recovery: completed stages remain completed", async () => {
+void test("recovery: completed stages remain completed", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -314,7 +314,7 @@ void test("recovery: completed stages remain completed", async () => {
   }
 });
 
-void test("recovery: does not re-execute completed stages", async () => {
+void test("recovery: does not re-execute completed stages", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -363,7 +363,7 @@ void test("recovery: does not re-execute completed stages", async () => {
 
 // ——— Concurrency and idempotency ————————————————————————————————————————
 
-void test("recovery: idempotent - repeated calls produce same result", async () => {
+void test("recovery: idempotent - repeated calls produce same result", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -406,7 +406,7 @@ void test("recovery: idempotent - repeated calls produce same result", async () 
   }
 });
 
-void test("recovery: publishes exactly one workflow.failed event per recovered execution", async () => {
+void test("recovery: publishes exactly one workflow.failed event per recovered execution", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -457,7 +457,7 @@ void test("recovery: publishes exactly one workflow.failed event per recovered e
   }
 });
 
-void test("recovery: handles concurrent recovery attempts safely", async () => {
+void test("recovery: handles concurrent recovery attempts safely", () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -510,7 +510,7 @@ void test("recovery: handles concurrent recovery attempts safely", async () => {
 
 // ——— Startup behavior ——————————————————————————————————————————————————————————
 
-void test("recovery: handles execution with no stages gracefully", async () => {
+void test("recovery: handles execution with no stages gracefully", () => {
   const h = setup();
   try {
     // Create an empty workflow

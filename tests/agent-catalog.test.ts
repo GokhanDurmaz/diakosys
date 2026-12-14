@@ -164,9 +164,8 @@ void describe("Agent Catalog", () => {
 
     void it("returns agent descriptor for known ID", async () => {
       const mockAdapter = new MockOpenCodeAdapter(() => "mock");
-      mockAdapter.listAgents = async () => [
-        agent("build", "Build Agent"),
-      ];
+      mockAdapter.listAgents = () =>
+        Promise.resolve([agent("build", "Build Agent")]);
 
       const result = await assertAgentUsable(mockAdapter, "build");
       assert.strictEqual(result.id, "build");
@@ -177,9 +176,8 @@ void describe("Agent Catalog", () => {
 
     void it("rejects subagent-only agents for primary dispatch", async () => {
       const mockAdapter = new MockOpenCodeAdapter(() => "mock");
-      mockAdapter.listAgents = async () => [
-        agent("diakosys-reviewer", "Reviewer Agent", "subagent"),
-      ];
+      mockAdapter.listAgents = () =>
+        Promise.resolve([agent("diakosys-reviewer", "Reviewer Agent", "subagent")]);
 
       try {
         await assertAgentUsable(mockAdapter, "diakosys-reviewer", "primary");

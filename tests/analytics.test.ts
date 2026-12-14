@@ -32,31 +32,31 @@ class CatalogOnlyAdapter implements OpenCodeAdapter {
   readonly kind = "mock" as const;
   readonly options = { projectDirectory: "", model: "" };
 
-  async probe(): Promise<string> {
-    return "catalog-only:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("catalog-only:localhost:4096");
   }
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
-  async listAgents(): Promise<AgentDescriptor[]> {
-    return [...STUB_AGENTS];
+  listAgents(): Promise<AgentDescriptor[]> {
+    return Promise.resolve([...STUB_AGENTS]);
   }
-  async getAgent(agentId: string): Promise<AgentDescriptor> {
+  getAgent(agentId: string): Promise<AgentDescriptor> {
     const agent = STUB_AGENTS.find((candidate) => candidate.id === agentId);
-    if (agent === undefined) throw new Error(`unknown agent ${agentId}`);
-    return agent;
+    if (agent === undefined) return Promise.reject(new Error(`unknown agent ${agentId}`));
+    return Promise.resolve(agent);
   }
-  async prompt(): Promise<OpenCodePromptResult> {
-    throw new Error("catalog-only adapter must not prompt");
+  prompt(): Promise<OpenCodePromptResult> {
+    return Promise.reject(new Error("catalog-only adapter must not prompt"));
   }
-  async abort(): Promise<void> {
-    return;
+  abort(): Promise<void> {
+    return Promise.resolve();
   }
   activeSessionId(): string | undefined {
     return undefined;
   }
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 

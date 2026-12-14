@@ -58,7 +58,9 @@ export default tseslint.config(
       '@typescript-eslint/prefer-nullish-coalescing': 'error',
       // Closed (issue #18 stage 3): no `a && a.b` chain is left in src/.
       '@typescript-eslint/prefer-optional-chain': 'error',
-      '@typescript-eslint/require-await': 'warn',
+      // Closed (issue #18 stage 5): async functions either await or return a
+      // promise; pure helpers are synchronous. No async-without-await remains.
+      '@typescript-eslint/require-await': 'error',
       // A leading underscore marks a deliberately unused parameter or binding.
       '@typescript-eslint/no-unused-vars': [
         'error',

@@ -81,7 +81,10 @@ export default tseslint.config(
       // Closed (issue #18 stage 3): every `a !== undefined && a.b` chain is now
       // written as `a?.b`, so the rule has no exceptions left.
       '@typescript-eslint/prefer-optional-chain': 'error',
-      '@typescript-eslint/require-await': 'warn',
+      // Closed (issue #18 stage 5): async functions either await, return a
+      // promise, or were made synchronous with explicit Promise.resolve/reject.
+      // Every async without an await is fixed rather than suppressed.
+      '@typescript-eslint/require-await': 'error',
     },
   },
   {

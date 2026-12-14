@@ -2,37 +2,31 @@
 
 ## Objective
 
-Complete Workstream 1 (Events pagination/sorting) on `feature/events-pagination-sorting`, merge it to `main`, verify `origin/main`, then start Workstream 2 (Issue #18: zero ESLint findings) on the updated `main`. Deliver one final English report.
+Workstream 1 complete. Workstream 2 active: close Issue #18 by reaching zero backend and frontend ESLint warnings, promote each closed rule to `error`, verify all DoD gates, and deliver one final English report.
 
-## Current Stage
+## Workstream 1 - COMPLETE
 
-Workstream 1 implementation and focused verification are complete. Full backend/frontend/Playwright verification, self-review, commit, PR, CI, and merge are next.
+- Issue #43 closed; PR #44 merged as `706f5f6202b226c7623e45c0cc380fb23a3a14b7`; local `main` and `origin/main` both at `706f5f6`; no open W1 PR.
 
-## Workstream 1
+## Workstream 2 - Issue #18
 
-- Issue: #43 `Events table: conventional pagination, selectable page sizes, and type-aware sorting`.
-- Branch: `feature/events-pagination-sorting` (from `feec6c3`).
-- Backend: `src/analytics.ts` adds 10/50/100 page sizes, page metadata, server-side sorting over the filtered dataset (sequence/timestamp numeric, text via `Intl.Collator`, sequence tie-breaker, missing values last), and retains cursor mode. `src/server/api.ts` validates page/pageSize/sort/direction and rejects mixed cursor/page parameters.
-- Frontend: `frontend/src/utils/events-query.ts` (new) parses/serializes URL state and range math; `frontend/src/pages/Events.tsx` now has a sortable table, prev/next controls, page indicator, range/total, page-size select, loading/error/retry/empty states, and URL query state. `Load more events` removed.
-- API/frontend types and client updated; E2E seed now has 120 bulk events.
-- Tests added: backend pagination/sorting/ties/empty/invalid parameters in `tests/analytics.test.ts`; frontend query helpers in `tests/events-query.test.ts`; Playwright API/UI page-size/navigation/sorting/loading/error/theme coverage in `frontend/e2e/analytics.spec.ts`.
+Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings, 0 errors.
 
-## Confirmed Verification (Workstream 1 so far)
+### Stage 5 - require-await - COMPLETE LOCALLY
 
-- `node --test tests/analytics.test.ts`: 22/22 pass.
-- `node --test tests/events-query.test.ts`: 10/10 pass.
-- Backend `npm run typecheck`: pass.
-- Frontend `npm run typecheck`: pass.
-- Frontend `npm run lint`: 0 errors, 75 pre-existing warnings (unchanged count).
-- Changed backend/test files ESLint: 0 errors; existing warnings only.
-- `npx playwright test e2e/analytics.spec.ts --workers=4 --retries=0`: 60/60 pass.
+- Backend: fixed 13 src occurrences (cli status/tasks, discovery persist, MockOpenCodeAdapter methods, initializeApiDatabase, UnsupportedDirectoryPicker, openCoordinator) and 111 test occurrences (mock adapters, stubs, async test callbacks, config helpers).
+- Frontend: `buildUrl` made synchronous and awaited call removed; `Backlog.handleDrop` made synchronous.
+- No suppressions; no assertions changed. Rejections preserve promise semantics via `Promise.reject`.
+- `require-await` promoted to `error` in both ESLint configs.
+- Backend `npm run typecheck`: pass. Backend `npm test`: 739/739 pass.
+- Frontend `npm run typecheck`: pass. `npm run build`: pass.
+- Backend lint: 0 errors, 698 warnings (all remaining rules). Frontend lint: 0 errors, 73 warnings.
+- Diff: 26 tracked files, +267/-252. Pre-existing untracked artifacts untouched.
 
-## Pending
+## Remaining Stages
 
-1. Run full backend `npm test`, backend `npm run lint`, frontend `npm run build`, and full Playwright suite.
-2. Review diff/staged files; ensure existing untracked artifacts remain untouched.
-3. Commit focused W1 changes, push, open PR with `Closes #43`, wait for CI, merge, verify `origin/main` and closed Issue.
-4. Re-measure lint on updated `main`; plan/execute Issue #18 stages; final verification and report.
+- Stage 6+: `no-explicit-any` and unsafe-* typing. Backend 698 warnings: unsafe-member-access 335, unsafe-assignment 147, no-explicit-any 132, unsafe-argument 41, unsafe-call 27, unsafe-return 16. Frontend 73: no-explicit-any 26, unsafe-member-access 26, unsafe-assignment 8, unsafe-argument 8, unsafe-return 4, unsafe-call 1.
+- Plan: type source boundaries and tests in coherent stages, promote each rule at zero findings, PRs with `Refs #18`.
 
 ## Workspace Rules
 

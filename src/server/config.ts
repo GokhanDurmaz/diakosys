@@ -42,7 +42,7 @@ export function createApiConfig(host: string, port: number, dbPath?: string): Ap
   };
 }
 
-export async function initializeApiDatabase(dbPath: string): Promise<{ store: TaskStore; runs: DiscoveryRunStore }> {
+export function initializeApiDatabase(dbPath: string): Promise<{ store: TaskStore; runs: DiscoveryRunStore }> {
   console.log(`[API] Initializing database at: ${dbPath}`);
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = openDatabase(dbPath);
@@ -51,7 +51,7 @@ export async function initializeApiDatabase(dbPath: string): Promise<{ store: Ta
   console.log("[API] Migrations applied successfully");
   const store = new TaskStore(db);
   const runs = new DiscoveryRunStore(db);
-  return { store, runs };
+  return Promise.resolve({ store, runs });
 }
 
 export function closeApiDatabase(db: ReturnType<typeof openDatabase>): void {

@@ -944,7 +944,7 @@ export class DiscoveryEngine {
    * Write this run's accepted proposals + evidence to the resumable-run
    * manifest so a crashed process can pick the run back up.
    */
-  async persist(result: DiscoveryResult, cacheDir: string): Promise<boolean> {
+  persist(result: DiscoveryResult, cacheDir: string): Promise<boolean> {
     const startedAt = Date.now();
     this.lifecycle("INFO", "persist", "started", { cacheDir });
     try {
@@ -955,10 +955,10 @@ export class DiscoveryEngine {
       fs.writeFileSync(tmp, JSON.stringify(result, null, 2) + "\n");
       fs.renameSync(tmp, file);
       this.lifecycle("INFO", "persist", "completed", { persisted: true, durationMs: Date.now() - startedAt });
-      return true;
+      return Promise.resolve(true);
     } catch {
       this.lifecycle("ERROR", "persist", "error", { cacheDir, persisted: false, error: "runs.json write failed" });
-      return false;
+      return Promise.resolve(false);
     }
   }
 

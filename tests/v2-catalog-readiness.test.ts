@@ -64,12 +64,12 @@ void test("v2 catalog: empty snapshots are retried until a stable catalog appear
   const snapshots = [[], [], [build], [build], [build], [build]];
   let firstNonEmptyAt = 0;
   const { client, calls } = makeV2Client({
-    list: async () => {
+    list: () => {
       const snapshot = snapshots.shift() ?? [build];
       if (snapshot.length > 0 && firstNonEmptyAt === 0) firstNonEmptyAt = Date.now();
-      return snapshot;
+      return Promise.resolve(snapshot);
     },
-    get: async () => ({ ...build, description: "Build agent" }),
+    get: () => Promise.resolve({ ...build, description: "Build agent" }),
   });
   const started = Date.now();
   const agents = await client.listAgents("/tmp/project");
@@ -82,8 +82,8 @@ void test("v2 catalog: empty snapshots are retried until a stable catalog appear
 
 void test("v2 catalog: readiness requires consecutive identical snapshots", async () => {
   const { client, calls } = makeV2Client({
-    list: async () => [build],
-    get: async () => ({ ...build, description: "Build agent" }),
+    list: () => Promise.resolve([build]),
+    get: () => Promise.resolve({ ...build, description: "Build agent" }),
   });
   const started = Date.now();
   const agents = await client.listAgents("/tmp/project");
@@ -96,8 +96,8 @@ void test("v2 catalog: readiness requires consecutive identical snapshots", asyn
 
 void test("v2 catalog: empty until timeout throws CatalogUnavailableError", async () => {
   const { client, calls } = makeV2Client({
-    list: async () => [],
-    get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
+    list: () => Promise.resolve([]),
+    get: () => Promise.resolve({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   }, { pollIntervalMs: 10, settleMs: 20, timeoutMs: 120 });
   await assert.rejects(client.listAgents("/tmp/project"), (err) => {
     assert.ok(err instanceof CatalogUnavailableError);
@@ -110,10 +110,10 @@ void test("v2 catalog: empty until timeout throws CatalogUnavailableError", asyn
 void test("v2 catalog: unstable until timeout throws CatalogUnavailableError", async () => {
   let n = 0;
   const { client, calls } = makeV2Client({
-    list: async () => {
-      return [{ id: `agent-${n++}`, name: `Agent ${n}`, mode: "primary" as const, hidden: false }];
+    list: () => {
+      return Promise.resolve([{ id: `agent-${n++}`, name: `Agent ${n}`, mode: "primary" as const, hidden: false }]);
     },
-    get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
+    get: () => Promise.resolve({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   }, { pollIntervalMs: 10, settleMs: 30, timeoutMs: 120 });
   await assert.rejects(client.listAgents("/tmp/project"), (err) => {
     assert.ok(err instanceof CatalogUnavailableError);
@@ -129,11 +129,11 @@ void test("v2 getAgent: retries AgentNotFoundError then succeeds", async () => {
     return { _tag: "AgentNotFoundError", agentID: id, message: `Agent not found: ${id}` };
   }
   const { client, calls } = makeV2Client({
-    list: async () => [build],
-    get: async (id) => {
+    list: () => Promise.resolve([build]),
+    get: (id) => {
       attempts += 1;
       if (attempts < 3) throw agentNotFound(id);
-      return { id: "diakosys-reviewer", name: "Diakosys Reviewer", mode: "subagent" as const, hidden: false };
+      return Promise.resolve({ id: "diakosys-reviewer", name: "Diakosys Reviewer", mode: "subagent" as const, hidden: false });
     },
   });
   const agent = await client.getAgent("diakosys-reviewer", "/tmp");
@@ -144,10 +144,8 @@ void test("v2 getAgent: retries AgentNotFoundError then succeeds", async () => {
 void test("v2 getAgent: propagates unrelated errors without retry", async () => {
   const boom = new Error("catalog exploded");
   const { client, calls } = makeV2Client({
-    list: async () => [build],
-    get: async () => {
-      throw boom;
-    },
+    list: () => Promise.resolve([build]),
+    get: () => Promise.reject(boom),
   });
   await assert.rejects(client.getAgent("diakosys-reviewer", "/tmp"), (err) => {
     assert.equal(err, boom);
@@ -162,8 +160,8 @@ void test("v2 getAgent: not-found after timeout rethrows the original error", as
   }
   const error = agentNotFound("unknown-agent");
   const { client, calls } = makeV2Client({
-    list: async () => [build],
-    get: async () => {
+    list: () => Promise.resolve([build]),
+    get: () => {
       throw error;
     },
   }, { pollIntervalMs: 10, settleMs: 20, timeoutMs: 80 });
@@ -178,10 +176,8 @@ void test("v2 getAgent: not-found after timeout rethrows the original error", as
 void test("v2 listAgents: propagates unrelated errors without retry", async () => {
   const boom = new Error("unexpected list failure");
   const { client, calls } = makeV2Client({
-    list: async () => {
-      throw boom;
-    },
-    get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
+    list: () => Promise.reject(boom),
+    get: () => Promise.resolve({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   });
   await assert.rejects(client.listAgents("/tmp/project"), (err) => {
     assert.equal(err, boom);
@@ -193,8 +189,8 @@ void test("v2 listAgents: propagates unrelated errors without retry", async () =
 void test("v2 catalog: no excessive delay when already ready", async () => {
   const started = Date.now();
   const { client, calls } = makeV2Client({
-    list: async () => [build],
-    get: async () => ({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
+    list: () => Promise.resolve([build]),
+    get: () => Promise.resolve({ id: "build", name: "Build", mode: "primary" as const, hidden: false }),
   }, { pollIntervalMs: 10, settleMs: 60, timeoutMs: 1_000 });
   const agents = await client.listAgents("/tmp/project");
   assert.ok(agents?.length === 1);

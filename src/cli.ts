@@ -231,7 +231,7 @@ function usage(code: number): void {
   if (code !== 0) process.exitCode = code;
 }
 
-async function status(_args: string[]): Promise<void> {
+function status(_args: string[]): Promise<void> {
   const settings = openStore(defaultDbPath());
   try {
     const counts = new Map<TaskState, number>(TASK_STATES.map((s) => [s, 0]));
@@ -245,6 +245,7 @@ async function status(_args: string[]): Promise<void> {
   } finally {
     settings.close();
   }
+  return Promise.resolve();
 }
 
 async function task(args: string[]): Promise<void> {
@@ -1162,7 +1163,7 @@ async function plan(args: string[]): Promise<void> {
   }
 }
 
-async function tasks(args: string[]): Promise<void> {
+function tasks(args: string[]): Promise<void> {
   let state: TaskState | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--state" && args[i + 1] !== undefined) {
@@ -1173,14 +1174,14 @@ async function tasks(args: string[]): Promise<void> {
   if (state !== undefined && !TASK_STATES.includes(state)) {
     process.stderr.write(`unknown state: ${String(state)}\n`);
     process.exitCode = 1;
-    return;
+    return Promise.resolve();
   }
   const settings = openStore(defaultDbPath());
   try {
     const all = settings.store.listTasks(state);
     if (all.length === 0) {
       process.stdout.write("(no tasks)\n");
-      return;
+      return Promise.resolve();
     }
     process.stdout.write(`database: ${settings.dbPath}\n`);
     for (const t of all) {
@@ -1200,6 +1201,7 @@ async function tasks(args: string[]): Promise<void> {
   } finally {
     settings.close();
   }
+  return Promise.resolve();
 }
 
 /** Canned discovery reply for `cycle --mock`: one simple, fully valid

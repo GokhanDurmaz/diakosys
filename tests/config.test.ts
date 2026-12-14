@@ -19,7 +19,7 @@ after(() => {
   fs.rmSync(ISOLATED_HOME, { recursive: true, force: true });
 });
 
-async function withUserConfig(content: string, fn: () => Promise<void>): Promise<void> {
+async function withUserConfig(content: string, fn: () => void | Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-home-"));
   const file = path.join(dir, ".config", "diakosys", "config.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -35,7 +35,7 @@ async function withUserConfig(content: string, fn: () => Promise<void>): Promise
   }
 }
 
-async function withEnv(overrides: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+async function withEnv(overrides: Record<string, string | undefined>, fn: () => void | Promise<void>): Promise<void> {
   const names = [
     "DIAKOSYS_ENDPOINT",
     "DIAKOSYS_ORCHESTRATOR_MODEL",
@@ -214,44 +214,44 @@ void test("endpoint from the user config file is honored", async () => {
 });
 
 void test("malformed user config fails explicitly instead of silently falling back", async () => {
-  await withUserConfig("{ not valid json", async () => {
+  await withUserConfig("{ not valid json", () => {
     assert.throws(() => resolveEndpoint(), /malformed/);
   });
-  await withUserConfig("null", async () => {
+  await withUserConfig("null", () => {
     assert.throws(() => resolveEndpoint(), /must be a JSON object/);
   });
-  await withUserConfig("[]", async () => {
+  await withUserConfig("[]", () => {
     assert.throws(() => resolveEndpoint(), /JSON object/);
   });
 });
 
 void test("invalid endpoint values fail explicitly instead of silently falling back", async () => {
-  await withUserConfig(JSON.stringify({ endpoint: "not a url" }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: "not a url" }), () => {
     assert.throws(() => resolveEndpoint(), /invalid endpoint/);
   });
-  await withUserConfig(JSON.stringify({ endpoint: "relative/path" }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: "relative/path" }), () => {
     assert.throws(() => resolveEndpoint(), /invalid endpoint/);
   });
-  await withEnv({ DIAKOSYS_ENDPOINT: "localhost" }, async () => {
+  await withEnv({ DIAKOSYS_ENDPOINT: "localhost" }, () => {
     assert.throws(() => resolveEndpoint(), /invalid endpoint/);
   });
-  await withEnv({ DIAKOSYS_ENDPOINT: "://bad" }, async () => {
+  await withEnv({ DIAKOSYS_ENDPOINT: "://bad" }, () => {
     assert.throws(() => resolveEndpoint(), /invalid endpoint/);
   });
   // Non-string endpoint values are rejected, not coerced or silently skipped.
-  await withUserConfig(JSON.stringify({ endpoint: null }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: null }), () => {
     assert.throws(() => resolveEndpoint(), /non-empty string/);
   });
-  await withUserConfig(JSON.stringify({ endpoint: 42 }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: 42 }), () => {
     assert.throws(() => resolveEndpoint(), /non-empty string/);
   });
-  await withUserConfig(JSON.stringify({ endpoint: [] }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: [] }), () => {
     assert.throws(() => resolveEndpoint(), /non-empty string/);
   });
-  await withUserConfig(JSON.stringify({ endpoint: { host: "localhost" } }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: { host: "localhost" } }), () => {
     assert.throws(() => resolveEndpoint(), /non-empty string/);
   });
-  await withUserConfig(JSON.stringify({ endpoint: "" }), async () => {
+  await withUserConfig(JSON.stringify({ endpoint: "" }), () => {
     assert.throws(() => resolveEndpoint(), /must not be empty/);
   });
 });
