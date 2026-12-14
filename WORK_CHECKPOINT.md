@@ -1,7 +1,7 @@
 # Work Checkpoint — workstreams A–F closed
 
 **Date:** December 14, 2026
-**Status:** Issues #17, #22, #24, #30, #32, #35, #39 closed by merged PRs. Issue #18 (lint debt): stages 1–4 merged; 984 warnings remain (822 backend + 75 frontend) out of the original 1,808. No open PRs.
+**Status:** Issues #17, #22, #24, #30, #32, #35, #39 closed by merged PRs. Issue #18 (lint debt): stages 1–4 merged; 897 warnings remain (822 backend + 75 frontend). No open PRs.
 
 `origin/main` tip: `9213246`.
 
@@ -58,6 +58,8 @@
 | 4 | `prefer-nullish-coalescing` | 65 (36 + 29) | 0 | error in both configs |
 | — | backend total warnings | 1,647 | 822 | |
 | — | frontend total warnings | 120 | 75 | |
+
+The 1,647 / 120 totals were measured before stage 2; stage 1 had already closed 41 backend and 8 frontend findings.
 
 Stage 4 detail: 39 findings converted to `??`/`??=`; 26 rewritten so the "empty means missing" or boolean intent is explicit (`src/locks.ts`, `src/workflow-execution.ts`, `src/config.ts:345`, `src/server-model.ts` model parsing, `frontend/src/utils/display.ts` `displayText`/`nonEmpty`, `frontend/src/api/client.ts`, `frontend/src/theme/ThemeProvider.tsx`, `frontend/src/pages/Agents.tsx`, three test assertions). No `eslint-disable` comments were added. It also removed 10 `no-unsafe-member-access`, 5 `no-unsafe-assignment`, 4 `no-explicit-any` and 2 `no-unsafe-call` findings as a side effect.
 
