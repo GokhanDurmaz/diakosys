@@ -92,8 +92,8 @@ async function waitFor(
   }
 }
 
-describe("POST /api/projects/select-directory", () => {
-  it("returns a selected absolute path without registering it", async () => {
+void describe("POST /api/projects/select-directory", () => {
+  void it("returns a selected absolute path without registering it", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({
       status: "selected",
@@ -118,7 +118,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("returns a cancellation result without an error", async () => {
+  void it("returns a cancellation result without an error", async () => {
     const harness = await startHarness(async () => ({ status: "cancelled" }));
 
     try {
@@ -136,7 +136,7 @@ describe("POST /api/projects/select-directory", () => {
     ["timeout", 504],
     ["unavailable", 503],
   ] as const) {
-    it(`maps a ${code} picker error to HTTP ${expectedStatus}`, async () => {
+    void it(`maps a ${code} picker error to HTTP ${expectedStatus}`, async () => {
       const harness = await startHarness(async () => {
         throw new DirectoryPickerError(code, `picker ${code}`);
       });
@@ -156,7 +156,7 @@ describe("POST /api/projects/select-directory", () => {
     });
   }
 
-  it("rejects a selected directory that no longer exists", async () => {
+  void it("rejects a selected directory that no longer exists", async () => {
     const missing = path.join(
       os.tmpdir(),
       `diakosys-missing-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -176,7 +176,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("prevents concurrent picker invocations", async () => {
+  void it("prevents concurrent picker invocations", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     let resolvePicker!: (result: DirectoryPickerResult) => void;
     const pending = new Promise<DirectoryPickerResult>((resolve) => {
@@ -208,7 +208,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("rejects non-loopback callers without opening the picker", async () => {
+  void it("rejects non-loopback callers without opening the picker", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({
       status: "selected",
@@ -229,7 +229,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("rejects non-local browser origins", async () => {
+  void it("rejects non-local browser origins", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({
       status: "selected",
@@ -258,7 +258,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("rejects request parameters while allowing an empty body", async () => {
+  void it("rejects request parameters while allowing an empty body", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({
       status: "selected",
@@ -290,7 +290,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("supports registering the selected absolute path through the existing API", async () => {
+  void it("supports registering the selected absolute path through the existing API", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({
       status: "selected",
@@ -339,7 +339,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("updates an existing project with the validated absolute path", async () => {
+  void it("updates an existing project with the validated absolute path", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
     const harness = await startHarness(async () => ({ status: "cancelled" }));
 
@@ -379,7 +379,7 @@ describe("POST /api/projects/select-directory", () => {
     }
   });
 
-  it("keeps registration validation for missing paths and relative traversal", async () => {
+  void it("keeps registration validation for missing paths and relative traversal", async () => {
     const harness = await startHarness(async () => ({ status: "cancelled" }));
 
     try {

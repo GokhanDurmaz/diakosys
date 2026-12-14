@@ -14,8 +14,8 @@ import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { EventBus } from "../src/events.ts";
 
-describe("SSE Replay-to-Live Transition", () => {
-  it("should replay events when connecting with Last-Event-ID", async () => {
+void describe("SSE Replay-to-Live Transition", () => {
+  void it("should replay events when connecting with Last-Event-ID", async () => {
     const db = new DatabaseSync(":memory:");
     const bus = new EventBus("test", db);
 

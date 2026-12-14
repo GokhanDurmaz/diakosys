@@ -43,7 +43,7 @@ function enqueueTopTask(store: TaskStore, title: string, priority = 7): string {
   return t.id;
 }
 
-test("empty queue peeks nothing and reports zero size", () => {
+void test("empty queue peeks nothing and reports zero size", () => {
   const s = tempDb();
   try {
     assert.deepEqual(s.queue.peek(5), []);
@@ -55,7 +55,7 @@ test("empty queue peeks nothing and reports zero size", () => {
   }
 });
 
-test("only READY tasks are queued; priority then age ordering", () => {
+void test("only READY tasks are queued; priority then age ordering", () => {
   const s = tempDb();
   try {
     const t1 = s.store.addTask({ title: "low prio", priority: 1 });
@@ -80,7 +80,7 @@ test("only READY tasks are queued; priority then age ordering", () => {
   }
 });
 
-test("claim stamps the top READY task as IN_PROGRESS under a fresh lease", () => {
+void test("claim stamps the top READY task as IN_PROGRESS under a fresh lease", () => {
   const s = tempDb();
   try {
     const taskId = enqueueTopTask(s.store, "claim me");
@@ -108,7 +108,7 @@ test("claim stamps the top READY task as IN_PROGRESS under a fresh lease", () =>
   }
 });
 
-test("claim is order-stable: highest priority and oldest first", () => {
+void test("claim is order-stable: highest priority and oldest first", () => {
   const s = tempDb();
   try {
     enqueueTopTask(s.store, "least", 1);
@@ -125,7 +125,7 @@ test("claim is order-stable: highest priority and oldest first", () => {
   }
 });
 
-test("claim refuses a task still leased in READY (dirty row) and picks nothing", () => {
+void test("claim refuses a task still leased in READY (dirty row) and picks nothing", () => {
   const s = tempDb();
   try {
     enqueueTopTask(s.store, "phantom lease");
@@ -148,7 +148,7 @@ test("claim refuses a task still leased in READY (dirty row) and picks nothing",
   }
 });
 
-test("claim under a stale lock generation returns coordinator-disowned", () => {
+void test("claim under a stale lock generation returns coordinator-disowned", () => {
   const s = tempDb();
   try {
     enqueueTopTask(s.store, "watch me");
@@ -168,7 +168,7 @@ test("claim under a stale lock generation returns coordinator-disowned", () => {
   }
 });
 
-test("queue is durable across close/reopen and claims survive restart", () => {
+void test("queue is durable across close/reopen and claims survive restart", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-queue-dur-"));
   const dbPath = path.join(dir, "tasks.db");
   const db1 = openDatabase(dbPath);
@@ -194,7 +194,7 @@ test("queue is durable across close/reopen and claims survive restart", () => {
   closeDatabase(db2);
 });
 
-test("claimed task refuses legacy leaseless-only writes", () => {
+void test("claimed task refuses legacy leaseless-only writes", () => {
   const s = tempDb();
   try {
     const taskId = enqueueTopTask(s.store, "held tight");
@@ -211,7 +211,7 @@ test("claimed task refuses legacy leaseless-only writes", () => {
   }
 });
 
-test("a zero-row claim UPDATE inside the open transaction rolls back everything and throws ClaimInvariantsViolation", () => {
+void test("a zero-row claim UPDATE inside the open transaction rolls back everything and throws ClaimInvariantsViolation", () => {
   const s = tempDb();
   try {
     const taskId = enqueueTopTask(s.store, "invariant victim");
@@ -259,7 +259,7 @@ test("a zero-row claim UPDATE inside the open transaction rolls back everything 
   }
 });
 
-test("closeDatabase is idempotent", () => {
+void test("closeDatabase is idempotent", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-queue-close-"));
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);

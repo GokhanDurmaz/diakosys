@@ -23,19 +23,19 @@ function agent(
   return { id, name, mode, hidden: false };
 }
 
-describe("Agent Catalog", () => {
+void describe("Agent Catalog", () => {
   let adapter: MockOpenCodeAdapter;
 
   before(() => {
     adapter = new MockOpenCodeAdapter(() => "mock response");
   });
 
-  after(() => {
-    adapter.close();
+  after(async () => {
+    await adapter.close();
   });
 
-  describe("validateAssignments", () => {
-    it("rejects empty assignments", () => {
+  void describe("validateAssignments", () => {
+    void it("rejects empty assignments", () => {
       const stages = [
         { name: "Build", agentAssignments: [] },
       ];
@@ -44,7 +44,7 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("no valid agent assigned"));
     });
 
-    it("rejects multiple assignments", () => {
+    void it("rejects multiple assignments", () => {
       const stages = [
         { name: "Build", agentAssignments: ["build", "plan"] },
       ];
@@ -54,7 +54,7 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("multiple agents"));
     });
 
-    it("accepts single valid assignment", () => {
+    void it("accepts single valid assignment", () => {
       const stages = [
         { name: "Build", agentAssignments: ["build"] },
       ];
@@ -63,7 +63,7 @@ describe("Agent Catalog", () => {
       assert.strictEqual(errors.length, 0);
     });
 
-    it("rejects unknown agent", () => {
+    void it("rejects unknown agent", () => {
       const stages = [
         { name: "Build", agentAssignments: ["unknown-agent"] },
       ];
@@ -73,7 +73,7 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("unknown agent"));
     });
 
-    it("rejects subagent-only agent for primary dispatch", () => {
+    void it("rejects subagent-only agent for primary dispatch", () => {
       const stages = [
         { name: "Review", agentAssignments: ["diakosys-reviewer"] },
       ];
@@ -85,7 +85,7 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("cannot run as a subagent"));
     });
 
-    it("accepts primary agent for primary dispatch", () => {
+    void it("accepts primary agent for primary dispatch", () => {
       const stages = [
         { name: "Build", agentAssignments: ["build"] },
       ];
@@ -96,7 +96,7 @@ describe("Agent Catalog", () => {
       assert.strictEqual(errors.length, 0);
     });
 
-    it("accepts all-mode agents", () => {
+    void it("accepts all-mode agents", () => {
       const stages = [
         { name: "Plan", agentAssignments: ["plan"] },
       ];
@@ -107,7 +107,7 @@ describe("Agent Catalog", () => {
       assert.strictEqual(errors.length, 0);
     });
 
-    it("rejects subagent-only agents in general workflow", () => {
+    void it("rejects subagent-only agents in general workflow", () => {
       const stages = [
         { name: "Review", agentAssignments: ["diakosys-reviewer"] },
       ];
@@ -119,7 +119,7 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("cannot run as a subagent"));
     });
 
-    it("handles whitespace-only IDs", () => {
+    void it("handles whitespace-only IDs", () => {
       const stages = [
         { name: "Build", agentAssignments: ["   "] },
       ];
@@ -128,13 +128,13 @@ describe("Agent Catalog", () => {
       assert.ok(errors[0]?.includes("no valid agent assigned"));
     });
 
-    it("accepts blank assignments array", () => {
+    void it("accepts blank assignments array", () => {
       const stages: { name: string; agentAssignments: string[] }[] = [];
       const errors = validateAssignments(stages, new Map());
       assert.strictEqual(errors.length, 0);
     });
 
-    it("validates multiple stages independently", () => {
+    void it("validates multiple stages independently", () => {
       const stages = [
         { name: "Build", agentAssignments: ["build"] },
         { name: "Plan", agentAssignments: ["unknown"] },
@@ -151,8 +151,8 @@ describe("Agent Catalog", () => {
     });
   });
 
-  describe("assertAgentUsable", () => {
-    it("throws UnknownAgentError for unknown ID", async () => {
+  void describe("assertAgentUsable", () => {
+    void it("throws UnknownAgentError for unknown ID", async () => {
       try {
         await assertAgentUsable(adapter, "unknown-agent");
         assert.fail("Should have thrown UnknownAgentError");
@@ -162,7 +162,7 @@ describe("Agent Catalog", () => {
       }
     });
 
-    it("returns agent descriptor for known ID", async () => {
+    void it("returns agent descriptor for known ID", async () => {
       const mockAdapter = new MockOpenCodeAdapter(() => "mock");
       mockAdapter.listAgents = async () => [
         agent("build", "Build Agent"),
@@ -175,7 +175,7 @@ describe("Agent Catalog", () => {
       assert.strictEqual(result.hidden, false);
     });
 
-    it("rejects subagent-only agents for primary dispatch", async () => {
+    void it("rejects subagent-only agents for primary dispatch", async () => {
       const mockAdapter = new MockOpenCodeAdapter(() => "mock");
       mockAdapter.listAgents = async () => [
         agent("diakosys-reviewer", "Reviewer Agent", "subagent"),
@@ -191,16 +191,16 @@ describe("Agent Catalog", () => {
     });
   });
 
-  describe("loadAgentCatalog", () => {
-    it("returns empty array from mock adapter", async () => {
+  void describe("loadAgentCatalog", () => {
+    void it("returns empty array from mock adapter", async () => {
       const catalog = await loadAgentCatalog(adapter);
       assert.strictEqual(catalog.length, 0);
     });
   });
 });
 
-describe("Validation Edge Cases", () => {
-  it("handles null agentAssignments", () => {
+void describe("Validation Edge Cases", () => {
+  void it("handles null agentAssignments", () => {
     const stages = [
       { name: "Build", agentAssignments: null as unknown as string[] },
     ];
@@ -209,7 +209,7 @@ describe("Validation Edge Cases", () => {
     assert.ok(errors[0]?.includes("must be an array") || errors[0]?.includes("no valid agent"));
   });
 
-  it("does not report assignment errors for undefined stage names", () => {
+  void it("does not report assignment errors for undefined stage names", () => {
     // Stage-name validation belongs to validateWorkflow(Input); the assignment
     // validator must still evaluate a known agent without crashing.
     const stages = [
@@ -220,7 +220,7 @@ describe("Validation Edge Cases", () => {
     assert.strictEqual(errors.length, 0);
   });
 
-  it("accepts mixed valid/invalid stages (returns all errors)", () => {
+  void it("accepts mixed valid/invalid stages (returns all errors)", () => {
     const stages: { name: string; agentAssignments: string[] }[] = [
       { name: "Valid Stage", agentAssignments: ["build"] },
       { name: "Invalid Stage", agentAssignments: ["nonexistent"] },

@@ -22,7 +22,7 @@ const createTestDbWithBus = (): { db: DatabaseSync; bus: EventBus } => {
   return { db, bus };
 };
 
-describe("Event Ordering Regression Tests", () => {
+void describe("Event Ordering Regression Tests", () => {
   let testFiles: { db: DatabaseSync; bus: EventBus }[] = [];
 
   afterEach(() => {
@@ -32,7 +32,7 @@ describe("Event Ordering Regression Tests", () => {
     testFiles = [];
   });
 
-  it("should handle identical timestamps with different IDs correctly", async () => {
+  void it("should handle identical timestamps with different IDs correctly", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -76,7 +76,7 @@ describe("Event Ordering Regression Tests", () => {
     subscription();
   });
 
-  it("should handle events published in rapid succession correctly", async () => {
+  void it("should handle events published in rapid succession correctly", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -123,7 +123,7 @@ describe("Event Ordering Regression Tests", () => {
     subscription();
   });
 
-  it("should correctly filter events after Last-Event-ID", async () => {
+  void it("should correctly filter events after Last-Event-ID", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -154,7 +154,7 @@ describe("Event Ordering Regression Tests", () => {
     subscription();
   });
 
-  it("should handle custom event IDs that are not monotonically sortable", async () => {
+  void it("should handle custom event IDs that are not monotonically sortable", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -217,7 +217,7 @@ describe("Event Ordering Regression Tests", () => {
     subscription();
   });
 
-  it("should correctly replay partial history with Last-Event-ID", async () => {
+  void it("should correctly replay partial history with Last-Event-ID", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -248,7 +248,7 @@ describe("Event Ordering Regression Tests", () => {
     subscription();
   });
 
-  it("should handle custom event IDs with mixed formats", async () => {
+  void it("should handle custom event IDs with mixed formats", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 

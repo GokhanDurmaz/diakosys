@@ -64,7 +64,7 @@ function finishTask(store: TaskStore, id: string): void {
   }
 }
 
-test("plan accepts a valid proposal and queues the task", () => {
+void test("plan accepts a valid proposal and queues the task", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -87,7 +87,7 @@ test("plan accepts a valid proposal and queues the task", () => {
   }
 });
 
-test("plan accepts a proposal wrapped under the proposal key", () => {
+void test("plan accepts a proposal wrapped under the proposal key", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -110,7 +110,7 @@ test("plan accepts a proposal wrapped under the proposal key", () => {
   }
 });
 
-test("plan skips tasks without a proposal payload", () => {
+void test("plan skips tasks without a proposal payload", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -125,7 +125,7 @@ test("plan skips tasks without a proposal payload", () => {
   }
 });
 
-test("plan rejects a proposal whose evidence file does not exist", () => {
+void test("plan rejects a proposal whose evidence file does not exist", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -144,7 +144,7 @@ test("plan rejects a proposal whose evidence file does not exist", () => {
   }
 });
 
-test("plan detects a duplicate title against an existing task", () => {
+void test("plan detects a duplicate title against an existing task", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -165,7 +165,7 @@ test("plan detects a duplicate title against an existing task", () => {
   }
 });
 
-test("plan holds a task in BACKLOG while its dependency is unfinished", () => {
+void test("plan holds a task in BACKLOG while its dependency is unfinished", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -198,7 +198,7 @@ test("plan holds a task in BACKLOG while its dependency is unfinished", () => {
   }
 });
 
-test("plan clears the dependency once the blocking task finishes", () => {
+void test("plan clears the dependency once the blocking task finishes", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -229,7 +229,7 @@ test("plan clears the dependency once the blocking task finishes", () => {
   }
 });
 
-test("plan moves an accepted conflict task to BACKLOG and clears it when the conflict ends", () => {
+void test("plan moves an accepted conflict task to BACKLOG and clears it when the conflict ends", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -258,7 +258,7 @@ test("plan moves an accepted conflict task to BACKLOG and clears it when the con
   }
 });
 
-test("plan never moves a task to DONE", () => {
+void test("plan never moves a task to DONE", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -275,7 +275,7 @@ test("plan never moves a task to DONE", () => {
   }
 });
 
-test("plan records a proposal metadata snapshot and a planning event", () => {
+void test("plan records a proposal metadata snapshot and a planning event", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -304,7 +304,7 @@ test("plan records a proposal metadata snapshot and a planning event", () => {
   }
 });
 
-test("plan works after a database reopen with no open handle", () => {
+void test("plan works after a database reopen with no open handle", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   const store = settings.store;
@@ -325,7 +325,7 @@ test("plan works after a database reopen with no open handle", () => {
   }
 });
 
-test("planning a proposal does not persist a discovery run", () => {
+void test("planning a proposal does not persist a discovery run", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -343,7 +343,7 @@ test("planning a proposal does not persist a discovery run", () => {
   }
 });
 
-test("discovery runs are persisted, recoverable and resumable", () => {
+void test("discovery runs are persisted, recoverable and resumable", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   let mainDbClosed = false;
@@ -379,7 +379,7 @@ test("discovery runs are persisted, recoverable and resumable", () => {
   }
 });
 
-test("plan reports unresolvable dependencies and holds the task in BACKLOG", () => {
+void test("plan reports unresolvable dependencies and holds the task in BACKLOG", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -413,7 +413,7 @@ test("plan reports unresolvable dependencies and holds the task in BACKLOG", () 
   }
 });
 
-test("plan keeps resolving the resolvable part of a dependency list", () => {
+void test("plan keeps resolving the resolvable part of a dependency list", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -440,7 +440,7 @@ test("plan keeps resolving the resolvable part of a dependency list", () => {
   }
 });
 
-test("plan records an event and planning metadata for an already planned task", () => {
+void test("plan records an event and planning metadata for an already planned task", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -479,7 +479,7 @@ test("plan records an event and planning metadata for an already planned task", 
   }
 });
 
-test("listDuplicateTitles returns non-DONE task titles that duplicate the input", () => {
+void test("listDuplicateTitles returns non-DONE task titles that duplicate the input", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -507,7 +507,7 @@ test("listDuplicateTitles returns non-DONE task titles that duplicate the input"
   }
 });
 
-test("dedupeProposals keeps the highest-ranked proposal per title-equivalent group", () => {
+void test("dedupeProposals keeps the highest-ranked proposal per title-equivalent group", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -546,7 +546,7 @@ test("dedupeProposals keeps the highest-ranked proposal per title-equivalent gro
   }
 });
 
-test("revalidateProposal rejects a title that duplicates an existing task", () => {
+void test("revalidateProposal rejects a title that duplicates an existing task", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -573,7 +573,7 @@ test("revalidateProposal rejects a title that duplicates an existing task", () =
   }
 });
 
-test("setMetadata does not touch lastRunAt and append-only planning events survive reopens", () => {
+void test("setMetadata does not touch lastRunAt and append-only planning events survive reopens", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   const store = settings.store;
@@ -606,7 +606,7 @@ test("setMetadata does not touch lastRunAt and append-only planning events survi
 // P1 — BACKLOG holders of a primary file block fresh proposals
 // ---------------------------------------------------------------------------
 
-test("a fresh proposal queues behind a BACKLOG-only primary-file holder", () => {
+void test("a fresh proposal queues behind a BACKLOG-only primary-file holder", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -662,7 +662,7 @@ test("a fresh proposal queues behind a BACKLOG-only primary-file holder", () => 
   }
 });
 
-test("a proposal-evidence holder blocks fresh proposals even without plan.primaryFile", () => {
+void test("a proposal-evidence holder blocks fresh proposals even without plan.primaryFile", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -709,7 +709,7 @@ test("a proposal-evidence holder blocks fresh proposals even without plan.primar
   }
 });
 
-test("two BACKLOG holders never both become READY for the same file", () => {
+void test("two BACKLOG holders never both become READY for the same file", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -769,7 +769,7 @@ test("two BACKLOG holders never both become READY for the same file", () => {
 // P2 — the conflict branch records dependencies instead of discarding them
 // ---------------------------------------------------------------------------
 
-test("a conflicted task records its dependencies and clears them in order", () => {
+void test("a conflicted task records its dependencies and clears them in order", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -831,7 +831,7 @@ test("a conflicted task records its dependencies and clears them in order", () =
 // P3 — exact title match outranks a higher-priority fuzzy match
 // ---------------------------------------------------------------------------
 
-test("dependency resolution prefers an exact title over a higher-priority fuzzy match", () => {
+void test("dependency resolution prefers an exact title over a higher-priority fuzzy match", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -862,7 +862,7 @@ test("dependency resolution prefers an exact title over a higher-priority fuzzy 
 // P4 — dependency ids without task records count as resolved but surface
 // ---------------------------------------------------------------------------
 
-test("promotion surfaces dependency ids whose task records are missing", () => {
+void test("promotion surfaces dependency ids whose task records are missing", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -895,7 +895,7 @@ test("promotion surfaces dependency ids whose task records are missing", () => {
   }
 });
 
-test("a conflictWith id without a task record is treated as resolved", () => {
+void test("a conflictWith id without a task record is treated as resolved", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -927,7 +927,7 @@ test("a conflictWith id without a task record is treated as resolved", () => {
 // P5 — dependency cycles are detected and never promoted
 // ---------------------------------------------------------------------------
 
-test("a mutual dependency cycle is reported explicitly and never promotes", () => {
+void test("a mutual dependency cycle is reported explicitly and never promotes", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -988,7 +988,7 @@ test("a mutual dependency cycle is reported explicitly and never promotes", () =
 // P6 — duplicate-decided tasks are re-checked every plan run
 // ---------------------------------------------------------------------------
 
-test("a duplicate-decided task stays unchanged while its source stays active", () => {
+void test("a duplicate-decided task stays unchanged while its source stays active", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {
@@ -1015,7 +1015,7 @@ test("a duplicate-decided task stays unchanged while its source stays active", (
   }
 });
 
-test("a duplicate-decided task is planned normally once the duplicate source is done", () => {
+void test("a duplicate-decided task is planned normally once the duplicate source is done", () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   try {

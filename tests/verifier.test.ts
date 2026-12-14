@@ -52,7 +52,7 @@ function neverAdapter(): OpenCodeAdapter {
   });
 }
 
-test("a PASS verdict transitions VERIFYING → DONE and records the evidence", async () => {
+void test("a PASS verdict transitions VERIFYING → DONE and records the evidence", async () => {
   const s = setup();
   try {
     const id = verifyingTask(s, "verify me", 6);
@@ -80,7 +80,7 @@ test("a PASS verdict transitions VERIFYING → DONE and records the evidence", a
   }
 });
 
-test("a FAIL verdict transitions VERIFYING → FAILED with the recorded reason", async () => {
+void test("a FAIL verdict transitions VERIFYING → FAILED with the recorded reason", async () => {
   const s = setup();
   try {
     const id = verifyingTask(s, "verify me");
@@ -100,7 +100,7 @@ test("a FAIL verdict transitions VERIFYING → FAILED with the recorded reason",
   }
 });
 
-test("a malformed response without a verdict fails and never passes", async () => {
+void test("a malformed response without a verdict fails and never passes", async () => {
   const s = setup();
   try {
     const id = verifyingTask(s, "verify me");
@@ -117,7 +117,7 @@ test("a malformed response without a verdict fails and never passes", async () =
   }
 });
 
-test("conflicting verdict lines are ambiguous and always fail", () => {
+void test("conflicting verdict lines are ambiguous and always fail", () => {
   assert.equal(parseVerdict("VERDICT: PASS\nthen again\nVERDICT: FAIL"), undefined);
   assert.equal(parseVerdict("no verdict at all"), undefined);
   const one = parseVerdict("stuff\nVERDICT: FAIL — broken build");
@@ -130,7 +130,7 @@ test("conflicting verdict lines are ambiguous and always fail", () => {
   assert.equal(pass?.verdict, "PASS");
 });
 
-test("a verifier timeout or error is a verification failure, never DONE", async () => {
+void test("a verifier timeout or error is a verification failure, never DONE", async () => {
   const s = setup();
   try {
     const id = verifyingTask(s, "verify me");
@@ -150,7 +150,7 @@ test("a verifier timeout or error is a verification failure, never DONE", async 
   }
 });
 
-test("verifyNext on an empty VERIFYING set returns undefined without prompting", async () => {
+void test("verifyNext on an empty VERIFYING set returns undefined without prompting", async () => {
   const s = setup();
   try {
     const none = await verifyNext(s.store, neverAdapter(), { directory: "/tmp/project" });
@@ -160,7 +160,7 @@ test("verifyNext on an empty VERIFYING set returns undefined without prompting",
   }
 });
 
-test("verifyNext verifies the highest-priority VERIFYING task", async () => {
+void test("verifyNext verifies the highest-priority VERIFYING task", async () => {
   const s = setup();
   try {
     const low = verifyingTask(s, "low priority verify", 1);
@@ -187,7 +187,7 @@ test("verifyNext verifies the highest-priority VERIFYING task", async () => {
   }
 });
 
-test("verifyTask skips tasks that are not in VERIFYING without touching state", async () => {
+void test("verifyTask skips tasks that are not in VERIFYING without touching state", async () => {
   const s = setup();
   try {
     const id = verifyingTask(s, "not verifying");
@@ -201,7 +201,7 @@ test("verifyTask skips tasks that are not in VERIFYING without touching state", 
   }
 });
 
-test("the verification prompt body starts with the VERIFY TASK marker", () => {
+void test("the verification prompt body starts with the VERIFY TASK marker", () => {
   const t = {
     id: "t1",
     title: "Fix leak",

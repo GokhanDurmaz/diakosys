@@ -68,7 +68,7 @@ function makeWorkflow(
 
 // ——— Active execution protection ————————————————————————————————————————
 
-test("recovery: a running execution with a valid lease is not recovered", async () => {
+void test("recovery: a running execution with a valid lease is not recovered", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -102,7 +102,7 @@ test("recovery: a running execution with a valid lease is not recovered", async 
   }
 });
 
-test("recovery: a recently renewed lease is not recovered", async () => {
+void test("recovery: a recently renewed lease is not recovered", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -137,7 +137,7 @@ test("recovery: a recently renewed lease is not recovered", async () => {
 
 // ——— Abandoned execution recovery ——————————————————————————————————————
 
-test("recovery: an expired lease is recovered", async () => {
+void test("recovery: an expired lease is recovered", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -186,7 +186,7 @@ test("recovery: an expired lease is recovered", async () => {
   }
 });
 
-test("recovery: a fresh null-owner execution is inside the ownership-acquisition window", async () => {
+void test("recovery: a fresh null-owner execution is inside the ownership-acquisition window", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -219,7 +219,7 @@ test("recovery: a fresh null-owner execution is inside the ownership-acquisition
   }
 });
 
-test("recovery: a stale null-owner execution is recovered after the grace period", async () => {
+void test("recovery: a stale null-owner execution is recovered after the grace period", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -261,7 +261,7 @@ test("recovery: a stale null-owner execution is recovered after the grace period
 
 // ——— Data integrity ——————————————————————————————————————————————————————
 
-test("recovery: completed stages remain completed", async () => {
+void test("recovery: completed stages remain completed", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -314,7 +314,7 @@ test("recovery: completed stages remain completed", async () => {
   }
 });
 
-test("recovery: does not re-execute completed stages", async () => {
+void test("recovery: does not re-execute completed stages", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -363,7 +363,7 @@ test("recovery: does not re-execute completed stages", async () => {
 
 // ——— Concurrency and idempotency ————————————————————————————————————————
 
-test("recovery: idempotent - repeated calls produce same result", async () => {
+void test("recovery: idempotent - repeated calls produce same result", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -406,7 +406,7 @@ test("recovery: idempotent - repeated calls produce same result", async () => {
   }
 });
 
-test("recovery: publishes exactly one workflow.failed event per recovered execution", async () => {
+void test("recovery: publishes exactly one workflow.failed event per recovered execution", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -457,7 +457,7 @@ test("recovery: publishes exactly one workflow.failed event per recovered execut
   }
 });
 
-test("recovery: handles concurrent recovery attempts safely", async () => {
+void test("recovery: handles concurrent recovery attempts safely", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, {
@@ -510,7 +510,7 @@ test("recovery: handles concurrent recovery attempts safely", async () => {
 
 // ——— Startup behavior ——————————————————————————————————————————————————————————
 
-test("recovery: handles execution with no stages gracefully", async () => {
+void test("recovery: handles execution with no stages gracefully", async () => {
   const h = setup();
   try {
     // Create an empty workflow
@@ -552,7 +552,7 @@ function freeCoordinatorLock(db: DatabaseSync): void {
   ).run();
 }
 
-test("recovery service: startup pass recovers once and stop is idempotent", async () => {
+void test("recovery service: startup pass recovers once and stop is idempotent", async () => {
   const h = setup();
   try {
     freeCoordinatorLock(h.db);
@@ -601,7 +601,7 @@ test("recovery service: startup pass recovers once and stop is idempotent", asyn
   }
 });
 
-test("recovery service: a non-positive check interval is rejected", () => {
+void test("recovery service: a non-positive check interval is rejected", () => {
   const h = setup();
   try {
     for (const checkIntervalMs of [0, -1, Number.NaN]) {

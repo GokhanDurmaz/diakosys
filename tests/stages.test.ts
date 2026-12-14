@@ -19,7 +19,7 @@ function capture(): { events: LifecycleEvent[]; logger: StageLogger; advance: (m
   };
 }
 
-test("StageLogger start emits started and complete emits completed with the elapsed duration", () => {
+void test("StageLogger start emits started and complete emits completed with the elapsed duration", () => {
   const { events, logger, advance } = capture();
   logger.start("evidence", { areaId: "architecture" });
   advance(250);
@@ -33,7 +33,7 @@ test("StageLogger start emits started and complete emits completed with the elap
   assert.equal((events[1] as unknown as Record<string, unknown>).sessionId, "ses_1");
 });
 
-test("StageLogger failed emits failed with the error and the elapsed duration", () => {
+void test("StageLogger failed emits failed with the error and the elapsed duration", () => {
   const { events, logger, advance } = capture();
   logger.start("opencode", { areaId: "tests" });
   advance(500);
@@ -45,7 +45,7 @@ test("StageLogger failed emits failed with the error and the elapsed duration", 
   assert.equal(events[1]!.durationMs, 500);
 });
 
-test("StageLogger start is idempotent per stage until the stage ends", () => {
+void test("StageLogger start is idempotent per stage until the stage ends", () => {
   const { events, logger, advance } = capture();
   logger.start("prompt", { areaId: "architecture" });
   logger.start("prompt", { areaId: "architecture" });
@@ -63,14 +63,14 @@ test("StageLogger start is idempotent per stage until the stage ends", () => {
   assert.equal(events[3]!.durationMs, 20);
 });
 
-test("StageLogger outcomes are no-ops for a stage that never started", () => {
+void test("StageLogger outcomes are no-ops for a stage that never started", () => {
   const { events, logger } = capture();
   logger.complete("response", { areaId: "architecture" });
   logger.failed("proposal", { areaId: "architecture", error: "never started" });
   assert.deepEqual(events, []);
 });
 
-test("StageLogger one-shot transitions always emit and carry no duration", () => {
+void test("StageLogger one-shot transitions always emit and carry no duration", () => {
   const { events, logger } = capture();
   logger.oneShot("proposal", "accepted", { areaId: "architecture" });
   logger.oneShot("proposal", "accepted", { areaId: "architecture" });
@@ -79,7 +79,7 @@ test("StageLogger one-shot transitions always emit and carry no duration", () =>
   assert.ok(events.every((e) => e.durationMs === undefined));
 });
 
-test("a throwing StageLogger observer cannot interrupt discovery", () => {
+void test("a throwing StageLogger observer cannot interrupt discovery", () => {
   const logger = new StageLogger({
     onLifecycle: () => {
       throw new Error("observer exploded");
@@ -94,7 +94,7 @@ test("a throwing StageLogger observer cannot interrupt discovery", () => {
   });
 });
 
-test("StageLogger elapsed is measured from the stage start", () => {
+void test("StageLogger elapsed is measured from the stage start", () => {
   const { logger, advance } = capture();
   assert.equal(logger.elapsed("evidence", "architecture"), undefined);
   logger.start("evidence", { areaId: "architecture" });

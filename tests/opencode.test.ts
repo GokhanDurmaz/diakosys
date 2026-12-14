@@ -11,7 +11,7 @@ import {
 } from "../src/opencode.ts";
 import { v1ReplyText } from "../src/opencode-v1.ts";
 
-test("parseModelString splits provider from model id keeping inside slashes", () => {
+void test("parseModelString splits provider from model id keeping inside slashes", () => {
   assert.deepEqual(parseModelString("Qwen-Mimo/Admin/model.gguf"), {
     providerID: "Qwen-Mimo",
     modelID: "Admin/model.gguf",
@@ -22,13 +22,13 @@ test("parseModelString splits provider from model id keeping inside slashes", ()
   });
 });
 
-test("parseModelString rejects malformed input", () => {
+void test("parseModelString rejects malformed input", () => {
   assert.throws(() => parseModelString("no-slash"));
   assert.throws(() => parseModelString("/leading-slash"));
   assert.throws(() => parseModelString("trailing/"));
 });
 
-test("v1ReplyText keeps text parts in order and drops reasoning and tool parts", () => {
+void test("v1ReplyText keeps text parts in order and drops reasoning and tool parts", () => {
   // Mirrors the v2 normalizeText filter: reasoning prose is full of balanced
   // bracket fragments that must not enter the JSON scan.
   const parts = [
@@ -40,7 +40,7 @@ test("v1ReplyText keeps text parts in order and drops reasoning and tool parts",
   assert.equal(v1ReplyText(parts), "first text second text");
 });
 
-test("v1ReplyText keeps reasoning prose out of the JSON-scanned reply", () => {
+void test("v1ReplyText keeps reasoning prose out of the JSON-scanned reply", () => {
   const parts = [
     { type: "reasoning", text: "I will answer with [a] balanced bracket" },
     { type: "text", text: '[{"title":"a b c d e","evidence":[]}]' },
@@ -50,13 +50,13 @@ test("v1ReplyText keeps reasoning prose out of the JSON-scanned reply", () => {
   assert.ok(!text.includes("I will answer"), "reasoning prose must not enter the scanned text");
 });
 
-test("v1ReplyText preserves typeless text parts (older replies) and handles empty input", () => {
+void test("v1ReplyText preserves typeless text parts (older replies) and handles empty input", () => {
   assert.equal(v1ReplyText([{ text: "legacy reply" }]), "legacy reply");
   assert.equal(v1ReplyText([{ type: "text", text: "" }]), "");
   assert.equal(v1ReplyText([]), "");
 });
 
-test("mock adapter records prompt inputs and returns canned result", async () => {
+void test("mock adapter records prompt inputs and returns canned result", async () => {
   const adapter = new MockOpenCodeAdapter((i) => `mock: ${i.title}`);
   const result = await adapter.prompt({
     title: "t",
@@ -70,7 +70,7 @@ test("mock adapter records prompt inputs and returns canned result", async () =>
   await adapter.close();
 });
 
-test("store rejects invalid transitions and persists nothing for them", () => {
+void test("store rejects invalid transitions and persists nothing for them", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-state-"));
   const db = openDatabase(path.join(dir, "tasks.db"));
   try {

@@ -70,7 +70,7 @@ function tmpRepo(): string {
   return dir;
 }
 
-test("cycle executes a READY task end-to-end: claim → execute → verify PASS → DONE", async () => {
+void test("cycle executes a READY task end-to-end: claim → execute → verify PASS → DONE", async () => {
   const s = setup();
   try {
     const id = readyTask(s, "Handle the NaN guard", 6);
@@ -108,7 +108,7 @@ test("cycle executes a READY task end-to-end: claim → execute → verify PASS 
   }
 });
 
-test("cycle verification FAIL transitions to FAILED with evidence", async () => {
+void test("cycle verification FAIL transitions to FAILED with evidence", async () => {
   const s = setup();
   try {
     const id = readyTask(s);
@@ -132,7 +132,7 @@ test("cycle verification FAIL transitions to FAILED with evidence", async () => 
   }
 });
 
-test("cycle verification ambiguity fails and is never treated as pass", async () => {
+void test("cycle verification ambiguity fails and is never treated as pass", async () => {
   const s = setup();
   try {
     const id = readyTask(s);
@@ -153,7 +153,7 @@ test("cycle verification ambiguity fails and is never treated as pass", async ()
   }
 });
 
-test("a completed prerequisite unblocks its dependent on the next round", async () => {
+void test("a completed prerequisite unblocks its dependent on the next round", async () => {
   const s = setup();
   try {
     const a = readyTask(s, "Fix evaluator first", 9);
@@ -183,7 +183,7 @@ test("a completed prerequisite unblocks its dependent on the next round", async 
   }
 });
 
-test("cycle stops at the execution limit with work still queued", async () => {
+void test("cycle stops at the execution limit with work still queued", async () => {
   const s = setup();
   try {
     const first = readyTask(s, "Handle the NaN guard", 6);
@@ -206,7 +206,7 @@ test("cycle stops at the execution limit with work still queued", async () => {
   }
 });
 
-test("cycle terminates with no-progress when nothing can advance", async () => {
+void test("cycle terminates with no-progress when nothing can advance", async () => {
   const s = setup();
   try {
     // a manual DISCOVERED task without a proposal payload cannot be planned
@@ -230,7 +230,7 @@ test("cycle terminates with no-progress when nothing can advance", async () => {
   }
 });
 
-test("mock discovery runs through the engine and the cycle completes it", async () => {
+void test("mock discovery runs through the engine and the cycle completes it", async () => {
   const s = setup();
   try {
     const repoDir = tmpRepo();
@@ -277,7 +277,7 @@ test("mock discovery runs through the engine and the cycle completes it", async 
   }
 });
 
-test("final task state and verification evidence survive close/reopen", async () => {
+void test("final task state and verification evidence survive close/reopen", async () => {
   const s = setup();
   try {
     const id = readyTask(s);
@@ -307,7 +307,7 @@ test("final task state and verification evidence survive close/reopen", async ()
   }
 });
 
-test("an execution failure inside the cycle is recorded and the cycle continues", async () => {
+void test("an execution failure inside the cycle is recorded and the cycle continues", async () => {
   const s = setup();
   try {
     const id = readyTask(s);

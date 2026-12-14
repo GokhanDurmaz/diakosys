@@ -19,7 +19,7 @@ function eventCount(db: DatabaseSync, minId: number): number {
   return Number(db.prepare("SELECT COUNT(*) AS c FROM task_events WHERE seq >= ?").get(minId)?.c ?? 0);
 }
 
-test("withWriteTx commits on success and the change persists", () => {
+void test("withWriteTx commits on success and the change persists", () => {
   const s = tempDb();
   try {
     let firstSeq = 0;
@@ -38,7 +38,7 @@ test("withWriteTx commits on success and the change persists", () => {
   }
 });
 
-test("withWriteTx rolls back on throw and the original error is preserved", () => {
+void test("withWriteTx rolls back on throw and the original error is preserved", () => {
   const s = tempDb();
   try {
     let firstSeq = 0;
@@ -60,7 +60,7 @@ test("withWriteTx rolls back on throw and the original error is preserved", () =
   }
 });
 
-test("nested withWriteTx is rejected through the SQLite nested-BEGIN error", () => {
+void test("nested withWriteTx is rejected through the SQLite nested-BEGIN error", () => {
   const s = tempDb();
   try {
     assert.throws(
@@ -88,7 +88,7 @@ test("nested withWriteTx is rejected through the SQLite nested-BEGIN error", () 
   }
 });
 
-test("txnNow() is only valid inside the active write transaction", () => {
+void test("txnNow() is only valid inside the active write transaction", () => {
   const s = tempDb();
   try {
     let captured: WriteTx | undefined;
@@ -103,7 +103,7 @@ test("txnNow() is only valid inside the active write transaction", () => {
   }
 });
 
-test("fresh timestamp sampling: every tx.now() call re-reads the clock source", () => {
+void test("fresh timestamp sampling: every tx.now() call re-reads the clock source", () => {
   const s = tempDb();
   try {
     let t = 10;

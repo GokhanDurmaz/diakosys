@@ -17,7 +17,7 @@ function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-orch-"));
 }
 
-test("schema is versioned and migrations run once", () => {
+void test("schema is versioned and migrations run once", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db1 = openDatabase(dbPath);
@@ -51,7 +51,7 @@ test("schema is versioned and migrations run once", () => {
  * Notification read state is a column on the event rows (migration 12), so an
  * older database has to gain it without losing its events.
  */
-test("migration 12 adds read state to an existing event table without touching its rows", () => {
+void test("migration 12 adds read state to an existing event table without touching its rows", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "legacy-events.db");
   const db = new DatabaseSync(dbPath);
@@ -88,7 +88,7 @@ test("migration 12 adds read state to an existing event table without touching i
   closeDatabase(db);
 });
 
-test("tasks and events survive close/reopen", () => {
+void test("tasks and events survive close/reopen", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
 
@@ -121,7 +121,7 @@ test("tasks and events survive close/reopen", () => {
   closeDatabase(db2);
 });
 
-test("list filters by state across restarts", () => {
+void test("list filters by state across restarts", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db1 = openDatabase(dbPath);
@@ -142,14 +142,14 @@ test("list filters by state across restarts", () => {
   closeDatabase(db2);
 });
 
-test("corrupt database file fails loudly", () => {
+void test("corrupt database file fails loudly", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   fs.writeFileSync(dbPath, "this is not sqlite");
   assert.throws(() => openDatabase(dbPath));
 });
 
-test("empty database file fails loudly", () => {
+void test("empty database file fails loudly", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   fs.writeFileSync(dbPath, "");
@@ -158,7 +158,7 @@ test("empty database file fails loudly", () => {
   assert.equal(fs.existsSync(path.join(dir, "tasks.db-wal")), false, "no WAL sidecar created");
 });
 
-test("valid database file is accepted", () => {
+void test("valid database file is accepted", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   // A real SQLite writer produced this file; openDatabase must accept it.
@@ -174,7 +174,7 @@ test("valid database file is accepted", () => {
   closeDatabase(db);
 });
 
-test("closeDatabase is idempotent", () => {
+void test("closeDatabase is idempotent", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -187,7 +187,7 @@ test("closeDatabase is idempotent", () => {
   }
 });
 
-test("stale v1 schema upgrades to v2 on reopen", () => {
+void test("stale v1 schema upgrades to v2 on reopen", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
 
@@ -257,7 +257,7 @@ test("stale v1 schema upgrades to v2 on reopen", () => {
   closeDatabase(db);
 });
 
-test("schema_info missing upgrades from scratch", () => {
+void test("schema_info missing upgrades from scratch", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const writer = new DatabaseSync(dbPath);
@@ -274,7 +274,7 @@ test("schema_info missing upgrades from scratch", () => {
   closeDatabase(db);
 });
 
-test("empty schema_info table upgrades from scratch", () => {
+void test("empty schema_info table upgrades from scratch", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const writer = new DatabaseSync(dbPath);
@@ -293,7 +293,7 @@ test("empty schema_info table upgrades from scratch", () => {
   closeDatabase(db);
 });
 
-test("duplicate schema_info version rows report the highest version", () => {
+void test("duplicate schema_info version rows report the highest version", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const writer = new DatabaseSync(dbPath);
@@ -315,7 +315,7 @@ test("duplicate schema_info version rows report the highest version", () => {
   closeDatabase(db);
 });
 
-test("discovery_runs carries the status index and the composite status/finished_at index", () => {
+void test("discovery_runs carries the status index and the composite status/finished_at index", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -329,7 +329,7 @@ test("discovery_runs carries the status index and the composite status/finished_
   closeDatabase(db);
 });
 
-test("discovery_runs schema matches migration v2", () => {
+void test("discovery_runs schema matches migration v2", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -366,7 +366,7 @@ function proposalMeta(store: TaskStore, title: string): Record<string, unknown> 
   return task === undefined ? {} : task.executionMetadata;
 }
 
-test("coordinator authorization: wrong owner and stale generation reject the proposal", () => {
+void test("coordinator authorization: wrong owner and stale generation reject the proposal", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -400,7 +400,7 @@ test("coordinator authorization: wrong owner and stale generation reject the pro
   }
 });
 
-test("coordinator authorization: an expired lock rejects the proposal", () => {
+void test("coordinator authorization: an expired lock rejects the proposal", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -423,7 +423,7 @@ test("coordinator authorization: an expired lock rejects the proposal", () => {
   }
 });
 
-test("proposal persistence is atomic: task, metadata, created and planned in one transaction", () => {
+void test("proposal persistence is atomic: task, metadata, created and planned in one transaction", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -459,7 +459,7 @@ test("proposal persistence is atomic: task, metadata, created and planned in one
   }
 });
 
-test("proposal persistence rolls back after a mid-batch failure", () => {
+void test("proposal persistence rolls back after a mid-batch failure", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);
@@ -635,7 +635,7 @@ function createPreV5Database(dbPath: string, events: readonly PreV5Event[] = [])
   }
 }
 
-test("migration v7 creates projects table", () => {
+void test("migration v7 creates projects table", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "workflows_v7.db");
   createPreV5Database(dbPath);
@@ -687,7 +687,7 @@ test("migration v7 creates projects table", () => {
   }
 });
 
-test("migration v8 adds lock owner metadata and preserves an existing v7 lock row", () => {
+void test("migration v8 adds lock owner metadata and preserves an existing v7 lock row", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "lock_v8.db");
 
@@ -743,7 +743,7 @@ test("migration v8 adds lock owner metadata and preserves an existing v7 lock ro
   }
 });
 
-test("migration v5 preserves all sse_events data", () => {
+void test("migration v5 preserves all sse_events data", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks_v5_data.db");
   const events: readonly PreV5Event[] = [
@@ -835,7 +835,7 @@ test("migration v5 preserves all sse_events data", () => {
   }
 });
 
-test("migration v5 creates proper indexes on sse_events", () => {
+void test("migration v5 creates proper indexes on sse_events", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks_v5_indexes.db");
   createPreV5Database(dbPath);
@@ -875,7 +875,7 @@ test("migration v5 creates proper indexes on sse_events", () => {
   }
 });
 
-test("migration v7 uses sequence for ordering", () => {
+void test("migration v7 uses sequence for ordering", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks_v7_order.db");
 
@@ -942,7 +942,7 @@ test("migration v7 uses sequence for ordering", () => {
   }
 });
 
-test("reopening a migrated database does not execute migration v7 again", () => {
+void test("reopening a migrated database does not execute migration v7 again", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks_v7_reopen.db");
   createPreV5Database(dbPath, [
@@ -1001,7 +1001,7 @@ test("reopening a migrated database does not execute migration v7 again", () => 
   }
 });
 
-test("proposal persistence uses one transaction per proposal", () => {
+void test("proposal persistence uses one transaction per proposal", () => {
   const dir = tempDir();
   const dbPath = path.join(dir, "tasks.db");
   const db = openDatabase(dbPath);

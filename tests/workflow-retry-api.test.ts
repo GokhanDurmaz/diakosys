@@ -165,7 +165,7 @@ async function waitForTerminal(
   assert.fail(`timed out waiting for a terminal execution state; last: ${JSON.stringify(last)}`);
 }
 
-test(
+void test(
   "retry API: a failed stage is retried and the execution completes without re-running stage 0",
   { timeout: 20_000 },
   async () => {
@@ -238,7 +238,7 @@ test(
   },
 );
 
-test(
+void test(
   "retry API: a stage with a failed predecessor is rejected and the execution stays failed",
   { timeout: 20_000 },
   async () => {
@@ -301,7 +301,7 @@ test(
   },
 );
 
-test(
+void test(
   "retry API: the retry limit rejects the fourth attempt with 429",
   { timeout: 20_000 },
   async () => {
@@ -352,7 +352,7 @@ test(
   },
 );
 
-test(
+void test(
   "retry API: an unknown execution and an out-of-range stage index are rejected",
   { timeout: 15_000 },
   async () => {

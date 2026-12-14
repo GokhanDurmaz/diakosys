@@ -222,7 +222,7 @@ function seedEvents(dbPath: string): void {
   }
 }
 
-test("analytics: execution totals, rates, durations and retry semantics", { timeout: 15_000 }, async () => {
+void test("analytics: execution totals, rates, durations and retry semantics", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -252,7 +252,7 @@ test("analytics: execution totals, rates, durations and retry semantics", { time
   }
 });
 
-test("analytics: range boundaries are half-open [from, to)", { timeout: 15_000 }, async () => {
+void test("analytics: range boundaries are half-open [from, to)", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -282,7 +282,7 @@ test("analytics: range boundaries are half-open [from, to)", { timeout: 15_000 }
   }
 });
 
-test("analytics: empty dataset yields zeros and null rates, zero-filled trend", { timeout: 15_000 }, async () => {
+void test("analytics: empty dataset yields zeros and null rates, zero-filled trend", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     const from = new Date(EPOCH).toISOString();
@@ -304,7 +304,7 @@ test("analytics: empty dataset yields zeros and null rates, zero-filled trend", 
   }
 });
 
-test("analytics: invalid ranges and intervals return 400", { timeout: 15_000 }, async () => {
+void test("analytics: invalid ranges and intervals return 400", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     const badRange = await getJson(
@@ -328,7 +328,7 @@ test("analytics: invalid ranges and intervals return 400", { timeout: 15_000 }, 
   }
 });
 
-test("analytics: task throughput counts completions from event history, not current status", { timeout: 15_000 }, async () => {
+void test("analytics: task throughput counts completions from event history, not current status", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -363,7 +363,7 @@ test("analytics: task throughput counts completions from event history, not curr
   }
 });
 
-test("analytics: backlog trend never goes negative and uses cumulative history", { timeout: 15_000 }, async () => {
+void test("analytics: backlog trend never goes negative and uses cumulative history", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedTasks(harness.dbPath);
@@ -385,7 +385,7 @@ test("analytics: backlog trend never goes negative and uses cumulative history",
   }
 });
 
-test("analytics: agent performance attributes stages, redacts errors, and isolates unassigned stages", { timeout: 15_000 }, async () => {
+void test("analytics: agent performance attributes stages, redacts errors, and isolates unassigned stages", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -426,7 +426,7 @@ test("analytics: agent performance attributes stages, redacts errors, and isolat
   }
 });
 
-test("analytics: event explorer filtering, search, and detail endpoint", { timeout: 15_000 }, async () => {
+void test("analytics: event explorer filtering, search, and detail endpoint", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedEvents(harness.dbPath);
@@ -478,7 +478,7 @@ test("analytics: event explorer filtering, search, and detail endpoint", { timeo
   }
 });
 
-test("analytics: cursor pagination is stable when new events arrive between pages", { timeout: 15_000 }, async () => {
+void test("analytics: cursor pagination is stable when new events arrive between pages", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedEvents(harness.dbPath);
@@ -527,7 +527,7 @@ test("analytics: cursor pagination is stable when new events arrive between page
   }
 });
 
-test("analytics: invalid event filter parameters return 400", { timeout: 15_000 }, async () => {
+void test("analytics: invalid event filter parameters return 400", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     const badLimit = await getJson(`${harness.baseUrl}/api/analytics/events?limit=0`);
@@ -543,7 +543,7 @@ test("analytics: invalid event filter parameters return 400", { timeout: 15_000 
   }
 });
 
-test("analytics: agent activity is a bucketed time series consistent with the totals", { timeout: 15_000 }, async () => {
+void test("analytics: agent activity is a bucketed time series consistent with the totals", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -609,7 +609,7 @@ test("analytics: agent activity is a bucketed time series consistent with the to
   }
 });
 
-test("analytics: the agents endpoint rejects an unsupported interval", { timeout: 15_000 }, async () => {
+void test("analytics: the agents endpoint rejects an unsupported interval", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     const response = await getJson(`${harness.baseUrl}/api/analytics/agents?interval=week`);
@@ -623,7 +623,7 @@ test("analytics: the agents endpoint rejects an unsupported interval", { timeout
   }
 });
 
-test("analytics: execution trend durations use finished executions per bucket", { timeout: 15_000 }, async () => {
+void test("analytics: execution trend durations use finished executions per bucket", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedExecutions(harness.dbPath);
@@ -649,7 +649,7 @@ test("analytics: execution trend durations use finished executions per bucket", 
   }
 });
 
-test("analytics: event facets list event types and aggregate types", { timeout: 15_000 }, async () => {
+void test("analytics: event facets list event types and aggregate types", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedEvents(harness.dbPath);
@@ -664,7 +664,7 @@ test("analytics: event facets list event types and aggregate types", { timeout: 
   }
 });
 
-test("analytics: the event explorer filters by aggregate type (task vs execution)", { timeout: 15_000 }, async () => {
+void test("analytics: the event explorer filters by aggregate type (task vs execution)", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     seedEvents(harness.dbPath);
@@ -695,7 +695,7 @@ test("analytics: the event explorer filters by aggregate type (task vs execution
   }
 });
 
-test("analytics: migration v11 creates the analytics indexes and query plans use them", { timeout: 15_000 }, async () => {
+void test("analytics: migration v11 creates the analytics indexes and query plans use them", { timeout: 15_000 }, async () => {
   const harness = await startHarness();
   try {
     const db = openDatabase(harness.dbPath);

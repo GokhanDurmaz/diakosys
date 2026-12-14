@@ -28,7 +28,7 @@ function area(key: string): DiscoveryArea {
   return DISCOVERY_AREAS.find((a) => a.key === key)!;
 }
 
-test("selectFilesForArea returns repository-relative path strings that resolve under repoDir", () => {
+void test("selectFilesForArea returns repository-relative path strings that resolve under repoDir", () => {
   // Regression: walk() collects path strings while the old selection read
   // entry.file off them, so every selected path was undefined and evidence
   // extraction crashed on path.join(repoDir, undefined).
@@ -48,7 +48,7 @@ test("selectFilesForArea returns repository-relative path strings that resolve u
   }
 });
 
-test("keyword-matched content ranks ahead; the manifest priority fills the rest (production code first)", () => {
+void test("keyword-matched content ranks ahead; the manifest priority fills the rest (production code first)", () => {
   const dir = tmpRepo();
   try {
     // None of these contents match the reliability keyword table; only the
@@ -70,7 +70,7 @@ test("keyword-matched content ranks ahead; the manifest priority fills the rest 
   }
 });
 
-test("an area without a keyword table keeps the generic manifest order and slices to the limit", () => {
+void test("an area without a keyword table keeps the generic manifest order and slices to the limit", () => {
   const dir = tmpRepo();
   try {
     fs.mkdirSync(path.join(dir, "src/test/java/io/diakosys"), { recursive: true });
@@ -98,7 +98,7 @@ test("an area without a keyword table keeps the generic manifest order and slice
   }
 });
 
-test("extractSourceEvidence keeps verbatim keyword neighbourhoods with real line numbers", () => {
+void test("extractSourceEvidence keeps verbatim keyword neighbourhoods with real line numbers", () => {
   const dir = tmpRepo();
   try {
     const file = "src/main/java/io/diakosys/HealthEvaluator.java";
@@ -129,7 +129,7 @@ test("extractSourceEvidence keeps verbatim keyword neighbourhoods with real line
   }
 });
 
-test("empty evidence and missing optional files are handled safely", () => {
+void test("empty evidence and missing optional files are handled safely", () => {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-dis-ev-empty-"));
   try {
     // no src/config/docs roots at all: nothing to select, nothing crashes
@@ -156,7 +156,7 @@ test("empty evidence and missing optional files are handled safely", () => {
   }
 });
 
-test("the engine progresses past evidence selection: the prompt manifest lists real selected paths", async () => {
+void test("the engine progresses past evidence selection: the prompt manifest lists real selected paths", async () => {
   const dir = tmpRepo();
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-dis-ev-cache-"));
   const adapter = new MockOpenCodeAdapter(() => "[]");
@@ -197,7 +197,7 @@ test("the engine progresses past evidence selection: the prompt manifest lists r
   }
 });
 
-test("areaInstruction renders the optional evidence block before the manifest section", () => {
+void test("areaInstruction renders the optional evidence block before the manifest section", () => {
   const dir = tmpRepo();
   try {
     const manifest = selectFilesForArea(dir, area("reliability"), 120).join("\n");
@@ -221,7 +221,7 @@ test("areaInstruction renders the optional evidence block before the manifest se
 // old drop-over-cap behaviour silently discarded every realistic source file's
 // evidence from the prompt (files over 1200 chars were skipped entirely).
 
-test("an over-long excerpt is truncated, not dropped: the file still contributes evidence", () => {
+void test("an over-long excerpt is truncated, not dropped: the file still contributes evidence", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-dis-ev-cap-"));
   fs.mkdirSync(path.join(dir, "src/main/java/io/diakosys"), { recursive: true });
   try {
@@ -256,7 +256,7 @@ test("an over-long excerpt is truncated, not dropped: the file still contributes
 // between the walk and the excerpt read) used to throw out of
 // extractSourceEvidence with no catch between there and the run loop.
 
-test("an unreadable file is skipped by extractSourceEvidence; other files still excerpt", { skip: process.platform === "win32" ? "POSIX file permissions only" : false }, () => {
+void test("an unreadable file is skipped by extractSourceEvidence; other files still excerpt", { skip: process.platform === "win32" ? "POSIX file permissions only" : false }, () => {
   const dir = tmpRepo();
   try {
     const readable = "src/main/java/io/diakosys/HealthEvaluator.java";

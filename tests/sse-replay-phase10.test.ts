@@ -33,7 +33,7 @@ const createTestDbWithBus = (): { db: DatabaseSync; bus: EventBus } => {
   return { db, bus };
 };
 
-describe("SSE Replay-to-Live Transition Guarantees", () => {
+void describe("SSE Replay-to-Live Transition Guarantees", () => {
   let testFiles: { db: DatabaseSync; bus: EventBus }[] = [];
 
   afterEach(() => {
@@ -46,7 +46,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     testFiles = [];
   });
 
-  it("should deliver events in correct order during replay", async () => {
+  void it("should deliver events in correct order during replay", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -78,7 +78,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should not lose events published during replay", async () => {
+  void it("should not lose events published during replay", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -138,7 +138,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should not deliver duplicate events after replay completes", async () => {
+  void it("should not deliver duplicate events after replay completes", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -171,7 +171,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should correctly handle Last-Event-ID from middle of history", async () => {
+  void it("should correctly handle Last-Event-ID from middle of history", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -201,7 +201,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should handle multiple concurrent publications during replay without loss", async () => {
+  void it("should handle multiple concurrent publications during replay without loss", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -262,7 +262,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should handle client disconnection and cleanup properly", async () => {
+  void it("should handle client disconnection and cleanup properly", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -300,7 +300,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     });
   });
 
-  it("should handle reconnection with Last-Event-ID correctly", async () => {
+  void it("should handle reconnection with Last-Event-ID correctly", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -358,7 +358,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     sub2();
   });
 
-  it("should handle empty replay history followed by live events", async () => {
+  void it("should handle empty replay history followed by live events", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 
@@ -391,7 +391,7 @@ describe("SSE Replay-to-Live Transition Guarantees", () => {
     subscription();
   });
 
-  it("should maintain correct ordering across replay and live events", async () => {
+  void it("should maintain correct ordering across replay and live events", async () => {
     const { db, bus } = createTestDbWithBus();
     testFiles.push({ db, bus });
 

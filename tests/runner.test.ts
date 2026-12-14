@@ -22,7 +22,7 @@ function setup(): { store: TaskStore; db: DatabaseSync; dbPath: string; close():
   };
 }
 
-test("executeNext is a no-op for an empty queue", async () => {
+void test("executeNext is a no-op for an empty queue", async () => {
   const s = setup();
   try {
     const adapter = new MockOpenCodeAdapter(() => "reply");
@@ -39,7 +39,7 @@ test("executeNext is a no-op for an empty queue", async () => {
   }
 });
 
-test("successful execution: claim → prompt → REVIEW → VERIFYING, output recorded under the lease", async () => {
+void test("successful execution: claim → prompt → REVIEW → VERIFYING, output recorded under the lease", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "compile it", description: "make gradle pass", priority: 2 });
@@ -81,7 +81,7 @@ test("successful execution: claim → prompt → REVIEW → VERIFYING, output re
   }
 });
 
-test("failing execution transitions to FAILED with persisted error metadata and failure classification", async () => {
+void test("failing execution transitions to FAILED with persisted error metadata and failure classification", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "will fail" });
@@ -111,7 +111,7 @@ test("failing execution transitions to FAILED with persisted error metadata and 
   }
 });
 
-test("prompt timeout returns FAILED in-band instead of throwing from the timer", async () => {
+void test("prompt timeout returns FAILED in-band instead of throwing from the timer", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "hangs forever" });
@@ -139,7 +139,7 @@ test("prompt timeout returns FAILED in-band instead of throwing from the timer",
   }
 });
 
-test("executions are persisted so state matches across reopen", async () => {
+void test("executions are persisted so state matches across reopen", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-run2-"));
   const dbPath = path.join(dir, "tasks.db");
   const db1 = openDatabase(dbPath);
@@ -164,7 +164,7 @@ test("executions are persisted so state matches across reopen", async () => {
 
 // ——— heartbeat, cancellation and lease loss ————————————————————————————————————————
 
-test("heartbeat renews the lease during a long prompt", async () => {
+void test("heartbeat renews the lease during a long prompt", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "long run", description: "keep working", priority: 2 });
@@ -194,7 +194,7 @@ test("heartbeat renews the lease during a long prompt", async () => {
   }
 });
 
-test("lease loss aborts the adapter with the in-flight session id", async () => {
+void test("lease loss aborts the adapter with the in-flight session id", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "long run", description: "keep working", priority: 2 });
@@ -224,7 +224,7 @@ test("lease loss aborts the adapter with the in-flight session id", async () => 
   }
 });
 
-test("cancellation names the session id the runner captured from the prompt", async () => {
+void test("cancellation names the session id the runner captured from the prompt", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "long run", description: "keep working", priority: 2 });
@@ -250,7 +250,7 @@ test("cancellation names the session id the runner captured from the prompt", as
   }
 });
 
-test("late results arriving after lease loss are discarded, never persisted", async () => {
+void test("late results arriving after lease loss are discarded, never persisted", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "long run", description: "keep working", priority: 2 });
@@ -282,7 +282,7 @@ test("late results arriving after lease loss are discarded, never persisted", as
 
 // ——— stale exec_gen ————————————————————————————————————————————————————————
 
-test("a stale exec_gen never persists output, task mutations or events", async () => {
+void test("a stale exec_gen never persists output, task mutations or events", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "stale write", description: "x", priority: 2 });
@@ -318,7 +318,7 @@ test("a stale exec_gen never persists output, task mutations or events", async (
 
 // ——— structured failure metadata —————————————————————————————————————————————————————
 
-test("structured failure metadata is persisted, never inferred from the message", async () => {
+void test("structured failure metadata is persisted, never inferred from the message", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "fails structured", description: "x", priority: 2 });
@@ -357,7 +357,7 @@ test("structured failure metadata is persisted, never inferred from the message"
 
 // ——— fresh session behavior ——————————————————————————————————————————————————————
 
-test("freshSession: creates a new session before prompting when enabled", async () => {
+void test("freshSession: creates a new session before prompting when enabled", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "fresh run", description: "test fresh session", priority: 2 });
@@ -386,7 +386,7 @@ test("freshSession: creates a new session before prompting when enabled", async 
   }
 });
 
-test("freshSession with agent: creates session bound to the specified agent", async () => {
+void test("freshSession with agent: creates session bound to the specified agent", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "agent test", description: "test agent binding", priority: 2 });
@@ -411,7 +411,7 @@ test("freshSession with agent: creates session bound to the specified agent", as
   }
 });
 
-test("freshSession false: does not create additional session (preserves default behavior)", async () => {
+void test("freshSession false: does not create additional session (preserves default behavior)", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "no fresh", description: "test no fresh", priority: 2 });
@@ -434,7 +434,7 @@ test("freshSession false: does not create additional session (preserves default 
   }
 });
 
-test("freshSession undefined: preserves existing queue/discovery behavior (no extra session)", async () => {
+void test("freshSession undefined: preserves existing queue/discovery behavior (no extra session)", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "default behavior", description: "test default", priority: 2 });

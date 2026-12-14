@@ -53,7 +53,7 @@ function opAndStage(line: string): { level: string; op: string; stage: string; e
   return { level: m[4] ?? "", op: m[5] ?? "", stage: m[6] ?? "", event: m[7] ?? "" };
 }
 
-test("lifecycle lines render the level/operation/stage/event columns and structured fields", () => {
+void test("lifecycle lines render the level/operation/stage/event columns and structured fields", () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink, now: fakeClock([1_000, 1_250]).now });
   logger.start("execute", "claim", { taskId: "t-1", attempts: 2 });
@@ -83,7 +83,7 @@ test("lifecycle lines render the level/operation/stage/event columns and structu
   assert.match(lines[3]!, /error=prompt failed: adapter closed/);
 });
 
-test("log() strips reserved keys (level/operation/stage/event/durationMs/elapsedMs) from extra", () => {
+void test("log() strips reserved keys (level/operation/stage/event/durationMs/elapsedMs) from extra", () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink });
   logger.log("INFO", "discover", "run", "started", {
@@ -105,7 +105,7 @@ test("log() strips reserved keys (level/operation/stage/event/durationMs/elapsed
   assert.equal(opAndStage(line)?.event, "started");
 });
 
-test("stage tracking is keyed by operation+stage so claim and prompt coexist under execute", () => {
+void test("stage tracking is keyed by operation+stage so claim and prompt coexist under execute", () => {
   const { lines, sink } = capturingSink();
   // start claim @1000, start prompt @1200, complete claim @1500, complete prompt @1900
   const logger = new LifecycleLogger({ sink, now: fakeClock([1_000, 1_200, 1_500, 1_900]).now });
@@ -123,7 +123,7 @@ test("stage tracking is keyed by operation+stage so claim and prompt coexist und
   assert.doesNotMatch(promptCompleted, /durationMs=500/);
 });
 
-test("heartbeat reports pending with elapsedMs (never model progress)", () => {
+void test("heartbeat reports pending with elapsedMs (never model progress)", () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink, now: fakeClock([1_000, 6_000]).now });
   logger.start("execute", "prompt", { taskId: "t-1" });
@@ -140,7 +140,7 @@ test("heartbeat reports pending with elapsedMs (never model progress)", () => {
   assert.doesNotMatch(orphan, /elapsedMs/);
 });
 
-test("beginHeartbeat fires on the configured interval and complete() stops it", async () => {
+void test("beginHeartbeat fires on the configured interval and complete() stops it", async () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink, heartbeatEveryMs: 25 });
   logger.start("execute", "prompt", { taskId: "t-1" });
@@ -156,7 +156,7 @@ test("beginHeartbeat fires on the configured interval and complete() stops it", 
   assert.match(lines[lines.length - 1]!, /durationMs=\d+/);
 });
 
-test("setHeartbeatEveryMs(0) disables heartbeats", async () => {
+void test("setHeartbeatEveryMs(0) disables heartbeats", async () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink, heartbeatEveryMs: 25 });
   logger.setHeartbeatEveryMs(0);
@@ -168,7 +168,7 @@ test("setHeartbeatEveryMs(0) disables heartbeats", async () => {
   assert.equal(lines.length, 2);
 });
 
-test("a failing sink never breaks execution (logging failures are swallowed)", () => {
+void test("a failing sink never breaks execution (logging failures are swallowed)", () => {
   const logger = new LifecycleLogger({
     sink: () => {
       throw new Error("sink exploded (e.g. EPIPE)");
@@ -191,7 +191,7 @@ test("a failing sink never breaks execution (logging failures are swallowed)", (
   logger.complete("execute", "prompt", { taskId: "t-2" });
 });
 
-test("close() tears down heartbeats and stage tracking (success and error paths)", async () => {
+void test("close() tears down heartbeats and stage tracking (success and error paths)", async () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink, heartbeatEveryMs: 25 });
   logger.start("execute", "prompt", { taskId: "t-1" });
@@ -210,7 +210,7 @@ test("close() tears down heartbeats and stage tracking (success and error paths)
   assert.equal(lines.length, afterClose + 2);
 });
 
-test("emitEvent bridges internal emitters (discovery engine) and preserves their durationMs", () => {
+void test("emitEvent bridges internal emitters (discovery engine) and preserves their durationMs", () => {
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({ sink });
   const ev: LifecycleEvent = {
@@ -245,7 +245,7 @@ function mockCycleAdapter(verifyReply: "PASS" | "FAIL"): OpenCodeAdapter {
   });
 }
 
-test("runCycle emits lifecycle events through onOutput for real executions and transitions", async () => {
+void test("runCycle emits lifecycle events through onOutput for real executions and transitions", async () => {
   const s = setupDb();
   const { lines, sink } = capturingSink();
   const logger = new LifecycleLogger({
@@ -307,7 +307,7 @@ test("runCycle emits lifecycle events through onOutput for real executions and t
   }
 });
 
-test("a lifecycle logger is not required: runCycle output is unchanged without one", async () => {
+void test("a lifecycle logger is not required: runCycle output is unchanged without one", async () => {
   const s = setupDb();
   try {
     const store = new TaskStore(s.db);
@@ -374,7 +374,7 @@ async function cli(args: string[], dbPath: string, home: string): Promise<CliRun
   }
 }
 
-test("lifecycle output is absent by default: run --mock keeps its exact stdout", async () => {
+void test("lifecycle output is absent by default: run --mock keeps its exact stdout", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["run", "--mock"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -382,7 +382,7 @@ test("lifecycle output is absent by default: run --mock keeps its exact stdout",
   assert.doesNotMatch(r.stdout, LINE);
 });
 
-test("lifecycle output is absent by default: plan keeps its exact stdout", async () => {
+void test("lifecycle output is absent by default: plan keeps its exact stdout", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["plan"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -390,7 +390,7 @@ test("lifecycle output is absent by default: plan keeps its exact stdout", async
   assert.doesNotMatch(r.stdout, LINE);
 });
 
-test("lifecycle output is absent by default: cycle --mock --no-discovery keeps its stdout", async () => {
+void test("lifecycle output is absent by default: cycle --mock --no-discovery keeps its stdout", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock", "--no-discovery"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -398,7 +398,7 @@ test("lifecycle output is absent by default: cycle --mock --no-discovery keeps i
   assert.doesNotMatch(r.stdout, LINE);
 });
 
-test("run --mock --lifecycle prints execution lifecycle events", async () => {
+void test("run --mock --lifecycle prints execution lifecycle events", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["run", "--mock", "--lifecycle"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -410,7 +410,7 @@ test("run --mock --lifecycle prints execution lifecycle events", async () => {
   assert.match(r.stdout, /queue empty \(no READY task\)/);
 });
 
-test("plan --lifecycle prints plan lifecycle events and passes argument validation", async () => {
+void test("plan --lifecycle prints plan lifecycle events and passes argument validation", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["plan", "--lifecycle"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -421,7 +421,7 @@ test("plan --lifecycle prints plan lifecycle events and passes argument validati
   assert.match(r.stdout, /total=0/);
 });
 
-test("plan --lifecycle still rejects genuinely unknown flags (only --lifecycle is stripped)", async () => {
+void test("plan --lifecycle still rejects genuinely unknown flags (only --lifecycle is stripped)", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["plan", "--lifecycle", "--bogus"], dbPath, home);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -429,7 +429,7 @@ test("plan --lifecycle still rejects genuinely unknown flags (only --lifecycle i
   assert.equal(fs.existsSync(dbPath), false, "validation must run before the database is opened");
 });
 
-test("cycle --mock --no-discovery --lifecycle prints cycle lifecycle events end-to-end", async () => {
+void test("cycle --mock --no-discovery --lifecycle prints cycle lifecycle events end-to-end", async () => {
   const { dbPath, home } = tempTarget();
   const r = await cli(["cycle", "--mock", "--no-discovery", "--lifecycle"], dbPath, home);
   assert.equal(r.code, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -453,7 +453,7 @@ test("cycle --mock --no-discovery --lifecycle prints cycle lifecycle events end-
   assert.match(r.stdout, /round {2,}stopped/);
 });
 
-test("cycle lock refusal is reported on the lifecycle channel and still exits 1", async () => {
+void test("cycle lock refusal is reported on the lifecycle channel and still exits 1", async () => {
   const { dbPath, home } = tempTarget();
   // a foreign coordinator holds the instance lock
   const holder = openDatabase(dbPath);
@@ -469,7 +469,7 @@ test("cycle lock refusal is reported on the lifecycle channel and still exits 1"
   // the command must exit cleanly: the closed logger cannot keep the loop alive
 });
 
-test("discover --lifecycle emits the engine's start event and releases resources on the failure path", async () => {
+void test("discover --lifecycle emits the engine's start event and releases resources on the failure path", async () => {
   const { dbPath, home } = tempTarget();
   const adapter = new MockOpenCodeAdapter(() => "[]");
   const savedEnv: NodeJS.ProcessEnv = {

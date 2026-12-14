@@ -19,7 +19,7 @@ function tmpRepo(): string {
   return dir;
 }
 
-test("extraction handles fenced arrays, prose wrapping and wrapper objects", () => {
+void test("extraction handles fenced arrays, prose wrapping and wrapper objects", () => {
   const fenced = "```json\n[{\"title\":\"a b c d e\"}]\n```\n";
   assert.equal(extractJsonCandidates(fenced).items.length, 1);
 
@@ -37,7 +37,7 @@ test("extraction handles fenced arrays, prose wrapping and wrapper objects", () 
   assert.equal(extractJsonCandidates(single).items.length, 1);
 });
 
-test("extraction does not double-count array elements", () => {
+void test("extraction does not double-count array elements", () => {
   const two = '[{"title":"one","evidence":[]},{"title":"two","evidence":[]}]';
   assert.equal(extractJsonCandidates(two).items.length, 2);
   assert.deepEqual(
@@ -55,7 +55,7 @@ test("extraction does not double-count array elements", () => {
   assert.equal(extractJsonCandidates(single).items.length, 1);
 });
 
-test("extraction reports malformed segments instead of throwing", () => {
+void test("extraction reports malformed segments instead of throwing", () => {
   const messy = 'Intent: {"title":"oops", broken [ {"title":"good item 1"} ] trailing';
   const { items, parseErrors } = extractJsonCandidates(messy);
   assert.equal(items.length, 1);
@@ -68,7 +68,7 @@ test("extraction reports malformed segments instead of throwing", () => {
   assert.strictEqual(extractJsonCandidates("unbalanced [{").items.length, 0);
 });
 
-test("extraction reports a JSON scalar value as a parse error", () => {
+void test("extraction reports a JSON scalar value as a parse error", () => {
   // A scalar nested inside an array is model noise and is filtered out —
   // it must never reach proposal validation as a false candidate.
   assert.equal(extractJsonCandidates('[12345]').items.length, 0);
@@ -78,7 +78,7 @@ test("extraction reports a JSON scalar value as a parse error", () => {
   assert.equal(extractJsonCandidates('{"a": 12345}').parseErrors.length, 1);
 });
 
-test("malformed arrays never throw and report one undecodable parse error", () => {
+void test("malformed arrays never throw and report one undecodable parse error", () => {
   for (const text of ['[{oops:1, evidence:[]}]', '[{"title":"x",bad}]']) {
     const { items, parseErrors } = extractJsonCandidates(text);
     assert.equal(items.length, 0, text);
@@ -87,7 +87,7 @@ test("malformed arrays never throw and report one undecodable parse error", () =
   }
 });
 
-test("valid array elements are not re-reported as parse errors", () => {
+void test("valid array elements are not re-reported as parse errors", () => {
   const shaped = '[{"title":"a b c d e"}]';
   const one = extractJsonCandidates(shaped);
   assert.equal(one.items.length, 1);
@@ -100,7 +100,7 @@ test("valid array elements are not re-reported as parse errors", () => {
   assert.equal(two.parseErrors.length, 0);
 });
 
-test("prose brackets are never candidates: [from] alongside a valid array", () => {
+void test("prose brackets are never candidates: [from] alongside a valid array", () => {
   // Live MiMo regression: explanatory prose with bracketed words ([from]) used
   // to surface as "malformed segment" rejections next to the real proposals.
   const text = 'The evidence comes [from] the manifest, [note: check] so:\n[{"title":"a b c d e","evidence":[]}]\nDone.';
@@ -111,7 +111,7 @@ test("prose brackets are never candidates: [from] alongside a valid array", () =
   assert.deepEqual(truncated, []);
 });
 
-test("a numeric prose bracket creates no false proposal", () => {
+void test("a numeric prose bracket creates no false proposal", () => {
   // [1] parses as a one-element number array; its scalar element is filtered
   // instead of flowing into validation as an unvalidatable item.
   const { items, parseErrors, truncated } = extractJsonCandidates("see step [1] and [2] for details, also [from tests]");
@@ -120,13 +120,13 @@ test("a numeric prose bracket creates no false proposal", () => {
   assert.deepEqual(truncated, []);
 });
 
-test("scalar elements inside a valid array are filtered before validation", () => {
+void test("scalar elements inside a valid array are filtered before validation", () => {
   const { items, parseErrors } = extractJsonCandidates('["from", 1, {"title":"x b c d e","evidence":[]}, true, null]');
   assert.deepEqual(items, [{ title: "x b c d e", evidence: [] }]);
   assert.equal(parseErrors.length, 0);
 });
 
-test("a truncated JSON tail is detected with and without balanced junk elsewhere", () => {
+void test("a truncated JSON tail is detected with and without balanced junk elsewhere", () => {
   // Plain truncation mid-array: the deliverable was cut off.
   const plain = extractJsonCandidates('[{"title": "cut off here');
   assert.equal(plain.truncated.length, 1);
@@ -151,7 +151,7 @@ test("a truncated JSON tail is detected with and without balanced junk elsewhere
   assert.equal(fenced.items.length, 1);
 });
 
-test("ordinary prose with unmatched brackets never reports truncation", () => {
+void test("ordinary prose with unmatched brackets never reports truncation", () => {
   assert.deepEqual(extractJsonCandidates("see [note about {things").truncated, []);
   assert.deepEqual(extractJsonCandidates('say "hello [world').truncated, []);
   assert.deepEqual(extractJsonCandidates("see [1").truncated, []);
@@ -178,14 +178,14 @@ function bareProposalText(title: string, evidenceEntries: number): string {
   });
 }
 
-test("a bare proposal's evidence entries are suppressed, yielding exactly one item", () => {
+void test("a bare proposal's evidence entries are suppressed, yielding exactly one item", () => {
   const { items, parseErrors } = extractJsonCandidates(bareProposalText("Guard evaluator against NaN samples", 6));
   assert.equal(parseErrors.length, 0);
   assert.equal(items.length, 1);
   assert.equal((items[0] as { title?: string }).title, "Guard evaluator against NaN samples");
 });
 
-test("a capped scan window holds only the real proposal (junk cannot flood the window)", () => {
+void test("a capped scan window holds only the real proposal (junk cannot flood the window)", () => {
   // discovery.ts scans items.slice(0, maxProposalsPerArea + 5); the bare
   // proposal must occupy item slot 0 so the cap+5 window cannot push it out.
   const { items } = extractJsonCandidates(bareProposalText("Guard evaluator against NaN samples", 6));
@@ -194,7 +194,7 @@ test("a capped scan window holds only the real proposal (junk cannot flood the w
   assert.equal((window[0] as { title?: string }).title, "Guard evaluator against NaN samples");
 });
 
-test("sequential bare proposals are each counted exactly once, in order", () => {
+void test("sequential bare proposals are each counted exactly once, in order", () => {
   const text = `${bareProposalText("first proposal b c", 2)} prose gap ${bareProposalText("second proof ee", 3)}`;
   const { items, parseErrors } = extractJsonCandidates(text);
   assert.equal(parseErrors.length, 0);
@@ -204,7 +204,7 @@ test("sequential bare proposals are each counted exactly once, in order", () => 
   );
 });
 
-test("wrapper semantics stay 4-for-2 when suppression is active", () => {
+void test("wrapper semantics stay 4-for-2 when suppression is active", () => {
   const text = `${'{"proposals":[{"title":"one","evidence":[]},{"title":"two","evidence":[]}]}'} plus ${bareProposalText("third one b c", 2)}`;
   const { items, parseErrors } = extractJsonCandidates(text);
   assert.equal(parseErrors.length, 0);
@@ -212,7 +212,7 @@ test("wrapper semantics stay 4-for-2 when suppression is active", () => {
   assert.equal(items.filter((i) => (i as { title?: string }).title === "third one b c").length, 1);
 });
 
-test("mixed malformed spans around a suppressing proposal never throw or distort items", () => {
+void test("mixed malformed spans around a suppressing proposal never throw or distort items", () => {
   // Stray brackets around a consumed bare proposal: its internal evidence and
   // verification arrays must stay suppressed and nothing may throw. (Semi-
   // overlapping segments require malformed bracket soup: the balanced scanners
@@ -227,7 +227,7 @@ test("mixed malformed spans around a suppressing proposal never throw or distort
   );
 });
 
-test("validation accepts a fully specified proposal", () => {
+void test("validation accepts a fully specified proposal", () => {
   const repo = tmpRepo();
   try {
     const validated = validateProposal(makeProposal(), repo);
@@ -239,7 +239,7 @@ test("validation accepts a fully specified proposal", () => {
   }
 });
 
-test("verification contract: a real command array is accepted verbatim", () => {
+void test("verification contract: a real command array is accepted verbatim", () => {
   const repo = tmpRepo();
   try {
     const commands = ["./gradlew test --tests io.diakosys.infrastructure.jvm.JmxThreadCollectorTest"];
@@ -251,7 +251,7 @@ test("verification contract: a real command array is accepted verbatim", () => {
   }
 });
 
-test("verification contract: a bare-string verification (live MiMo run regression) is rejected", () => {
+void test("verification contract: a bare-string verification (live MiMo run regression) is rejected", () => {
   const repo = tmpRepo();
   try {
     // observed live: the model emitted "verification": "<single command>" —
@@ -267,7 +267,7 @@ test("verification contract: a bare-string verification (live MiMo run regressio
   }
 });
 
-test("validation requires evidence files that exist in the repository", () => {
+void test("validation requires evidence files that exist in the repository", () => {
   const repo = tmpRepo();
   try {
     const missing = validateProposal(
@@ -281,7 +281,7 @@ test("validation requires evidence files that exist in the repository", () => {
   }
 });
 
-test("validation rejects evidence paths escaping the repo", () => {
+void test("validation rejects evidence paths escaping the repo", () => {
   const repo = tmpRepo();
   try {
     const escape = validateProposal(
@@ -294,7 +294,7 @@ test("validation rejects evidence paths escaping the repo", () => {
   }
 });
 
-test("validation rejects incomplete or vague proposals", () => {
+void test("validation rejects incomplete or vague proposals", () => {
   const repo = tmpRepo();
   try {
     const cases: [unknown, RegExp][] = [
@@ -328,7 +328,7 @@ test("validation rejects incomplete or vague proposals", () => {
   }
 });
 
-test("file existence accepts absolute paths inside the repo", () => {
+void test("file existence accepts absolute paths inside the repo", () => {
   const repo = tmpRepo();
   try {
     assert.ok(fileExistsInRepo(repo, path.join(repo, "src/main/java/io/diakosys/HealthEvaluator.java")));
@@ -337,7 +337,7 @@ test("file existence accepts absolute paths inside the repo", () => {
   }
 });
 
-test("duplicate detection uses token similarity", () => {
+void test("duplicate detection uses token similarity", () => {
   assert.ok(titleSimilarity("Guard evaluator against NaN CPU samples", "Guard evaluator against NaN CPU samples") === 1);
   assert.ok(
     titleSimilarity(
@@ -350,7 +350,7 @@ test("duplicate detection uses token similarity", () => {
   assert.equal(isDuplicateTitle("Cache database connections", ["Handle file watcher events"]), false);
 });
 
-test("dependencies contract: an empty array is accepted as no dependencies", () => {
+void test("dependencies contract: an empty array is accepted as no dependencies", () => {
   const repo = tmpRepo();
   try {
     const validated = validateProposal(makeProposal({ dependencies: [] }), repo);
@@ -361,7 +361,7 @@ test("dependencies contract: an empty array is accepted as no dependencies", () 
   }
 });
 
-test("dependencies contract: omitted dependencies are accepted and stay undefined", () => {
+void test("dependencies contract: omitted dependencies are accepted and stay undefined", () => {
   const repo = tmpRepo();
   try {
     const validated = validateProposal(makeProposal(), repo);
@@ -372,7 +372,7 @@ test("dependencies contract: omitted dependencies are accepted and stay undefine
   }
 });
 
-test("dependencies contract: empty and whitespace-only entries are accepted as an empty list", () => {
+void test("dependencies contract: empty and whitespace-only entries are accepted as an empty list", () => {
   const repo = tmpRepo();
   try {
     const validated = validateProposal(makeProposal({ dependencies: ["", "   "] }), repo);
@@ -383,7 +383,7 @@ test("dependencies contract: empty and whitespace-only entries are accepted as a
   }
 });
 
-test("dependencies contract: mixed valid and empty entries keep only trimmed titles", () => {
+void test("dependencies contract: mixed valid and empty entries keep only trimmed titles", () => {
   const repo = tmpRepo();
   try {
     const validated = validateProposal(makeProposal({ dependencies: ["  Add system-CPU sampling  ", "   ", ""] }), repo);
@@ -394,7 +394,7 @@ test("dependencies contract: mixed valid and empty entries keep only trimmed tit
   }
 });
 
-test("dependencies contract: null and non-array values stay rejected", () => {
+void test("dependencies contract: null and non-array values stay rejected", () => {
   const repo = tmpRepo();
   try {
     const nullish = validateProposal(makeProposal({ dependencies: null as unknown as string[] }), repo);

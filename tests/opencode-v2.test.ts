@@ -320,7 +320,7 @@ const interruptPosts = (stub: StubHandle): CapturedRequest[] =>
 
 // ——— behavioral tests ———
 
-test("v2 prompt creates a session first and propagates model + location", async () => {
+void test("v2 prompt creates a session first and propagates model + location", async () => {
   const stub = await startStub();
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -372,7 +372,7 @@ test("v2 prompt creates a session first and propagates model + location", async 
   }
 });
 
-test("v2 model propagation: provider and modelID (including embedded slashes) reach session.create", async () => {
+void test("v2 model propagation: provider and modelID (including embedded slashes) reach session.create", async () => {
   const stub = await startStub();
   setHolder(stub.url);
   // parseModelString splits on the FIRST slash; the rest is the modelID.
@@ -394,7 +394,7 @@ test("v2 model propagation: provider and modelID (including embedded slashes) re
   }
 });
 
-test("v2 session reuse: the second prompt reuses the first session", async () => {
+void test("v2 session reuse: the second prompt reuses the first session", async () => {
   const stub = await startStub();
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -418,7 +418,7 @@ test("v2 session reuse: the second prompt reuses the first session", async () =>
   }
 });
 
-test("v2 session reuse never retains a different project directory", async () => {
+void test("v2 session reuse never retains a different project directory", async () => {
   const stub = await startStub();
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -450,7 +450,7 @@ test("v2 session reuse never retains a different project directory", async () =>
   }
 });
 
-test("v2 create failure: rejects loudly, sends no prompt, and retries the create on the next prompt", async () => {
+void test("v2 create failure: rejects loudly, sends no prompt, and retries the create on the next prompt", async () => {
   const stub = await startStub({ createFailures: [500] });
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -478,7 +478,7 @@ test("v2 create failure: rejects loudly, sends no prompt, and retries the create
   }
 });
 
-test("v2 reuse after a failed prompt: the created session is kept for the next prompt", async () => {
+void test("v2 reuse after a failed prompt: the created session is kept for the next prompt", async () => {
   const stub = await startStub({ messageFailures: [503] });
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -504,7 +504,7 @@ test("v2 reuse after a failed prompt: the created session is kept for the next p
   }
 });
 
-test("v2 abort: interrupts the active session and honors explicit ids", async () => {
+void test("v2 abort: interrupts the active session and honors explicit ids", async () => {
   const stub = await startStub();
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -525,7 +525,7 @@ test("v2 abort: interrupts the active session and honors explicit ids", async ()
   }
 });
 
-test("v2 diagnostics: an UnsupportedContentType SSE failure keeps reason and content-type detail", async () => {
+void test("v2 diagnostics: an UnsupportedContentType SSE failure keeps reason and content-type detail", async () => {
   const stub = await startStub({ sseContentType: "application/json" });
   setHolder(stub.url);
   const adapter = makeV2Adapter();
@@ -553,7 +553,7 @@ test("v2 diagnostics: an UnsupportedContentType SSE failure keeps reason and con
 // terminal event and only fails when the stream ends without one. These
 // tests assert the no-terminal-event diagnostic and the bounded cleanup.
 
-test("v2 prompt waits for a terminal event instead of aborting at a deadline", async () => {
+void test("v2 prompt waits for a terminal event instead of aborting at a deadline", async () => {
   const stub = await startStub({
     sseMode: "no-terminal",
     sseEvents: [
@@ -596,7 +596,7 @@ test("v2 prompt waits for a terminal event instead of aborting at a deadline", a
   }
 });
 
-test("v2 prompt reads the chronologically LAST assistant message (explicit order=asc)", async () => {
+void test("v2 prompt reads the chronologically LAST assistant message (explicit order=asc)", async () => {
   // The real server's message.list default is newest-first (verified against
   // opencode 2.2.6), so the pre-fix `data[data.length - 1]` without an order
   // parameter returned the model's FIRST step — typically tool calls with an
@@ -626,7 +626,7 @@ test("v2 prompt reads the chronologically LAST assistant message (explicit order
 
 // ——— toOpencodeError unit tests ———
 
-test("toOpencodeError mirrors real SDK ClientErrors (detail folded into the message)", () => {
+void test("toOpencodeError mirrors real SDK ClientErrors (detail folded into the message)", () => {
   // The real SDK's ClientError only exposes `name` and `reason`; the detail is
   // folded into the message as "<reason>: <detail>" and never stored, so the
   // wrapper keeps the message verbatim plus the explicit reason tag.
@@ -645,7 +645,7 @@ test("toOpencodeError mirrors real SDK ClientErrors (detail folded into the mess
   );
 });
 
-test("toOpencodeError surfaces a detail property when one is present", () => {
+void test("toOpencodeError surfaces a detail property when one is present", () => {
   const error = new Error("UnexpectedStatus: 500") as Error & { name: string; reason?: unknown; detail?: unknown };
   error.name = "ClientError";
   error.reason = "UnexpectedStatus";
@@ -658,7 +658,7 @@ test("toOpencodeError surfaces a detail property when one is present", () => {
   );
 });
 
-test("toOpencodeError keeps the Transport cause detail", () => {
+void test("toOpencodeError keeps the Transport cause detail", () => {
   const error = new Error("Transport: connection refused") as Error & { name: string; reason?: unknown; detail?: unknown };
   error.name = "ClientError";
   error.reason = "Transport";
@@ -671,7 +671,7 @@ test("toOpencodeError keeps the Transport cause detail", () => {
   );
 });
 
-test("toOpencodeError keeps a non-string detail readable via JSON", () => {
+void test("toOpencodeError keeps a non-string detail readable via JSON", () => {
   const error = new Error("MalformedResponse") as Error & { name: string; reason?: unknown; detail?: unknown };
   error.name = "ClientError";
   error.reason = "MalformedResponse";
@@ -682,12 +682,12 @@ test("toOpencodeError keeps a non-string detail readable via JSON", () => {
   assert.match(wrapped.message, /reason: MalformedResponse/);
 });
 
-test("toOpencodeError falls back to the message for non-ClientError errors", () => {
+void test("toOpencodeError falls back to the message for non-ClientError errors", () => {
   const wrapped = toOpencodeError(new Error("plain failure"), "ses_stub_001");
   assert.equal(wrapped.message, "plain failure");
 });
 
-test("toOpencodeError renders non-Error values with the session id", () => {
+void test("toOpencodeError renders non-Error values with the session id", () => {
   const wrapped = toOpencodeError({ foo: "bar" }, "ses_stub_001");
   assert.equal(wrapped.message, `opencode failed (session ses_stub_001): {"foo":"bar"}`);
 });
@@ -716,7 +716,7 @@ const stepFinishPart = (id: string, reason: string, tokens?: Record<string, unkn
 const toolPart = (callID: string, tool: string, state: Record<string, unknown>): unknown =>
   partEvent({ id: `prt_${callID}`, type: "tool", callID, tool, state });
 
-test("v2 turn stats: step count and finish reasons from per-step parts", async () => {
+void test("v2 turn stats: step count and finish reasons from per-step parts", async () => {
   const stub = await startStub({
     sseEvents: [
       stepStartPart("prt_ss1"),
@@ -752,7 +752,7 @@ test("v2 turn stats: step count and finish reasons from per-step parts", async (
   }
 });
 
-test("v2 turn stats: tool calls counted once per call, durations summed once", async () => {
+void test("v2 turn stats: tool calls counted once per call, durations summed once", async () => {
   const stub = await startStub({
     sseEvents: [
       toolPart("call_1", "read", { status: "pending" }),
@@ -783,7 +783,7 @@ test("v2 turn stats: tool calls counted once per call, durations summed once", a
   }
 });
 
-test("v2 turn stats: per-step usage counted once; aggregates never added on top", async () => {
+void test("v2 turn stats: per-step usage counted once; aggregates never added on top", async () => {
   const usage = { input: 10, output: 5, reasoning: 2, cache: { read: 1, write: 0 } };
   const stub = await startStub({
     sseEvents: [
@@ -813,7 +813,7 @@ test("v2 turn stats: per-step usage counted once; aggregates never added on top"
   }
 });
 
-test("v2 turn stats: step.ended events are the fallback when no step part arrives", async () => {
+void test("v2 turn stats: step.ended events are the fallback when no step part arrives", async () => {
   const stub = await startStub({
     sseEvents: [
       { type: "session.step.started", data: { assistantMessageID: "msg_1" } },
@@ -845,7 +845,7 @@ test("v2 turn stats: step.ended events are the fallback when no step part arrive
   }
 });
 
-test("v2 turn stats: malformed events never break the prompt or the snapshot", async () => {
+void test("v2 turn stats: malformed events never break the prompt or the snapshot", async () => {
   const stub = await startStub({
     sseEvents: [
       // object-shaped but empty/ill-typed: the wire protocol requires every
@@ -886,7 +886,7 @@ test("v2 turn stats: malformed events never break the prompt or the snapshot", a
   }
 });
 
-test("v2 prompt timeout: partial turn stats travel with the deadline error", async () => {
+void test("v2 prompt timeout: partial turn stats travel with the deadline error", async () => {
   const stub = await startStub({
     sseMode: "hold",
     sseEvents: [

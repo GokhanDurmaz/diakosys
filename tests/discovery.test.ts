@@ -47,7 +47,7 @@ function proposal(title: string, priority: number, complexity: "low" | "medium" 
   };
 }
 
-test("engine collects proposals from all listed areas", async () => {
+void test("engine collects proposals from all listed areas", async () => {
   const dir = tmpRepo();
   fs.writeFileSync(path.join(dir, "src/main/java/io/diakosys/HealthSampler.java"), "class HealthSampler {}");
   const adapter = new MockOpenCodeAdapter((input) => {
@@ -72,7 +72,7 @@ test("engine collects proposals from all listed areas", async () => {
   }
 });
 
-test("engine reports malformed proposal segments instead of failing", async () => {
+void test("engine reports malformed proposal segments instead of failing", async () => {
   const dir = tmpRepo();
   const adapter = new MockOpenCodeAdapter(() => [
     JSON.stringify({ note: "the analysis reply was not a json array of proposals" }),
@@ -91,7 +91,7 @@ test("engine reports malformed proposal segments instead of failing", async () =
   }
 });
 
-test("engine marks the area with an error when the model fails", async () => {
+void test("engine marks the area with an error when the model fails", async () => {
   const dir = tmpRepo();
   const adapter = new MockOpenCodeAdapter((_i) => {
     throw new Error("model exploded");
@@ -106,7 +106,7 @@ test("engine marks the area with an error when the model fails", async () => {
   }
 });
 
-test("engine rejects cross-area duplicates and per-area proposal limits", async () => {
+void test("engine rejects cross-area duplicates and per-area proposal limits", async () => {
   const dir = tmpRepo();
   const adapter = new MockOpenCodeAdapter((_i) => JSON.stringify([proposal("Guard evaluator against NaN samples", 6, "low"), proposal("Fix flaky health checks", 3, "medium")]));
   try {
@@ -128,7 +128,7 @@ test("engine rejects cross-area duplicates and per-area proposal limits", async 
   }
 });
 
-test("engine skips a repository without a discoverable manifest", async () => {
+void test("engine skips a repository without a discoverable manifest", async () => {
   const dir = tmpRepo();
   fs.rmSync(path.join(dir, "src/main/java/io/diakosys/HealthEvaluator.java"));
   const adapter = new MockOpenCodeAdapter((_i) => "no findings");
@@ -141,32 +141,32 @@ test("engine skips a repository without a discoverable manifest", async () => {
   }
 });
 
-test("selectAreas accepts comma-separated and single areas", () => {
+void test("selectAreas accepts comma-separated and single areas", () => {
   assert.deepEqual(selectAreas(undefined), DISCOVERY_AREAS);
   assert.deepEqual(selectAreas(["reliability"]), DISCOVERY_AREAS.filter((a) => a.key === "reliability"));
   assert.deepEqual(selectAreas(["reliability", "performance"]), DISCOVERY_AREAS.filter((a) => a.key === "reliability" || a.key === "performance"));
   assert.equal(selectAreas(["reliability", "performance"]).length, 2);
 });
 
-test("selectAreas caps an explicit area request", () => {
+void test("selectAreas caps an explicit area request", () => {
   assert.deepEqual(selectAreas(["reliability", "performance", "quality"], 1).map((a) => a.key), ["reliability"]);
   assert.equal(selectAreas(["architecture", "tests"], 1).length, 1);
 });
 
-test("selectAreas honours maxAreas=0 with the Math.max(1, ...) floor (never zero areas)", () => {
+void test("selectAreas honours maxAreas=0 with the Math.max(1, ...) floor (never zero areas)", () => {
   assert.equal(selectAreas(undefined, 0).length, 1);
   assert.deepEqual(selectAreas(undefined, 0).map((a) => a.key), ["architecture"]);
   assert.equal(selectAreas(["architecture"], 0).length, 1);
 });
 
-test("selectAreas treats empty-string entries like unknown entries (fallback to all areas)", () => {
+void test("selectAreas treats empty-string entries like unknown entries (fallback to all areas)", () => {
   assert.deepEqual(selectAreas([""]).map((a) => a.key), DISCOVERY_AREAS.map((a) => a.key));
   assert.deepEqual(selectAreas(["", "reliability"]).map((a) => a.key), ["reliability"]);
   assert.deepEqual(selectAreas(["", "zzz"], 2).map((a) => a.key), ["architecture", "reliability"]);
   assert.deepEqual(selectAreas(["reliability", ""]).map((a) => a.key), ["reliability"]);
 });
 
-test("fileExistsInRepo rejects a repository symlink that escapes the repo", () => {
+void test("fileExistsInRepo rejects a repository symlink that escapes the repo", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-repo-symlink-"));
   fs.mkdirSync(path.join(repo, "src/main/java/io/diakosys"), { recursive: true });
   const inside = path.join(repo, "src/main/java/io/diakosys/HealthEvaluator.java");
@@ -185,7 +185,7 @@ test("fileExistsInRepo rejects a repository symlink that escapes the repo", () =
   }
 });
 
-test("repoManifest lists source files sorted with the main entry first", () => {
+void test("repoManifest lists source files sorted with the main entry first", () => {
   const dir = tmpRepo();
 
   const manifest = repoManifest(dir);
@@ -204,7 +204,7 @@ test("repoManifest lists source files sorted with the main entry first", () => {
   ]);
 });
 
-test("repoManifest skips build outputs, bin/target artifacts and node_modules", () => {
+void test("repoManifest skips build outputs, bin/target artifacts and node_modules", () => {
   const dir = tmpRepo();
   fs.mkdirSync(path.join(dir, "build/classes/java/main"), { recursive: true });
   fs.writeFileSync(path.join(dir, "build/classes/java/main/HealthEvaluator.class"), "");
@@ -225,7 +225,7 @@ test("repoManifest skips build outputs, bin/target artifacts and node_modules", 
   assert.equal(manifest, "src/main/java/io/diakosys/HealthEvaluator.java");
 });
 
-test("repoManifest ranks priority prefixes ahead of the default src/main-first order", () => {
+void test("repoManifest ranks priority prefixes ahead of the default src/main-first order", () => {
   const dir = tmpRepo();
   fs.mkdirSync(path.join(dir, "src/test/java/io/diakosys"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src/test/java/io/diakosys/HealthEvaluatorTest.java"), "class HealthEvaluatorTest {}");
@@ -252,7 +252,7 @@ test("repoManifest ranks priority prefixes ahead of the default src/main-first o
   assert.equal(repoManifest(dir, 1, ["src/test/"]), "src/test/java/io/diakosys/HealthEvaluatorTest.java");
 });
 
-test("discovery tool contract: only read is enabled on both the v1 and v2 surfaces", () => {
+void test("discovery tool contract: only read is enabled on both the v1 and v2 surfaces", () => {
   // v1 per-prompt tool config: exactly one enabled tool, so a reasoning model
   // cannot burn rounds on search/skill calls next to a targeted manifest.
   const enabled = Object.entries(DISCOVERY_TOOLS).filter(([, v]) => v).map(([k]) => k);
@@ -281,7 +281,7 @@ test("discovery tool contract: only read is enabled on both the v1 and v2 surfac
   assert.equal(permission.read, undefined, "read must stay allowed by the wildcard");
 });
 
-test("discovery runs are persisted and recoverable after a crash", async () => {
+void test("discovery runs are persisted and recoverable after a crash", async () => {
   const dir = tmpRepo();
   const settings = openDb(dir);
   const runs = new DiscoveryRunStore(settings.db);
@@ -300,7 +300,7 @@ test("discovery runs are persisted and recoverable after a crash", async () => {
   }
 });
 
-test("listRuns returns camelCase DiscoveryRunRecord fields (not the snake_case columns)", () => {
+void test("listRuns returns camelCase DiscoveryRunRecord fields (not the snake_case columns)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-"));
   const settings = openDb(dir);
   try {
@@ -327,7 +327,7 @@ test("listRuns returns camelCase DiscoveryRunRecord fields (not the snake_case c
   }
 });
 
-test("a fresh DiscoveryRunStore over an empty database answers without throwing", () => {
+void test("a fresh DiscoveryRunStore over an empty database answers without throwing", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-runs-empty-"));
   const settings = openDb(dir);
   try {
@@ -345,7 +345,7 @@ test("a fresh DiscoveryRunStore over an empty database answers without throwing"
   }
 });
 
-test("engine never creates, modifies or deletes tasks", async () => {
+void test("engine never creates, modifies or deletes tasks", async () => {
   const dir = tmpRepo();
   const adapter = new MockOpenCodeAdapter((_i) => "mock");
   try {
