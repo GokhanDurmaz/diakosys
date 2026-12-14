@@ -5,6 +5,13 @@ export interface ApiError {
   statusCode?: number;
 }
 
+/**
+ * Values that may be sent as URL query parameters. Objects are deliberately
+ * excluded: stringifying one into a query string produces unreadable output.
+ */
+export type QueryValue = string | number | boolean | bigint;
+export type QueryParams = Record<string, QueryValue | null | undefined>;
+
 export interface Task {
   id: string;
   title: string;

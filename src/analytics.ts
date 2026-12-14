@@ -43,7 +43,10 @@ export function parseTimestamp(value: unknown, name: string): number {
     }
     return Math.trunc(value);
   }
-  const text = String(value).trim();
+  if (typeof value !== "string") {
+    throw new AnalyticsValidationError(`${name} is not a valid ISO date or epoch milliseconds`);
+  }
+  const text = value.trim();
   if (/^-?\d+$/.test(text)) {
     return Math.trunc(Number(text));
   }
@@ -70,7 +73,10 @@ export function resolveRange(fromRaw: unknown, toRaw: unknown): AnalyticsRange {
 }
 
 export function resolveBucket(intervalRaw: unknown, range: AnalyticsRange): number {
-  const interval = String(intervalRaw ?? "day").toLowerCase();
+  if (intervalRaw !== undefined && intervalRaw !== null && typeof intervalRaw !== "string") {
+    throw new AnalyticsValidationError("interval must be 'hour' or 'day'");
+  }
+  const interval = (intervalRaw ?? "day").toLowerCase();
   let bucketMs: number;
   if (interval === "hour") bucketMs = HOUR_MS;
   else if (interval === "day") bucketMs = DAY_MS;

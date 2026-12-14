@@ -35,6 +35,11 @@ export default tseslint.config(
       '**/*.backup',
       '**/*.backup-*',
       '**/*.corrupt*',
+      // Untracked scratch copies from earlier incident recovery: nothing imports them and
+      // they are not part of the build, so linting them only creates a local
+      // difference from what CI sees.
+      'src/stages-cleaned.ts',
+      'src/events_restored.ts',
       '**/.DS_Store',
     ],
   },
@@ -64,8 +69,11 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'warn',
       '@typescript-eslint/no-unsafe-call': 'warn',
       '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-base-to-string': 'warn',
-      '@typescript-eslint/restrict-template-expressions': 'warn',
+      // Closed: every stringification now has a type that proves it is readable
+      // (issue #18 stage 1). SQLite rows are typed as SqlRow and query
+      // parameters are validated before they reach String().
+      '@typescript-eslint/no-base-to-string': 'error',
+      '@typescript-eslint/restrict-template-expressions': 'error',
       // Style, not correctness: `||` is used on purpose where an empty string or
       // a zero is a legitimate value. Rewriting those to `??` would change
       // behaviour, so they stay warnings until each site is reviewed.

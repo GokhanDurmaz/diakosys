@@ -17,15 +17,21 @@ import type {
   EventLogEntry,
   NotificationList,
   NotificationMarkReadResult,
+  QueryParams,
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
 
 interface RequestConfig extends RequestInit {
-  params?: Record<string, unknown>;
+  params?: QueryParams;
 }
 
-async function buildUrl(url: string, params?: Record<string, unknown>): Promise<string> {
+/**
+ * Only primitives can be a query parameter. Typing it this way keeps
+ * `String(value)` below from silently turning an object into
+ * `[object Object]` in a URL.
+ */
+async function buildUrl(url: string, params?: QueryParams): Promise<string> {
   if (!params) return url;
 
   const searchParams = new URLSearchParams();
@@ -130,7 +136,7 @@ export const api = {
   },
 
   tasks: {
-    list: (params?: any) =>
+    list: (params?: QueryParams) =>
       request<PaginatedList<Task>>('/tasks', { params }),
 
     get: (id: string) => request<Task>(`/tasks/${encodeURIComponent(id)}`),

@@ -1,11 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { SqlRow } from "./sql-row.ts";
 import type { Task, TaskState } from "./types.ts";
 import { withWriteTx, type WriteTx } from "./tx.ts";
 import { coordinatorGuardTxn, type CoordinatorAuthority, CoordinatorDisownedError } from "./locks.ts";
 
 const QUEUE_STATE: TaskState = "READY";
 
-function rowToTask(row: Record<string, unknown> | undefined): Task | undefined {
+function rowToTask(row: SqlRow | undefined): Task | undefined {
   if (!row) return undefined;
   return {
     id: String(row.id),
@@ -67,7 +68,7 @@ export class TaskQueue {
     const stmt = this.db.prepare(
       `SELECT * FROM tasks WHERE status = ? ORDER BY priority DESC, created_at ASC, rowid ASC LIMIT ?`,
     );
-    const rows = stmt.all(QUEUE_STATE, next) as unknown as Record<string, unknown>[];
+    const rows = stmt.all(QUEUE_STATE, next) as unknown as SqlRow[];
     return rows.map((r) => rowToTask(r)!);
   }
 
@@ -119,7 +120,7 @@ function claimInsideTxn(db: DatabaseSync, tx: WriteTx, request: ClaimRequest): C
        WHERE status = ? AND (lease_owner IS NULL OR lease_expires_at <= ?)
        ORDER BY priority DESC, created_at ASC, rowid ASC LIMIT 1`,
     )
-    .get(QUEUE_STATE, candidateNow) as Record<string, unknown> | undefined;
+    .get(QUEUE_STATE, candidateNow) as SqlRow | undefined;
   if (candidate === undefined) {
     return { status: "queue-empty" };
   }
@@ -150,7 +151,7 @@ function claimInsideTxn(db: DatabaseSync, tx: WriteTx, request: ClaimRequest): C
     `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
      VALUES (?, 'declared', ?, 'IN_PROGRESS', 'queue claim', ?)`,
   ).run(taskId, QUEUE_STATE, now);
-  const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
+  const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as SqlRow;
   const task = rowToTask(claimedRow)!;
   return {
     status: "claimed",
@@ -251,7 +252,7 @@ function claimByIdInsideTxn(
     `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
      VALUES (?, 'declared', ?, 'IN_PROGRESS', 'queue claim', ?)`,
   ).run(taskId, QUEUE_STATE, now);
-  const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
+  const claimedRow = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as SqlRow;
   const task = rowToTask(claimedRow)!;
   return {
     status: "claimed",

@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DatabaseSync } from "node:sqlite";
+import type { SqlRow } from "../src/sql-row.ts";
 import { openDatabase, closeDatabase } from "../src/db.ts";
 import {
   createWorkflowsTable,
@@ -67,7 +68,7 @@ function executionRow(db: DatabaseSync, executionId: string) {
 function stageRow(db: DatabaseSync, executionId: string, stageIndex: number) {
   return db
     .prepare("SELECT * FROM execution_stages WHERE execution_id = ? AND stage_index = ?")
-    .get(executionId, stageIndex) as Record<string, unknown> | undefined;
+    .get(executionId, stageIndex) as SqlRow | undefined;
 }
 
 /** Run a workflow that fails at `failAtStage`, leaving the execution failed. */

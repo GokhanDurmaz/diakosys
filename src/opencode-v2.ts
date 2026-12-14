@@ -943,7 +943,7 @@ async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2Promp
 
 /** Text content only, joined in stream order — the deliverable is in the LAST
  * assistant message, so later messages overwrite earlier narration. */
-function normalizeText(content: { type: string; text?: unknown }[]): string {
+function normalizeText(content: { type: string; text?: string }[]): string {
   return (content ?? [])
     .filter((c) => c.type === "text")
     .map((c) => c.text ?? "")
@@ -989,7 +989,7 @@ export function toOpencodeError(error: unknown, sessionId?: string): Error {
       const reason = (error as { reason?: unknown }).reason;
       const bits: string[] = [error.message];
       if (detailText !== undefined) bits.push(`detail: ${detailText}`);
-      if (reason !== undefined && reason !== null && reason !== "") bits.push(`reason: ${reason}`);
+      if (typeof reason === "string" && reason !== "") bits.push(`reason: ${reason}`);
       return new Error(`opencode ClientError (${bits.join("; ")})`);
     }
     return new Error(error.message);

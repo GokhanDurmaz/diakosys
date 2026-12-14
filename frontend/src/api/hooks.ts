@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Task, TaskState } from './types';
+import type { Task, TaskState, QueryParams } from './types';
 import { api } from './client';
 
 // Query keys for cache management
@@ -10,7 +10,7 @@ export const queryKeys = {
 } as const;
 
 // Task hooks
-export function useTasks(params?: Record<string, unknown>) {
+export function useTasks(params?: QueryParams) {
   return useQuery({
     queryKey: [queryKeys.tasks, params],
     queryFn: () => api.tasks.list(params),
