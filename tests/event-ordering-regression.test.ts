@@ -256,18 +256,17 @@ void describe("Event Ordering Regression Tests", () => {
 
     // Publish events with various ID formats.
     //
-    // The timestamps are explicit and strictly increasing. With Date.now() the
-    // three publishes landed in the same millisecond on a fast runner, the ID
-    // tie-breaker then reordered them ("custom_id..." sorts before
-    // "custom-id..." in localeCompare) and the comparison below failed although
-    // nothing about the event ordering was wrong (issue #32). The replay order
-    // is the monotonic `sequence` column, so the assertion is only meaningful
-    // when the timestamps it compares against are fixed.
-    const baseTimestamp = 1_700_000_000_000;
-
+    // `EventBus.publish` stamps the envelope with its own publish time
+    // (src/events.ts), so the timestamp passed here is not what is stored, and
+    // the three publishes can land in the same millisecond. The assertion below
+    // therefore compares delivery with the order the storage guarantees - the
+    // monotonic `sequence` column, i.e. publish order - instead of a
+    // timestamp+ID sort. That sort reordered "custom_id_with_underscores" before
+    // "custom-id-with-dashes" whenever the clock did not tick, which made the
+    // test fail on CI while the ordering was actually correct (issue #32).
     bus.publish({
       id: "custom-id-with-dashes",
-      timestamp: baseTimestamp,
+      timestamp: Date.now(),
       eventType: "test.dash" as any,
       aggregateType: "test",
       aggregateId: "a1",
@@ -277,7 +276,7 @@ void describe("Event Ordering Regression Tests", () => {
 
     bus.publish({
       id: "custom_id_with_underscores",
-      timestamp: baseTimestamp + 1,
+      timestamp: Date.now(),
       eventType: "test.underscore" as any,
       aggregateType: "test",
       aggregateId: "a1",
@@ -287,7 +286,7 @@ void describe("Event Ordering Regression Tests", () => {
 
     bus.publish({
       id: "customid.with.dots",
-      timestamp: baseTimestamp + 2,
+      timestamp: Date.now(),
       eventType: "test.dot" as any,
       aggregateType: "test",
       aggregateId: "a1",
@@ -304,20 +303,21 @@ void describe("Event Ordering Regression Tests", () => {
 
     assert.ok(receivedEvents.length === 3, "Should receive all 3 events");
 
-    // Verify deterministic ordering by checking we can reconstruct the same order
-    const allEvents = bus.getEventsSince(undefined);
-    const eventMap = new Map(allEvents.map(e => [e.id, e]));
+    // IDs with dashes, underscores and dots round-trip through storage, and both
+    // the stored rows and the replay follow the publish order.
+    const publishedInOrder = [
+      "custom-id-with-dashes",
+      "custom_id_with_underscores",
+      "customid.with.dots",
+    ];
 
-    // Sort by timestamp (primary), then by ID (secondary for tie-breaking)
-    const sortedByTimestampId = [...eventMap.values()].sort((a, b) => {
-      if (a.timestamp !== b.timestamp) {
-        return a.timestamp - b.timestamp;
-      }
-      return a.id.localeCompare(b.id);
-    }).map(e => e.id);
-
-    assert.deepEqual(receivedEvents, sortedByTimestampId,
-      "Events should be ordered by timestamp with ID as tie-breaker for determinism");
+    assert.deepEqual(
+      bus.getEventsSince(undefined).map((event) => event.id),
+      publishedInOrder,
+      "Events are stored in publish (sequence) order",
+    );
+    assert.deepEqual(receivedEvents, publishedInOrder,
+      "Replay delivers events in sequence order for determinism");
 
     subscription();
   });
