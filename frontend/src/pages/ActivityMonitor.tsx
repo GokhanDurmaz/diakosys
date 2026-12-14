@@ -2,22 +2,64 @@ import { useEffect, useState, useRef } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { Loader2, Terminal, AlertCircle } from 'lucide-react';
-import type { WorkflowActivity } from '../api/types';
+import type {
+  WorkflowActivity,
+  WorkflowActivityKind,
+  WorkflowActivityPayload,
+} from '../api/types';
 import { api } from '../api/client';
+import { parseLiveEvent } from '../api/live-events';
+import { isRecord, readNumber, readString } from '../utils/json';
 import { displayText } from '../utils/display';
 
-type ActivityKind = 
-  | 'stage.started'
-  | 'stage.completed'
-  | 'stage.failed'
-  | 'step.started'
-  | 'step.completed'
-  | 'text.delta'
-  | 'text.completed'
-  | 'tool.started'
-  | 'tool.completed'
-  | 'tool.failed'
-  | 'status';
+type ActivityKind = WorkflowActivityKind;
+
+const ACTIVITY_KINDS = new Set<string>([
+  'stage.started',
+  'stage.completed',
+  'stage.failed',
+  'step.started',
+  'step.completed',
+  'text.delta',
+  'text.completed',
+  'tool.started',
+  'tool.completed',
+  'tool.failed',
+  'status',
+]);
+
+function isActivityKind(value: unknown): value is ActivityKind {
+  return typeof value === 'string' && ACTIVITY_KINDS.has(value);
+}
+
+function parseTokens(value: unknown): WorkflowActivityPayload['tokens'] {
+  if (!isRecord(value)) return undefined;
+  const tokens: NonNullable<WorkflowActivityPayload['tokens']> = {};
+  for (const key of ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] as const) {
+    const amount = readNumber(value, key);
+    if (amount !== undefined) tokens[key] = amount;
+  }
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
+}
+
+function parseActivityPayload(value: unknown): WorkflowActivityPayload {
+  if (!isRecord(value)) return {};
+  return {
+    stageName: readString(value, 'stageName'),
+    agentId: readString(value, 'agentId'),
+    taskId: readString(value, 'taskId'),
+    step: readNumber(value, 'step'),
+    finish: readString(value, 'finish'),
+    tokens: parseTokens(value.tokens),
+    text: readString(value, 'text'),
+    tool: readString(value, 'tool'),
+    toolCallId: readString(value, 'toolCallId'),
+    durationMs: readNumber(value, 'durationMs'),
+    status: readString(value, 'status'),
+    attempt: readNumber(value, 'attempt'),
+    error: readString(value, 'error'),
+  };
+}
 
 function formatTimestamp(ts: number): string {
   return new Date(ts).toLocaleTimeString();
@@ -70,17 +112,29 @@ export function ActivityMonitor({
 
     sseRef.current = sse;
 
-    sse.onmessage = (event) => {
+    sse.onmessage = (event: MessageEvent<string>) => {
       try {
-        const data = JSON.parse(event.data);
+        const data = parseLiveEvent(JSON.parse(event.data));
+        if (data === null) return;
         if (data.aggregateId === executionId && data.eventType === 'workflow.activity') {
+          const activityId = data.payload.activityId;
+          const stageIndex = data.payload.stageIndex;
+          const kind = data.payload.kind;
+          if (
+            (typeof activityId !== 'string' && typeof activityId !== 'number') ||
+            typeof stageIndex !== 'number' ||
+            !isActivityKind(kind)
+          ) {
+            return;
+          }
+
           const activity: WorkflowActivity = {
-            id: String(data.payload.activityId),
+            id: String(activityId),
             executionId,
-            stageIndex: Number(data.payload.stageIndex),
-            kind: data.payload.kind as ActivityKind,
-            timestamp: Number(data.timestamp),
-            payload: data.payload.payload,
+            stageIndex,
+            kind,
+            timestamp: data.timestamp,
+            payload: parseActivityPayload(data.payload.payload),
           };
           
           const now = Date.now();

@@ -7,6 +7,14 @@ import { ActivityMonitor } from './ActivityMonitor';
 import { StageTimeline } from './StageTimeline';
 import type { WorkflowExecution } from '../api/types';
 
+type MonitorTab = 'overview' | 'timeline' | 'activity';
+
+const MONITOR_TABS = new Set<string>(['overview', 'timeline', 'activity']);
+
+function isMonitorTab(value: string): value is MonitorTab {
+  return MONITOR_TABS.has(value);
+}
+
 export function WorkflowMonitorDialog({
   open,
   onOpenChange,
@@ -18,7 +26,7 @@ export function WorkflowMonitorDialog({
   executionId: string | null;
   workflowId: string;
 }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'activity'>('overview');
+  const [activeTab, setActiveTab] = useState<MonitorTab>('overview');
   const [latestExec, setLatestExec] = useState<WorkflowExecution | null>(null);
 
   useEffect(() => {
@@ -53,7 +61,7 @@ export function WorkflowMonitorDialog({
               </DialogDescription>
             </div>
           </div>
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="mt-4">
+          <Tabs value={activeTab} onValueChange={(v) => { if (isMonitorTab(v)) setActiveTab(v); }} className="mt-4">
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="timeline">Timeline</TabsTrigger>

@@ -6,7 +6,7 @@ import { Label } from '../components/ui/label';
 import { Card, CardContent } from '../components/ui/card';
 import { AlertCircle, Loader2, Plus, Edit, Trash2, FolderOpen } from 'lucide-react';
 import type { Project } from '../api/types';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 
 interface ProjectRegistryDialogProps {
   open: boolean;
@@ -76,9 +76,9 @@ export function ProjectRegistryDialog({
       if (!selection.cancelled && selection.path) {
         setProjectPath(selection.path);
       }
-    } catch (err: any) {
+    } catch (err) {
       setRegistrationError(
-        err?.message ?? 'Could not open the folder picker. Please try again.'
+        err instanceof Error ? err.message : 'Could not open the folder picker. Please try again.'
       );
     } finally {
       setSelectingDirectory(false);
@@ -111,14 +111,16 @@ export function ProjectRegistryDialog({
       setProjectName('');
       setProjectPath('');
       setShowRegistration(false);
-    } catch (err: any) {
+    } catch (err) {
       let message = 'Failed to register project';
-      if (err.statusCode === 400) {
-        message = err.message ?? 'Invalid project path or name';
-      } else if (err.statusCode === 403) {
-        message = 'Invalid path - potential security issue detected';
-      } else if (err.statusCode === 409) {
-        message = 'A project with this path already exists';
+      if (err instanceof ApiError) {
+        if (err.statusCode === 400) {
+          message = err.message || 'Invalid project path or name';
+        } else if (err.statusCode === 403) {
+          message = 'Invalid path - potential security issue detected';
+        } else if (err.statusCode === 409) {
+          message = 'A project with this path already exists';
+        }
       }
       setRegistrationError(message);
     } finally {
@@ -148,14 +150,16 @@ export function ProjectRegistryDialog({
       setEditName('');
       setEditPath('');
       await loadProjects();
-    } catch (err: any) {
+    } catch (err) {
       let message = 'Failed to update project';
-      if (err.statusCode === 400) {
-        message = err.message ?? 'Invalid project path or name';
-      } else if (err.statusCode === 403) {
-        message = 'Invalid path - potential security issue detected';
-      } else if (err.statusCode === 409) {
-        message = 'A project with this path already exists';
+      if (err instanceof ApiError) {
+        if (err.statusCode === 400) {
+          message = err.message || 'Invalid project path or name';
+        } else if (err.statusCode === 403) {
+          message = 'Invalid path - potential security issue detected';
+        } else if (err.statusCode === 409) {
+          message = 'A project with this path already exists';
+        }
       }
       setUpdateError(message);
     } finally {
@@ -174,9 +178,9 @@ export function ProjectRegistryDialog({
       
       // Clear deletion confirmation
       setDeleteConfirmId(null);
-    } catch (err: any) {
+    } catch (err) {
       let message = 'Failed to delete project';
-      if (err.statusCode === 409) {
+      if (err instanceof ApiError && err.statusCode === 409) {
         message = 'Cannot delete - project is referenced by existing workflows';
       }
       alert(message);

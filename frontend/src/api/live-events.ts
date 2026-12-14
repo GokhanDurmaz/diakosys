@@ -8,6 +8,8 @@
  * feeds the notification panel with the most recent events.
  */
 
+import { isRecord, readNumber, readString } from '../utils/json';
+
 export interface LiveEvent {
   id?: string;
   timestamp: number;
@@ -15,6 +17,33 @@ export interface LiveEvent {
   aggregateType: string;
   aggregateId: string;
   payload: Record<string, unknown>;
+}
+
+/**
+ * Parse the SSE payload without trusting its shape. Returns null for a
+ * malformed event so callers can ignore it instead of rendering partial data.
+ */
+export function parseLiveEvent(value: unknown): LiveEvent | null {
+  if (!isRecord(value)) return null;
+
+  const timestamp = readNumber(value, 'timestamp');
+  const eventType = readString(value, 'eventType');
+  const aggregateType = readString(value, 'aggregateType');
+  const aggregateId = readString(value, 'aggregateId');
+  const payload = value.payload;
+
+  if (
+    timestamp === undefined ||
+    eventType === undefined ||
+    aggregateType === undefined ||
+    aggregateId === undefined ||
+    !isRecord(payload)
+  ) {
+    return null;
+  }
+  if (value.id !== undefined && typeof value.id !== 'string') return null;
+
+  return { id: value.id, timestamp, eventType, aggregateType, aggregateId, payload };
 }
 
 export interface LiveConnectionState {
@@ -83,9 +112,13 @@ class LiveEventProvider {
       }
     };
 
-    eventSource.onmessage = (raw) => {
+    eventSource.onmessage = (raw: MessageEvent<string>) => {
       try {
-        const event = JSON.parse(raw.data) as LiveEvent;
+        const event = parseLiveEvent(JSON.parse(raw.data));
+        if (event === null) {
+          console.error('[SSE] Ignored malformed event');
+          return;
+        }
         this.setConnection({
           status: 'connected',
           message: 'Live updates active',

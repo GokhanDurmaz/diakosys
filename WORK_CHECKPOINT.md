@@ -12,20 +12,27 @@ Workstream 1 complete. Workstream 2 active: close Issue #18 by reaching zero bac
 
 Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings, 0 errors.
 
-### Stage 5 - require-await - COMPLETE LOCALLY
+### Stage 5 - require-await - COMPLETE
 
-- Backend: fixed 13 src occurrences (cli status/tasks, discovery persist, MockOpenCodeAdapter methods, initializeApiDatabase, UnsupportedDirectoryPicker, openCoordinator) and 111 test occurrences (mock adapters, stubs, async test callbacks, config helpers).
-- Frontend: `buildUrl` made synchronous and awaited call removed; `Backlog.handleDrop` made synchronous.
-- No suppressions; no assertions changed. Rejections preserve promise semantics via `Promise.reject`.
-- `require-await` promoted to `error` in both ESLint configs.
-- Backend `npm run typecheck`: pass. Backend `npm test`: 739/739 pass.
-- Frontend `npm run typecheck`: pass. `npm run build`: pass.
-- Backend lint: 0 errors, 698 warnings (all remaining rules). Frontend lint: 0 errors, 73 warnings.
-- Diff: 26 tracked files, +267/-252. Pre-existing untracked artifacts untouched.
+- PR #45 merged as `2d5c01a`; Issue #18 progress comment posted.
+- Backend lint 822 -> 698 warnings; frontend 75 -> 73; rule promoted to `error` in both configs.
+- CI green (including Playwright); backend tests 739/739.
+
+### Stage 6 - frontend typing - COMPLETE LOCALLY
+
+- Branch `lint/stage-6-frontend-typing` from `2d5c01a`.
+- Added `frontend/src/utils/json.ts` runtime guards (`isRecord`, `readString`, `readNumber`) and `frontend/src/vite-env.d.ts` (`VITE_API_URL?: string`).
+- `api/client.ts`: percent-encoded-agnostic typed responses for workflows/executions; `Workflow` types; untrusted HTTP error body narrowed via `toApiErrorData`.
+- `api/live-events.ts`: `parseLiveEvent` validates SSE JSON; malformed events are logged and ignored. `ActivityMonitor` reuses it and narrows activity payloads field by field.
+- `api/hooks.ts`: `UpdateTaskVariables` replaces `any`.
+- `pages/ProjectRegistryDialog.tsx`: `unknown` catch + `instanceof ApiError`; `Workflow.tsx`, `WorkflowMonitorDialog.tsx`, `ExecutionDetailPage.tsx`, `utils/polling.ts` typed.
+- All six unsafe/`any` rules promoted to `error` in `frontend/eslint.config.mjs`.
+- Frontend lint: 0 errors, 0 warnings. Typecheck pass. Build pass.
+- Pre-existing untracked artifacts untouched.
 
 ## Remaining Stages
 
-- Stage 6+: `no-explicit-any` and unsafe-* typing. Backend 698 warnings: unsafe-member-access 335, unsafe-assignment 147, no-explicit-any 132, unsafe-argument 41, unsafe-call 27, unsafe-return 16. Frontend 73: no-explicit-any 26, unsafe-member-access 26, unsafe-assignment 8, unsafe-argument 8, unsafe-return 4, unsafe-call 1.
+- Stage 7+: backend typing. Backend 698 warnings: unsafe-member-access 335, unsafe-assignment 147, no-explicit-any 132, unsafe-argument 41, unsafe-call 27, unsafe-return 16.
 - Plan: type source boundaries and tests in coherent stages, promote each rule at zero findings, PRs with `Refs #18`.
 
 ## Workspace Rules

@@ -486,7 +486,7 @@ export function WorkflowPage() {
     setEditingWorkflow({ ...editingWorkflow, stages: reorderedStages });
   };
 
-  const handleUpdateStage = (index: number, field: keyof WorkflowStage, value: string | any[]) => {
+  const handleUpdateStage = (index: number, field: keyof WorkflowStage, value: string | string[]) => {
     if (!editingWorkflow) return;
 
     const stages = [...editingWorkflow.stages];
