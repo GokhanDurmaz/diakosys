@@ -97,6 +97,10 @@ function savedString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function num(name: string, fallback: number): number {
   const raw = env(name);
   if (raw === undefined) return fallback;
@@ -277,18 +281,19 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
       const fs = fsMod.default || fsMod;
       const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
       if (fs.existsSync(configPath)) {
-        const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-        const providers = config.providers ?? {};
+        const parsed: unknown = JSON.parse(fs.readFileSync(configPath, "utf8"));
+        const providers = isRecord(parsed) && isRecord(parsed.providers) ? parsed.providers : {};
         for (const [providerId, block] of Object.entries(providers)) {
-          if (typeof block === "object" && block !== null) {
-            const defaultModel = (block as any).defaultModel;
-            const models = (block as any).models;
+          if (isRecord(block)) {
+            const defaultModel =
+              typeof block.defaultModel === "string" ? block.defaultModel : undefined;
+            const models = isRecord(block.models) ? block.models : undefined;
             // Use defaultModel if present, otherwise use the first available model
             if (defaultModel && models) {
               providerOnly = providerId;
               modelIdOnly = defaultModel;
               break;
-            } else if (models && typeof models === "object" && Object.keys(models).length > 0) {
+            } else if (models && Object.keys(models).length > 0) {
               // No defaultModel but models exist - use the first one
               providerOnly = providerId;
               modelIdOnly = Object.keys(models)[0];

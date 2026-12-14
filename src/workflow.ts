@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { SqlRow } from "./sql-row.ts";
+import type { SqlRow, SqlValue } from "./sql-row.ts";
 import { resolveConfig } from "./config.ts";
 import { withWriteTx } from "./tx.ts";
 import { validateAssignments } from "./agent-catalog.ts";
@@ -36,6 +36,74 @@ export type WorkflowId = string;
 
 const WORKFLOW_TABLE_NAME = "workflows";
 const STAGES_TABLE_NAME = "workflow_stages";
+
+/**
+ * JSON columns are stored as TEXT. Parsing returns `unknown` so callers must
+ * narrow the value before it enters a domain type; malformed or missing data
+ * falls back to the type's empty value instead of a cast.
+ */
+function parseJsonColumn(raw: SqlValue | undefined): unknown {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseStringArrayColumn(raw: SqlValue | undefined): string[] {
+  const parsed = parseJsonColumn(raw);
+  if (!Array.isArray(parsed)) return [];
+  const values: string[] = [];
+  for (const entry of parsed) {
+    if (typeof entry === "string") values.push(entry);
+  }
+  return values;
+}
+
+function parseJsonRecordColumn(raw: SqlValue | undefined): Record<string, unknown> {
+  const parsed = parseJsonColumn(raw);
+  return isRecord(parsed) ? parsed : {};
+}
+
+function parseRetryHistoryColumn(
+  raw: SqlValue | undefined,
+): WorkflowExecutionStage["retryHistory"] {
+  const parsed = parseJsonColumn(raw);
+  if (!Array.isArray(parsed)) return undefined;
+  const history: NonNullable<WorkflowExecutionStage["retryHistory"]> = [];
+  for (const entry of parsed) {
+    if (!isRecord(entry)) continue;
+    const { attempt, error, started_at: startedAt } = entry;
+    if (typeof attempt !== "number" || typeof error !== "string" || typeof startedAt !== "number") {
+      continue;
+    }
+    history.push({ attempt, error, started_at: startedAt });
+  }
+  return history;
+}
+
+/**
+ * Map one persisted stage row to the domain shape. Both the workflow loader
+ * and the execution path use this, so column names and JSON conversion stay in
+ * one place.
+ */
+export function workflowStageFromRow(row: SqlRow): WorkflowStage {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
+    instructions: String(row.instructions ?? ""),
+    agentAssignments: parseStringArrayColumn(row.agent_assignments),
+    conditions: parseJsonRecordColumn(row.conditions),
+    order: Number(row.order_index),
+  };
+}
 
 /**
  * Create the workflows table.
@@ -113,25 +181,22 @@ export function createWorkflow(
  */
 export function getWorkflow(db: DatabaseSync, id: WorkflowId): Workflow | undefined {
   const workflowStmt = db.prepare(`SELECT * FROM ${WORKFLOW_TABLE_NAME} WHERE id = ?`);
-  const row = workflowStmt.get(id) as any;
+  const row = workflowStmt.get(id) as SqlRow | undefined;
 
   if (!row) return undefined;
 
   // Get stages
   const stagesStmt = db.prepare(`SELECT * FROM ${STAGES_TABLE_NAME} WHERE workflow_id = ? ORDER BY order_index`);
-  const stages = stagesStmt.all(id) as any[];
+  const stages = stagesStmt.all(id) as unknown as SqlRow[];
 
   return {
-    ...row,
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
     projectDirectory: row.project_directory ? String(row.project_directory) : undefined,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
-    stages: stages.map((s: any) => ({
-      ...s,
-      agentAssignments: JSON.parse(s.agent_assignments),
-      conditions: s.conditions ? JSON.parse(s.conditions) : {},
-      order: Number(s.order_index),
-    })),
+    stages: stages.map(workflowStageFromRow),
   };
 }
 
@@ -172,13 +237,16 @@ export function deleteWorkflow(db: DatabaseSync, id: WorkflowId): boolean {
  */
 export function listWorkflows(db: DatabaseSync): Workflow[] {
   const stmt = db.prepare(`SELECT * FROM ${WORKFLOW_TABLE_NAME} ORDER BY updated_at DESC`);
-  const rows = stmt.all() as any[];
+  const rows = stmt.all() as unknown as SqlRow[];
 
-  return rows.map((row: any) => ({
-    ...row,
+  return rows.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
+    projectDirectory: row.project_directory ? String(row.project_directory) : undefined,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
-    stages: getWorkflowStagesForWorkflow(db, row.id),
+    stages: getWorkflowStagesForWorkflow(db, String(row.id)),
   }));
 }
 
@@ -187,14 +255,9 @@ export function listWorkflows(db: DatabaseSync): Workflow[] {
  */
 function getWorkflowStagesForWorkflow(db: DatabaseSync, workflowId: string): WorkflowStage[] {
   const stmt = db.prepare(`SELECT * FROM ${STAGES_TABLE_NAME} WHERE workflow_id = ? ORDER BY order_index`);
-  const stages = stmt.all(workflowId) as any[];
+  const stages = stmt.all(workflowId) as unknown as SqlRow[];
 
-  return stages.map((s: any) => ({
-    ...s,
-    agentAssignments: JSON.parse(s.agent_assignments),
-    conditions: s.conditions ? JSON.parse(s.conditions) : {},
-    order: Number(s.order_index),
-  }));
+  return stages.map(workflowStageFromRow);
 }
 
 /**
@@ -295,8 +358,8 @@ export function deleteWorkflowStage(db: DatabaseSync, stageId: string): boolean 
 
 function getMaxStageOrder(db: DatabaseSync, workflowId: string): number {
   const stmt = db.prepare(`SELECT MAX(order_index) as max_order FROM ${STAGES_TABLE_NAME} WHERE workflow_id = ?`);
-  const row = stmt.get(workflowId) as any;
-  return row?.max_order ?? 0;
+  const row = stmt.get(workflowId) as SqlRow | undefined;
+  return Number(row?.max_order ?? 0);
 }
 
 /**
@@ -348,7 +411,7 @@ export function validateWorkflow(
  * Validate partial workflow data (for API input).
  */
 export function validateWorkflowInput(
-  body: { name?: string; stages?: any[]; id?: string },
+  body: { name?: string; stages?: unknown[]; id?: string },
   options?: WorkflowValidationOptions,
 ): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
@@ -370,14 +433,20 @@ export function validateWorkflowInput(
     // Check for duplicate order indices
     const orders = new Set<number>();
     body.stages.forEach((stage, index) => {
-      if (stage.order && orders.has(stage.order)) {
-        errors.push(`Duplicate order index ${stage.order} in stage "${stage.name}"`);
+      if (!isRecord(stage)) {
+        errors.push(`Stage at position ${index + 1} has no name`);
+        return;
       }
-      if (stage.order !== undefined) {
-        orders.add(stage.order);
+      const order = stage.order;
+      const name = typeof stage.name === "string" ? stage.name : "";
+      if (typeof order === "number") {
+        if (order !== 0 && orders.has(order)) {
+          errors.push(`Duplicate order index ${order} in stage "${name}"`);
+        }
+        orders.add(order);
       }
 
-      if (!stage.name || stage.name.trim() === "") {
+      if (!name || name.trim() === "") {
         errors.push(`Stage at position ${index + 1} has no name`);
       }
     });
@@ -385,7 +454,15 @@ export function validateWorkflowInput(
     // Assignment validation needs a catalog; structural validation stays
     // independent so incomplete drafts can still be created and updated.
     if (options?.knownAgents !== undefined) {
-      const validationErrors = validateAssignments(body.stages, options.knownAgents, options.dispatch);
+      const stagesForValidation = body.stages.flatMap((stage) =>
+        isRecord(stage)
+          ? [{
+              name: typeof stage.name === "string" ? stage.name : "",
+              agentAssignments: stage.agentAssignments,
+            }]
+          : [],
+      );
+      const validationErrors = validateAssignments(stagesForValidation, options.knownAgents, options.dispatch);
       errors.push(...validationErrors);
     }
   }
@@ -565,7 +642,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
       stageIndex,
       status: row.status as WorkflowExecutionStage['status'],
       agentAssignments: row.agent_assignments
-        ? (JSON.parse(String(row.agent_assignments)) as string[])
+        ? parseStringArrayColumn(row.agent_assignments)
         : undefined,
       startedAt:
         row.started_at === null || row.started_at === undefined ? undefined : Number(row.started_at),
@@ -575,9 +652,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
           : Number(row.completed_at),
       output: row.output === null || row.output === undefined ? undefined : String(row.output),
       error: row.error === null || row.error === undefined ? undefined : String(row.error),
-      retryHistory: row.retry_history
-        ? JSON.parse(String(row.retry_history))
-        : undefined,
+      retryHistory: parseRetryHistoryColumn(row.retry_history),
     }));
 }
 

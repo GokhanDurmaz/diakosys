@@ -12,6 +12,10 @@ import { executeWorkflowStage } from "./workflow-execution.ts";
 /** How long a claimed execution stays owned before another executor may take over. */
 const EXECUTION_LEASE_TTL_MS = 10 * 60_000;
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function publishWorkflowEvent(
   eventType: SupportedEventType["eventType"],
   executionId: string,
@@ -525,8 +529,8 @@ export async function retryStage(
     let previousHistory: unknown[] = [];
     if (targetStage.retry_history) {
       try {
-        const parsed = JSON.parse(String(targetStage.retry_history));
-        if (Array.isArray(parsed)) previousHistory = parsed;
+        const parsed: unknown = JSON.parse(String(targetStage.retry_history));
+        if (isUnknownArray(parsed)) previousHistory = parsed;
       } catch {
         previousHistory = [];
       }

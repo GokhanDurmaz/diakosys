@@ -19,9 +19,21 @@ interface EventRow {
 
 export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {
   if (!row.id || !row.eventType || !row.aggregateId) return false;
-  const payload = row.payload as any;
+  const payload: unknown = row.payload;
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return false;
   return true;
+}
+
+/**
+ * Event payloads are JSON objects by contract. A malformed or non-object
+ * payload becomes an empty object so replay never crashes on one bad row.
+ */
+function parseEventPayload(raw: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+    return parsed as Record<string, unknown>;
+  }
+  return {};
 }
 
 export function ensureEventsTable(db: DatabaseSync): void {
@@ -137,7 +149,7 @@ export function getEventsSince(
       eventType: row.eventType,
       aggregateType: row.aggregateType,
       aggregateId: row.aggregateId,
-      payload: JSON.parse(row.payload),
+      payload: parseEventPayload(row.payload),
       schemaVersion: row.schemaVersion
     }));
   }
@@ -154,7 +166,7 @@ export function getEventsSince(
       eventType: row.eventType,
       aggregateType: row.aggregateType,
       aggregateId: row.aggregateId,
-      payload: JSON.parse(row.payload),
+      payload: parseEventPayload(row.payload),
       schemaVersion: row.schemaVersion
     }));
   }
@@ -167,7 +179,7 @@ export function getEventsSince(
     eventType: row.eventType,
     aggregateType: row.aggregateType,
     aggregateId: row.aggregateId,
-    payload: JSON.parse(row.payload),
+    payload: parseEventPayload(row.payload),
     schemaVersion: row.schemaVersion
   }));
 }
@@ -180,8 +192,8 @@ export function getLastEventId(db: DatabaseSync | null): string | undefined {
 
 export function getEventCount(db: DatabaseSync | null): number {
   if (!db) return 0;
-  const prepared = db.prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`);
-  return (prepared as any).get().count as number;
+  const row = db.prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`).get();
+  return Number(row?.count ?? 0);
 }
 
 export function clearAllEvents(db: DatabaseSync): void {

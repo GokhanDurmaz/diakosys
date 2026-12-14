@@ -285,7 +285,7 @@ export function listWorkflowActivity(
   return rows.map((row) => {
     let payload: Record<string, unknown> = {};
     try {
-      const parsed = JSON.parse(String(row.payload));
+      const parsed: unknown = JSON.parse(String(row.payload));
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
         payload = parsed as Record<string, unknown>;
       }

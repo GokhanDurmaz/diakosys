@@ -172,7 +172,11 @@ async function executeClaimedTask(
       // Create a new session with the bound agent if specified, otherwise use
       // default. The stage's project directory is passed so the session works
       // in the project the task belongs to, not the orchestrator's own cwd.
-      await (adapter as any).beginSession(options.agent, options.directory);
+      const beginSession = adapter.beginSession?.bind(adapter);
+      if (beginSession === undefined) {
+        throw new Error("OpenCode adapter does not support beginning a fresh session");
+      }
+      await beginSession(options.agent, options.directory);
     }
 
     // Execute prompt with timeout
