@@ -541,7 +541,7 @@ export async function retryStage(
         ...previousHistory,
         {
           attempt: attemptNumber,
-          error: targetStage.error || "Unknown error",
+          error: targetStage.error ?? "Unknown error",
           started_at: now,
         },
       ]),

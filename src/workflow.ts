@@ -216,9 +216,9 @@ function saveWorkflowStages(db: DatabaseSync, workflowId: string, stages: Workfl
       stage.id,
       workflowId,
       stage.name,
-      stage.description || "",
-      stage.instructions || "",
-      JSON.stringify(stage.agentAssignments || []),
+      stage.description ?? "",
+      stage.instructions ?? "",
+      JSON.stringify(stage.agentAssignments ?? []),
       stage.conditions ? JSON.stringify(stage.conditions) : "{}",
       stage.order
     );
@@ -246,9 +246,9 @@ export function createWorkflowStage(
     id,
     workflowId,
     stage.name,
-    stage.description || "",
-    stage.instructions || "",
-    JSON.stringify(stage.agentAssignments || []),
+    stage.description ?? "",
+    stage.instructions ?? "",
+    JSON.stringify(stage.agentAssignments ?? []),
     stage.conditions ? JSON.stringify(stage.conditions) : "{}",
     nextOrder
   );
@@ -273,9 +273,9 @@ export function updateWorkflowStage(
 
   const result = stmt.run(
     stage.name,
-    stage.description || "",
-    stage.instructions || "",
-    JSON.stringify(stage.agentAssignments || []),
+    stage.description ?? "",
+    stage.instructions ?? "",
+    JSON.stringify(stage.agentAssignments ?? []),
     stage.conditions ? JSON.stringify(stage.conditions) : "{}",
     stage.order,
     stage.id
@@ -296,7 +296,7 @@ export function deleteWorkflowStage(db: DatabaseSync, stageId: string): boolean 
 function getMaxStageOrder(db: DatabaseSync, workflowId: string): number {
   const stmt = db.prepare(`SELECT MAX(order_index) as max_order FROM ${STAGES_TABLE_NAME} WHERE workflow_id = ?`);
   const row = stmt.get(workflowId) as any;
-  return row?.max_order || 0;
+  return row?.max_order ?? 0;
 }
 
 /**

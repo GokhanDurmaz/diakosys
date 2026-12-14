@@ -158,7 +158,7 @@ function ExecutionDetail({
         stageIndex,
       });
       if (result.statusCode !== 200) {
-        setRetryError(result.error || result.message || `Retry for stage ${stageIndex + 1} failed`);
+        setRetryError(result.error ?? result.message ?? `Retry for stage ${stageIndex + 1} failed`);
       } else {
         // The retry runs through the coordinator launcher, so the persisted
         // stage and execution status only settle after the request returns.
@@ -201,7 +201,7 @@ function ExecutionDetail({
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium">Stage {stage.stageIndex + 1}</div>
                 <div className="text-xs text-muted-foreground">
-                  Agent: {stage.agentAssignments?.[0] || 'unassigned'} · Duration: {durationOf(stage)}
+                  Agent: {stage.agentAssignments?.[0] ?? 'unassigned'} · Duration: {durationOf(stage)}
                   {stage.retryHistory && stage.retryHistory.length > 0
                     ? ` · Retry history: ${stage.retryHistory.length}`
                     : ''}

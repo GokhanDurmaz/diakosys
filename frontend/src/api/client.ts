@@ -20,7 +20,10 @@ import type {
   QueryParams,
 } from './types';
 
-const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api';
+// A blank VITE_API_URL is a misconfiguration rather than a usable base, so it
+// falls back to the default /api path.
+const configuredApiBase = (import.meta as any).env?.VITE_API_URL as string | undefined;
+const API_BASE = configuredApiBase?.length ? configuredApiBase : '/api';
 
 interface RequestConfig extends RequestInit {
   params?: QueryParams;

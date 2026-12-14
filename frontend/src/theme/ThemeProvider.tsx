@@ -20,8 +20,9 @@ export function useTheme() {
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem('diakosys-theme') as Theme | null;
-    return stored || 'system';
+    const stored = localStorage.getItem('diakosys-theme');
+    // A missing, empty or corrupted value falls back to "system".
+    return stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'system';
   });
 
   const [resolvedTheme, setResolvedTheme] = useState<'dark' | 'light'>('dark');

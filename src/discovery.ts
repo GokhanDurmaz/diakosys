@@ -922,9 +922,9 @@ export class DiscoveryEngine {
         id: `evt_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         timestamp: Date.now(),
         aggregateType: "execution",
-        aggregateId: result.runId || "",
+        aggregateId: result.runId ?? "",
         payload: {
-          executionId: result.runId || "",
+          executionId: result.runId ?? "",
           taskId: "", // Discovery runs don't have a specific task ID
           areaId: "run",
           proposalsAccepted: result.proposals.length,

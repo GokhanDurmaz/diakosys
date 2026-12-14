@@ -623,7 +623,7 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
   }
 
   activeSessionId(): string | undefined {
-    return this.currentSessionId === null ? undefined : this.currentSessionId;
+    return this.currentSessionId ?? undefined;
   }
 
   async close(): Promise<void> {

@@ -612,6 +612,32 @@ export async function resolveEffectiveModel(
 }
 
 /**
+ * Read one entry of the `/models` payload. Both fields are optional strings;
+ * the missing one is filled from the other, and both fall back to "unknown".
+ */
+function readModelEntry(value: unknown): { id: string; name: string } {
+  const entry = value as { id?: unknown; name?: unknown };
+  const id = typeof entry.id === "string" && entry.id !== "" ? entry.id : undefined;
+  const name = typeof entry.name === "string" && entry.name !== "" ? entry.name : undefined;
+  return { id: id ?? name ?? "unknown", name: name ?? id ?? "unknown" };
+}
+
+/** Extract the model entries from an OpenAI-shaped `{ object, data }` payload or a bare array. */
+function readModelsPayload(data: unknown): { id: string; name: string }[] {
+  const entries = Array.isArray(data)
+    ? data
+    : data !== null && typeof data === "object" && Array.isArray((data as { data?: unknown }).data)
+      ? (data as { data: unknown[] }).data
+      : null;
+
+  if (entries === null) {
+    throw new Error("Server did not return a models array");
+  }
+
+  return entries.filter((entry) => typeof entry === "object" && entry !== null).map(readModelEntry);
+}
+
+/**
  * Discover the server model by calling the OpenAI-compatible endpoint.
  */
 export async function discoverServerModel(
@@ -638,15 +664,7 @@ export async function discoverServerModel(
         throw new Error(`Server returned ${response.status}: ${text}`);
       }
 
-      const data = await response.json();
-      let models: { id: string; name: string }[];
-      if (typeof data === "object" && data !== null && "object" in data && "data" in data) {
-        models = (data as any).data.filter((m: any) => typeof m === "object" && m !== null).map((m: any) => ({ id: m.id || m.name || "unknown", name: m.name || m.id || "unknown" }));
-      } else if (Array.isArray(data)) {
-        models = data.filter((m) => typeof m === "object" && m !== null).map((m: any) => ({ id: m.id || m.name || "unknown", name: m.name || m.id || "unknown" }));
-      } else {
-        throw new Error("Server did not return a models array");
-      }
+      const models = readModelsPayload(await response.json());
 
       if (log) log(`[server-model] Server returned ${models.length} model(s)`);
       for (const m of models) { if (log) log(`[server-model]   - ${m.id} (name: ${m.name})`); }

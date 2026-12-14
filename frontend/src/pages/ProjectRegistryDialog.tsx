@@ -78,7 +78,7 @@ export function ProjectRegistryDialog({
       }
     } catch (err: any) {
       setRegistrationError(
-        err?.message || 'Could not open the folder picker. Please try again.'
+        err?.message ?? 'Could not open the folder picker. Please try again.'
       );
     } finally {
       setSelectingDirectory(false);
@@ -114,7 +114,7 @@ export function ProjectRegistryDialog({
     } catch (err: any) {
       let message = 'Failed to register project';
       if (err.statusCode === 400) {
-        message = err.message || 'Invalid project path or name';
+        message = err.message ?? 'Invalid project path or name';
       } else if (err.statusCode === 403) {
         message = 'Invalid path - potential security issue detected';
       } else if (err.statusCode === 409) {
@@ -151,7 +151,7 @@ export function ProjectRegistryDialog({
     } catch (err: any) {
       let message = 'Failed to update project';
       if (err.statusCode === 400) {
-        message = err.message || 'Invalid project path or name';
+        message = err.message ?? 'Invalid project path or name';
       } else if (err.statusCode === 403) {
         message = 'Invalid path - potential security issue detected';
       } else if (err.statusCode === 409) {

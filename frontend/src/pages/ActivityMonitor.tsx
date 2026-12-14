@@ -4,6 +4,7 @@ import { Badge } from '../components/ui/badge';
 import { Loader2, Terminal, AlertCircle } from 'lucide-react';
 import type { WorkflowActivity } from '../api/types';
 import { api } from '../api/client';
+import { displayText } from '../utils/display';
 
 type ActivityKind = 
   | 'stage.started'
@@ -133,9 +134,9 @@ export function ActivityMonitor({
       case 'step.completed': return 'Step Completed';
       case 'text.delta': return 'Text Updated';
       case 'text.completed': return 'Text Complete';
-      case 'tool.started': return `${p.tool || 'Tool'} Started`;
-      case 'tool.completed': return `${p.tool || 'Tool'} Completed`;
-      case 'tool.failed': return `${p.tool || 'Tool'} Failed`;
+      case 'tool.started': return `${displayText(p.tool, 'Tool')} Started`;
+      case 'tool.completed': return `${displayText(p.tool, 'Tool')} Completed`;
+      case 'tool.failed': return `${displayText(p.tool, 'Tool')} Failed`;
       case 'status': return `Status: ${p.status}`;
       default: return kind;
     }
@@ -191,9 +192,9 @@ export function ActivityMonitor({
                   </span>
                   <span className="truncate">
                     {activity.kind === 'tool.started' || activity.kind === 'tool.completed' || activity.kind === 'tool.failed'
-                      ? `${activity.payload.tool || 'Tool'}`
+                      ? displayText(activity.payload.tool, 'Tool')
                       : activity.kind === 'text.delta'
-                        ? (activity.payload.text)?.slice(0, 60) || 'Text updated...'
+                        ? displayText(activity.payload.text, 'Text updated...').slice(0, 60)
                         : activity.kind === 'status'
                           ? `Status: ${(activity.payload.status!)}`
                           : getHumanKind(activity.kind, activity.payload)

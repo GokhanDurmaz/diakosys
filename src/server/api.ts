@@ -986,7 +986,7 @@ export async function createApiServer(
         ...currentWorkflow,
         ...body,
         id: currentWorkflow.id,
-        stages: (body.stages || currentWorkflow.stages).map((stage, index) => ({
+        stages: (body.stages ?? currentWorkflow.stages).map((stage, index) => ({
           ...stage,
           order: stage.order ?? index,
         })),
@@ -1750,7 +1750,7 @@ export async function createApiServer(
         return reply.status(400).send({
           statusCode: 400,
           error: "Bad Request",
-          message: result.error || `Failed to start retry for stage ${targetStageIndex}`,
+          message: result.error ?? `Failed to start retry for stage ${targetStageIndex}`,
         });
       } catch (err) {
         console.error("[API] Error retrying stage:", err instanceof Error ? err.message : String(err));
@@ -1931,11 +1931,13 @@ export async function createApiServer(
         return reply.send(
           searchEventLog(db, {
             range,
-            eventType: request.query?.eventType || undefined,
-            aggregateType: request.query?.aggregateType || undefined,
-            aggregateId: request.query?.aggregateId || undefined,
-            agentId: request.query?.agentId || undefined,
-            query: request.query?.q || undefined,
+            // searchEventLog treats an empty filter as "no filter", so an empty
+            // query parameter behaves the same as an absent one either way.
+            eventType: request.query?.eventType ?? undefined,
+            aggregateType: request.query?.aggregateType ?? undefined,
+            aggregateId: request.query?.aggregateId ?? undefined,
+            agentId: request.query?.agentId ?? undefined,
+            query: request.query?.q ?? undefined,
             cursor,
             limit,
           }),

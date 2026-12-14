@@ -77,7 +77,7 @@ export default tseslint.config(
       // Style, not correctness: `||` is used on purpose where an empty string or
       // a zero is a legitimate value. Rewriting those to `??` would change
       // behaviour, so they stay warnings until each site is reviewed.
-      '@typescript-eslint/prefer-nullish-coalescing': 'warn',
+      '@typescript-eslint/prefer-nullish-coalescing': 'error',
       // Closed (issue #18 stage 3): every `a !== undefined && a.b` chain is now
       // written as `a?.b`, so the rule has no exceptions left.
       '@typescript-eslint/prefer-optional-chain': 'error',

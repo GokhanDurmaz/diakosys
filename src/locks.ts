@@ -137,9 +137,12 @@ export function acquireLockTxn(
     .run(owner, expiresAt, os.hostname(), process.pid, holder, previousGeneration);
   if (Number(acquired.changes) !== 1) {
     const current = readLockRow(db);
+    // An empty owner column means the lock is free, so the holder is reported
+    // as "unknown" rather than as an empty string.
+    const owner = current?.owner;
     return {
       status: "denied",
-      holder: current?.owner || "unknown",
+      holder: owner === undefined || owner === "" ? "unknown" : owner,
       holderExpiresAt: current?.expiresAt ?? 0,
     };
   }

@@ -206,7 +206,11 @@ void describe("Validation Edge Cases", () => {
     ];
     const errors = validateAssignments(stages, new Map());
     assert.strictEqual(errors.length, 1);
-    assert.ok(errors[0]?.includes("must be an array") || errors[0]?.includes("no valid agent"));
+    const error = errors[0] ?? "";
+    assert.ok(
+      error.includes("must be an array") || error.includes("no valid agent"),
+      `unexpected validation error: ${error}`,
+    );
   });
 
   void it("does not report assignment errors for undefined stage names", () => {

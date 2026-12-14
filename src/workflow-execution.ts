@@ -61,8 +61,13 @@ function buildStageTaskDescription(
   stage: WorkflowStage,
   workflow: Workflow,
 ): string {
+  // An empty instruction string means the stage has no instructions, and then
+  // the generated description is used.
+  const instructions = stage.instructions;
   const ownDescription =
-    stage.instructions || `Execute stage "${stage.name}" of workflow "${workflow.name}"`;
+    instructions === undefined || instructions === ""
+      ? `Execute stage "${stage.name}" of workflow "${workflow.name}"`
+      : instructions;
   if (stageIndex === 0) return ownDescription;
 
   const previous = db

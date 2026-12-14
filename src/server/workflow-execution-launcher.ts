@@ -101,9 +101,7 @@ export class WorkflowExecutionLauncher {
       return this.coordinator;
     }
 
-    if (this.acquiring === null) {
-      this.acquiring = this.openCoordinator();
-    }
+    this.acquiring ??= this.openCoordinator();
     const pending = this.acquiring;
     try {
       const authority = await pending;

@@ -11,6 +11,7 @@ import { api, ApiError } from '../api/client';
 import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
 import { WorkflowMonitorDialog } from './WorkflowMonitorDialog';
+import { nonEmpty } from '../utils/display';
 
 function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
   switch (status) {
@@ -235,7 +236,7 @@ export function WorkflowPage() {
 
     // Get the project directory from the selected project
     const selectedProject = projects.find(p => p.id === selectedProjectId);
-    const projectDirectory = selectedProject?.path || undefined;
+    const projectDirectory = nonEmpty(selectedProject?.path);
 
     try {
       setSaving(true);
@@ -338,7 +339,7 @@ export function WorkflowPage() {
     } else {
       setNewStageName('');
     }
-    setNewStageInstructions(workflow.stages[0]?.instructions || '');
+    setNewStageInstructions(workflow.stages[0]?.instructions ?? '');
     // Initialize per-stage agent assignments
     const agentsMap: Record<string, string> = {};
     workflow.stages.forEach(stage => {
@@ -378,7 +379,7 @@ export function WorkflowPage() {
 
       // Get project directory from selected project
       const selectedProject = projects.find(p => p.id === selectedProjectId);
-      const projectDirectory = selectedProject?.path || undefined;
+      const projectDirectory = nonEmpty(selectedProject?.path);
 
       // Close the dialog only after the backend confirms the update. The
       // response is the persisted workflow, so use it as the new local state
@@ -799,7 +800,7 @@ export function WorkflowPage() {
                   {selectedProjectId ? (
                     <>
                       <GitGraph className="h-4 w-4 mr-2" />
-                      {projects.find(p => p.id === selectedProjectId)?.name || 'No project selected'}
+                      {projects.find(p => p.id === selectedProjectId)?.name ?? 'No project selected'}
                     </>
                   ) : (
                     <>
@@ -884,7 +885,7 @@ export function WorkflowPage() {
                       {selectedProjectId ? (
                         <>
                           <GitGraph className="h-4 w-4 mr-2" />
-                          {projects.find(p => p.id === selectedProjectId)?.name || 'No project selected'}
+                          {projects.find(p => p.id === selectedProjectId)?.name ?? 'No project selected'}
                         </>
                       ) : (
                         <>
@@ -930,7 +931,7 @@ export function WorkflowPage() {
                             <Label htmlFor={`stage-${index}-instructions`}>Instructions</Label>
                             <Textarea
                               id={`stage-${index}-instructions`}
-                              value={stage.instructions || ''}
+                              value={stage.instructions ?? ''}
                               onChange={(e) => handleUpdateStage(index, 'instructions', e.target.value)}
                               placeholder="Describe what this stage should do..."
                               rows={2}
@@ -956,7 +957,7 @@ export function WorkflowPage() {
                               {stageAgents[stage.id] &&
                                 !assignableAgents.some(agent => agent.id === stageAgents[stage.id]) && (
                                   <option value={stageAgents[stage.id]}>
-                                    {agents.find(agent => agent.id === stageAgents[stage.id])?.name || stageAgents[stage.id]} (not assignable)
+                                    {agents.find(agent => agent.id === stageAgents[stage.id])?.name ?? stageAgents[stage.id]} (not assignable)
                                   </option>
                                 )}
                             </select>

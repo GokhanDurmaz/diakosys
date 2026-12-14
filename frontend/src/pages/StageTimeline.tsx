@@ -98,8 +98,8 @@ export function StageTimeline({
         // Reload executions to show updated state
         await loadExecutions();
       } else {
-        console.error(`Retry failed for stage ${stageIndex}:`, response.error || 'Unknown error');
-        alert(`Retry failed: ${response.error || 'Unknown error'}`);
+        console.error(`Retry failed for stage ${stageIndex}:`, response.error ?? 'Unknown error');
+        alert(`Retry failed: ${response.error ?? 'Unknown error'}`);
       }
     } catch (err) {
       console.error(`Failed to retry stage ${stageIndex}:`, err);
@@ -168,7 +168,7 @@ export function StageTimeline({
                 </div>
               ) : (
                 <div className="text-sm text-muted-foreground">
-                  {latestExecution?.status || 'Unknown status'}
+                  {latestExecution?.status ?? 'Unknown status'}
                 </div>
               )}
             </div>
@@ -212,13 +212,13 @@ export function StageTimeline({
                     <div className="flex-1 min-w-0">
                       <div className="font-medium truncate">Stage {stage.stageIndex + 1}</div>
                       <div className="text-xs text-muted-foreground">
-                        Agent: {stage.agentAssignments?.[0] || 'N/A'}
+                        Agent: {stage.agentAssignments?.[0] ?? 'N/A'}
                       </div>
                     </div>
                     {stage.status === 'failed' && (
                       <>
                         <div className="text-xs text-muted-foreground whitespace-nowrap mr-auto">
-                          Stage attempt: {(stage.retryHistory?.length || 0) + 1}
+                          Stage attempt: {(stage.retryHistory?.length ?? 0) + 1}
                         </div>
                         {stage.retryHistory && stage.retryHistory.length > 0 && (
                           <div className="text-xs text-destructive whitespace-nowrap mr-auto">
