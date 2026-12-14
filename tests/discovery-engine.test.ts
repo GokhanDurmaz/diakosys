@@ -970,12 +970,12 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     this.abortBehavior = abortBehavior;
   }
 
-  async probe(): Promise<string> {
-    return "orphan-stub:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("orphan-stub:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {
@@ -986,7 +986,7 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     return getStubAgent(agentId);
   }
 
-  async prompt(input: {
+  prompt(input: {
     title: string;
     description: string;
     directory: string;
@@ -999,16 +999,16 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     this.journal.push(`prompt:${index}`);
     if ((this.outcomes[index - 1] ?? "reply") === "no-terminal") {
       // the exact v2 no-terminal-event diagnostic shape (src/opencode-v2.ts)
-      throw new Error(`opencode prompt returned no terminal event (session ses_stub_001)`);
+      return Promise.reject(new Error(`opencode prompt returned no terminal event (session ses_stub_001)`));
     }
     const text = JSON.stringify([proposal(`Orphan probe ${index}`, 6, "low")]);
-    return {
+    return Promise.resolve({
       sessionId: "ses_stub_001",
       finish: "stop",
       role: "assistant",
       text,
       raw: { info: { finish: "stop", role: "assistant" }, parts: [{ type: "text", text }] },
-    };
+    });
   }
 
   async abort(sessionId?: string): Promise<void> {
@@ -1030,8 +1030,8 @@ class OrphanTurnAdapter implements OpenCodeAdapter {
     return "ses_stub_001";
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 
@@ -1212,12 +1212,12 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
     this.okStats = stats.ok;
   }
 
-  async probe(): Promise<string> {
-    return "stats-stub:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("stats-stub:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {
@@ -1228,7 +1228,7 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
     return getStubAgent(agentId);
   }
 
-  async prompt(input: {
+  prompt(input: {
     title: string;
     description: string;
     directory: string;
@@ -1239,32 +1239,34 @@ class StatsCarrierAdapter implements OpenCodeAdapter {
     this.calls += 1;
     if ((this.outcomes[this.calls - 1] ?? "ok") === "fail") {
       // the exact v2 deadline diagnostic shape, carrying the partial snapshot
-      throw Object.assign(
-        new Error("opencode prompt returned no terminal event (session ses_stub_001)"),
-        this.failStats === undefined ? {} : { turnStats: this.failStats },
+      return Promise.reject(
+        Object.assign(
+          new Error("opencode prompt returned no terminal event (session ses_stub_001)"),
+          this.failStats === undefined ? {} : { turnStats: this.failStats },
+        ),
       );
     }
     const text = JSON.stringify([proposal("Stats carrier proposal", 5, "low")]);
-    return {
+    return Promise.resolve({
       sessionId: "ses_stub_001",
       finish: "stop",
       role: "assistant",
       text,
       raw: { info: { finish: "stop", role: "assistant" }, parts: [{ type: "text", text }] },
       ...(this.okStats === undefined ? {} : { turnStats: this.okStats }),
-    };
+    });
   }
 
-  async abort(): Promise<void> {
-    return;
+  abort(): Promise<void> {
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
     return "ses_stub_001";
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 

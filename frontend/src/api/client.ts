@@ -35,7 +35,7 @@ interface RequestConfig extends RequestInit {
  * `String(value)` below from silently turning an object into
  * `[object Object]` in a URL.
  */
-async function buildUrl(url: string, params?: QueryParams): Promise<string> {
+function buildUrl(url: string, params?: QueryParams): string {
   if (!params) return url;
 
   const searchParams = new URLSearchParams();
@@ -53,7 +53,7 @@ async function request<T>(
   config: RequestConfig = {},
 ): Promise<T> {
   const { params, headers: configHeaders, ...rest } = config;
-  const url = await buildUrl(API_BASE + endpoint, params);
+  const url = buildUrl(API_BASE + endpoint, params);
 
   // Only declare a JSON body when one is actually sent. Fastify rejects an
   // empty body with `Content-Type: application/json` (FST_ERR_CTP_EMPTY_JSON_BODY),

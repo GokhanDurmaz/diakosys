@@ -70,7 +70,7 @@ function kinds(db: DatabaseSync, executionId: string): string[] {
   return rows(db, executionId).map((r) => r.kind);
 }
 
-void test("activity: a finished stage records its outcome exactly once", async () => {
+void test("activity: a finished stage records its outcome exactly once", () => {
   const h = setup();
   try {
     const recorder = createStageActivityRecorder(h.db, {
@@ -93,7 +93,7 @@ void test("activity: a finished stage records its outcome exactly once", async (
   }
 });
 
-void test("activity: a timed-out stage refuses adapter activity emitted after the deadline", async () => {
+void test("activity: a timed-out stage refuses adapter activity emitted after the deadline", () => {
   const h = setup();
   try {
     const recorder = createStageActivityRecorder(h.db, {

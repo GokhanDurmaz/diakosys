@@ -66,41 +66,41 @@ class CatalogOnlyAdapter implements OpenCodeAdapter {
     this.failWith = failWith;
   }
 
-  async probe(): Promise<string> {
-    return "catalog-only:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("catalog-only:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
-  async listAgents(): Promise<AgentDescriptor[]> {
+  listAgents(): Promise<AgentDescriptor[]> {
     this.listCalls += 1;
-    if (this.failWith !== undefined) throw this.failWith;
-    return [...this.agents];
+    if (this.failWith !== undefined) return Promise.reject(this.failWith);
+    return Promise.resolve([...this.agents]);
   }
 
-  async getAgent(agentId: string): Promise<AgentDescriptor> {
+  getAgent(agentId: string): Promise<AgentDescriptor> {
     const agent = this.agents.find((candidate) => candidate.id === agentId);
-    if (agent === undefined) throw new UnknownAgentError(agentId);
-    return agent;
+    if (agent === undefined) return Promise.reject(new UnknownAgentError(agentId));
+    return Promise.resolve(agent);
   }
 
-  async prompt(): Promise<OpenCodePromptResult> {
+  prompt(): Promise<OpenCodePromptResult> {
     this.promptCalls += 1;
-    throw new Error("catalog-only adapter must not prompt");
+    return Promise.reject(new Error("catalog-only adapter must not prompt"));
   }
 
-  async abort(): Promise<void> {
-    return;
+  abort(): Promise<void> {
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
     return undefined;
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 
@@ -334,16 +334,16 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
     this.abortMessage = abortMessage;
   }
 
-  async probe(): Promise<string> {
-    return "mock:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("mock:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
-  async beginSession(): Promise<string> {
-    return this.sessionId;
+  beginSession(): Promise<string> {
+    return Promise.resolve(this.sessionId);
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {
@@ -369,17 +369,18 @@ class AbortRejectingAdapter implements OpenCodeAdapter {
 
   readonly aborted: (string | undefined)[] = [];
 
-  async abort(sessionId?: string): Promise<void> {
+  abort(sessionId?: string): Promise<void> {
     this.aborted.push(sessionId);
     this.rejectPrompt?.(new Error(this.abortMessage));
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
     return this.sessionId;
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 
@@ -400,16 +401,16 @@ class CancelThenCompleteAdapter implements OpenCodeAdapter {
   calls = 0;
   aborted = 0;
 
-  async probe(): Promise<string> {
-    return "mock:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("mock:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
-  async beginSession(): Promise<string> {
-    return this.sessionId;
+  beginSession(): Promise<string> {
+    return Promise.resolve(this.sessionId);
   }
 
   async listAgents(): Promise<AgentDescriptor[]> {
@@ -437,17 +438,18 @@ class CancelThenCompleteAdapter implements OpenCodeAdapter {
     });
   }
 
-  async abort(): Promise<void> {
+  abort(): Promise<void> {
     this.aborted += 1;
     this.rejectFirst?.(new Error("cancelled by test"));
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
     return this.sessionId;
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 }
 

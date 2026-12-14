@@ -282,13 +282,13 @@ export class WorkflowExecutionLauncher {
     }
   }
 
-  private async openCoordinator(): Promise<CoordinatorAuthority> {
+  private openCoordinator(): Promise<CoordinatorAuthority> {
     let grant;
     try {
       grant = acquireInstanceLock(this.db, this.owner, this.lockTtlMs);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      throw new CoordinatorUnavailableError(message);
+      return Promise.reject(new CoordinatorUnavailableError(message));
     }
     const authority: CoordinatorAuthority = {
       owner: this.owner,
@@ -297,7 +297,7 @@ export class WorkflowExecutionLauncher {
     };
     this.coordinator = authority;
     this.startHeartbeat(authority);
-    return authority;
+    return Promise.resolve(authority);
   }
 
   private startHeartbeat(authority: CoordinatorAuthority): void {

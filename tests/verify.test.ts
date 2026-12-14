@@ -53,38 +53,39 @@ class ToolPartAdapter implements OpenCodeAdapter {
     this.result = result;
   }
 
-  async probe(): Promise<string> {
-    return "mock:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("mock:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
-  async listAgents(): Promise<AgentDescriptor[]> {
+  listAgents(): Promise<AgentDescriptor[]> {
     return listStubAgents();
   }
 
-  async getAgent(agentId: string): Promise<AgentDescriptor> {
+  getAgent(agentId: string): Promise<AgentDescriptor> {
     return getStubAgent(agentId);
   }
 
-  async prompt(input: {
+  prompt(input: {
     title: string;
     description: string;
     directory: string;
     agent?: string;
   }): Promise<OpenCodePromptResult> {
     this.calls.push(input);
-    return this.result;
+    return Promise.resolve(this.result);
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 
-  async abort(sessionId?: string): Promise<void> {
+  abort(sessionId?: string): Promise<void> {
     this.aborted.push(sessionId);
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
@@ -224,19 +225,19 @@ class DelayedAdapter implements OpenCodeAdapter {
     this.delayMs = delayMs;
   }
 
-  async probe(): Promise<string> {
-    return "mock:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("mock:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return true;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
-  async listAgents(): Promise<AgentDescriptor[]> {
+  listAgents(): Promise<AgentDescriptor[]> {
     return listStubAgents();
   }
 
-  async getAgent(agentId: string): Promise<AgentDescriptor> {
+  getAgent(agentId: string): Promise<AgentDescriptor> {
     return getStubAgent(agentId);
   }
 
@@ -245,16 +246,17 @@ class DelayedAdapter implements OpenCodeAdapter {
     return this.result;
   }
 
-  async close(): Promise<void> {
-    if (this.timer === undefined) return;
+  close(): Promise<void> {
+    if (this.timer === undefined) return Promise.resolve();
     const timer = this.timer;
     this.timer = undefined;
     clearTimeout(timer);
-    return;
+    return Promise.resolve();
   }
 
-  async abort(sessionId?: string): Promise<void> {
+  abort(sessionId?: string): Promise<void> {
     this.aborted.push(sessionId);
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
@@ -267,7 +269,7 @@ class DelayedAdapter implements OpenCodeAdapter {
  * heartbeat can lose it mid-prompt. The lease is stamped directly (no
  * execution), which is what the runner does after a claim.
  */
-async function toVerifyingWithTtl(s: ReturnType<typeof setup>, ttlMs = 1000): Promise<{ id: string; task: Task }> {
+function toVerifyingWithTtl(s: ReturnType<typeof setup>, ttlMs = 1000): Promise<{ id: string; task: Task }> {
   const t = s.store.addTask({ title: "verify me" });
   s.store.transition(t.id, "BACKLOG");
   s.store.transition(t.id, "READY");
@@ -278,7 +280,7 @@ async function toVerifyingWithTtl(s: ReturnType<typeof setup>, ttlMs = 1000): Pr
   s.db
     .prepare("UPDATE tasks SET lease_owner = ?, lease_expires_at = ?, updated_at = ? WHERE id = ?")
     .run("orchestrator-test", now + ttlMs, now, t.id);
-  return { id: t.id, task: s.store.getTask(t.id)! };
+  return Promise.resolve({ id: t.id, task: s.store.getTask(t.id)! });
 }
 
 // ——— ownership, lease and generation guards ————————————————————————————————————————

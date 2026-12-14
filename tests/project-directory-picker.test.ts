@@ -16,15 +16,19 @@ type ApiServer = Awaited<ReturnType<typeof createApiServer>>;
 
 class FakeDirectoryPicker implements DirectoryPicker {
   calls = 0;
-  private readonly handler: () => Promise<DirectoryPickerResult>;
+  private readonly handler: () => DirectoryPickerResult | Promise<DirectoryPickerResult>;
 
-  constructor(handler: () => Promise<DirectoryPickerResult>) {
+  constructor(handler: () => DirectoryPickerResult | Promise<DirectoryPickerResult>) {
     this.handler = handler;
   }
 
-  async selectDirectory(): Promise<DirectoryPickerResult> {
+  selectDirectory(): Promise<DirectoryPickerResult> {
     this.calls += 1;
-    return this.handler();
+    try {
+      return Promise.resolve(this.handler());
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
   }
 }
 
@@ -37,7 +41,7 @@ interface Harness {
 }
 
 async function startHarness(
-  handler: () => Promise<DirectoryPickerResult>,
+  handler: () => DirectoryPickerResult | Promise<DirectoryPickerResult>,
 ): Promise<Harness> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-picker-api-"));
   const dbPath = path.join(directory, "api.db");
@@ -95,7 +99,7 @@ async function waitFor(
 void describe("POST /api/projects/select-directory", () => {
   void it("returns a selected absolute path without registering it", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: selected,
     }));
@@ -119,7 +123,7 @@ void describe("POST /api/projects/select-directory", () => {
   });
 
   void it("returns a cancellation result without an error", async () => {
-    const harness = await startHarness(async () => ({ status: "cancelled" }));
+    const harness = await startHarness(() => ({ status: "cancelled" }));
 
     try {
       const response = await selectDirectory(harness);
@@ -137,7 +141,7 @@ void describe("POST /api/projects/select-directory", () => {
     ["unavailable", 503],
   ] as const) {
     void it(`maps a ${code} picker error to HTTP ${expectedStatus}`, async () => {
-      const harness = await startHarness(async () => {
+      const harness = await startHarness(() => {
         throw new DirectoryPickerError(code, `picker ${code}`);
       });
 
@@ -161,7 +165,7 @@ void describe("POST /api/projects/select-directory", () => {
       os.tmpdir(),
       `diakosys-missing-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: missing,
     }));
@@ -210,7 +214,7 @@ void describe("POST /api/projects/select-directory", () => {
 
   void it("rejects non-loopback callers without opening the picker", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: selected,
     }));
@@ -231,7 +235,7 @@ void describe("POST /api/projects/select-directory", () => {
 
   void it("rejects non-local browser origins", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: selected,
     }));
@@ -260,7 +264,7 @@ void describe("POST /api/projects/select-directory", () => {
 
   void it("rejects request parameters while allowing an empty body", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: selected,
     }));
@@ -292,7 +296,7 @@ void describe("POST /api/projects/select-directory", () => {
 
   void it("supports registering the selected absolute path through the existing API", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({
+    const harness = await startHarness(() => ({
       status: "selected",
       path: selected,
     }));
@@ -341,7 +345,7 @@ void describe("POST /api/projects/select-directory", () => {
 
   void it("updates an existing project with the validated absolute path", async () => {
     const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
-    const harness = await startHarness(async () => ({ status: "cancelled" }));
+    const harness = await startHarness(() => ({ status: "cancelled" }));
 
     try {
       const createResponse = await fetch(`${harness.baseUrl}/api/projects`, {
@@ -380,7 +384,7 @@ void describe("POST /api/projects/select-directory", () => {
   });
 
   void it("keeps registration validation for missing paths and relative traversal", async () => {
-    const harness = await startHarness(async () => ({ status: "cancelled" }));
+    const harness = await startHarness(() => ({ status: "cancelled" }));
 
     try {
       const missingResponse = await fetch(`${harness.baseUrl}/api/projects`, {

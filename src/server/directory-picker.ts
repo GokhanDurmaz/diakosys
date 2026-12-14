@@ -241,10 +241,12 @@ class UnsupportedDirectoryPicker implements DirectoryPicker {
     this.platform = platform;
   }
 
-  async selectDirectory(): Promise<DirectoryPickerResult> {
-    throw new DirectoryPickerError(
-      "unavailable",
-      `Native folder selection is not supported on ${this.platform}.`,
+  selectDirectory(): Promise<DirectoryPickerResult> {
+    return Promise.reject(
+      new DirectoryPickerError(
+        "unavailable",
+        `Native folder selection is not supported on ${this.platform}.`,
+      ),
     );
   }
 }

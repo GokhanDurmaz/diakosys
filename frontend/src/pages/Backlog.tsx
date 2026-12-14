@@ -424,7 +424,7 @@ export function BacklogPage() {
     }
   };
 
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>, targetState: TaskState) => {
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>, targetState: TaskState) => {
     e.preventDefault();
     stopAutoScroll();
     setIsDragging(false);

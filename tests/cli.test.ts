@@ -1484,8 +1484,8 @@ async function discoverWithMock(
  *  swallows adapter.prompt() errors per area, and the live adapter's close()
  *  never throws). */
 class ThrowingCloseAdapter extends MockOpenCodeAdapter {
-  override async close(): Promise<void> {
-    throw new Error("adapter teardown failed");
+  override close(): Promise<void> {
+    return Promise.reject(new Error("adapter teardown failed"));
   }
 }
 

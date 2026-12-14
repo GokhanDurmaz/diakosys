@@ -748,22 +748,22 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     };
   }
 
-  async probe(): Promise<string> {
-    return "mock:localhost:4096";
+  probe(): Promise<string> {
+    return Promise.resolve("mock:localhost:4096");
   }
 
-  async isReady(): Promise<boolean> {
-    return this.ready;
+  isReady(): Promise<boolean> {
+    return Promise.resolve(this.ready);
   }
 
-  async beginSession(agent?: string, directory?: string): Promise<string> {
+  beginSession(agent?: string, directory?: string): Promise<string> {
     this.sessionSeq += 1;
     this.currentSessionId = `ses_mock_${this.sessionSeq}`;
     this.createdSessions.push(this.currentSessionId);
     this.currentSessionAgent = agent ?? this.options.agent;
     this.sessionAgents.push(this.currentSessionAgent);
     this.sessionDirectories.push(directory);
-    return this.currentSessionId;
+    return Promise.resolve(this.currentSessionId);
   }
 
   async prompt(input: {
@@ -794,26 +794,27 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     };
   }
 
-  async abort(sessionId?: string): Promise<void> {
+  abort(sessionId?: string): Promise<void> {
     this.aborted.push(sessionId);
+    return Promise.resolve();
   }
 
   activeSessionId(): string | undefined {
     return this.currentSessionId;
   }
 
-  async close(): Promise<void> {
-    return;
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 
   /** List agents from mock data. */
-  async listAgents(): Promise<AgentDescriptor[]> {
+  listAgents(): Promise<AgentDescriptor[]> {
     // Return empty by default — tests can configure via options if needed
-    return [];
+    return Promise.resolve([]);
   }
 
   /** Get a specific agent by ID for validation. */
-  async getAgent(agentId: string): Promise<AgentDescriptor> {
-    throw new UnknownAgentError(agentId);
+  getAgent(agentId: string): Promise<AgentDescriptor> {
+    return Promise.reject(new UnknownAgentError(agentId));
   }
 }
