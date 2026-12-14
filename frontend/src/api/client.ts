@@ -6,6 +6,7 @@ import type {
   HealthResponse,
   PaginatedList,
   Agent,
+  Workflow,
   WorkflowExecution,
   WorkflowActivity,
   Project,
@@ -23,11 +24,31 @@ import type { EventSortColumn, SortDirection } from '../utils/events-query';
 
 // A blank VITE_API_URL is a misconfiguration rather than a usable base, so it
 // falls back to the default /api path.
-const configuredApiBase = (import.meta as any).env?.VITE_API_URL as string | undefined;
+const configuredApiBase = import.meta.env.VITE_API_URL;
 const API_BASE = configuredApiBase?.length ? configuredApiBase : '/api';
 
 interface RequestConfig extends RequestInit {
   params?: QueryParams;
+}
+
+/**
+ * The HTTP error body is untrusted JSON. Narrow it field by field so an
+ * unexpected shape still produces a usable message instead of `[object Object]`.
+ */
+function toApiErrorData(value: unknown): {
+  message: string;
+  statusCode?: number;
+  details?: unknown;
+} {
+  if (typeof value !== 'object' || value === null) {
+    return { message: 'Request failed' };
+  }
+  const message =
+    'message' in value && typeof value.message === 'string' ? value.message : 'Request failed';
+  const statusCode =
+    'statusCode' in value && typeof value.statusCode === 'number' ? value.statusCode : undefined;
+  const details = 'details' in value ? value.details : undefined;
+  return { message, statusCode, details };
 }
 
 /**
@@ -69,8 +90,8 @@ async function request<T>(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({ message: 'Request failed' }));
-    throw new ApiError(errorData);
+    const errorBody: unknown = await response.json().catch(() => ({ message: 'Request failed' }));
+    throw new ApiError(toApiErrorData(errorBody));
   }
 
   // Successful DELETE endpoints (tasks, projects, workflows) return
@@ -190,29 +211,29 @@ export const api = {
   },
 
   workflows: {
-    list: async (): Promise<any[]> => {
-      const response = await request<any[]>('/workflows');
+    list: async (): Promise<Workflow[]> => {
+      const response = await request<Workflow[]>('/workflows');
       return response;
     },
-    
-    get: async (id: string): Promise<any> => {
-      return request<any>(`/workflows/${encodeURIComponent(id)}`);
+
+    get: async (id: string): Promise<Workflow> => {
+      return request<Workflow>(`/workflows/${encodeURIComponent(id)}`);
     },
-    
-    create: async (data: any): Promise<any> => {
-      return request<any>('/workflows', {
+
+    create: async (data: Omit<Workflow, 'createdAt' | 'updatedAt'>): Promise<Workflow> => {
+      return request<Workflow>('/workflows', {
         method: 'POST',
         body: JSON.stringify(data),
       });
     },
-    
-    update: async (id: string, data: Partial<any>): Promise<any> => {
-      return request<any>(`/workflows/${encodeURIComponent(id)}`, {
+
+    update: async (id: string, data: Partial<Workflow>): Promise<Workflow> => {
+      return request<Workflow>(`/workflows/${encodeURIComponent(id)}`, {
         method: 'PUT',
         body: JSON.stringify(data),
       });
     },
-    
+
     delete: async (id: string): Promise<void> => {
       return request<void>(`/workflows/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -322,18 +343,18 @@ export const api = {
       return response;
     },
 
-    listActiveForWorkflow: async (workflowId: string): Promise<any[]> => {
-      return request<any[]>(`/workflows/${encodeURIComponent(workflowId)}/executions`);
+    listActiveForWorkflow: async (workflowId: string): Promise<WorkflowExecution[]> => {
+      return request<WorkflowExecution[]>(`/workflows/${encodeURIComponent(workflowId)}/executions`);
     },
-    
-    create: async (workflowId: string): Promise<any> => {
-      return request<any>(`/workflows/${encodeURIComponent(workflowId)}/execute`, {
+
+    create: async (workflowId: string): Promise<WorkflowExecution> => {
+      return request<WorkflowExecution>(`/workflows/${encodeURIComponent(workflowId)}/execute`, {
         method: 'POST',
       });
     },
-    
-    get: async (id: string): Promise<any> => {
-      return request<any>(`/executions/${encodeURIComponent(id)}`);
+
+    get: async (id: string): Promise<DiscoveryRun> => {
+      return request<DiscoveryRun>(`/executions/${encodeURIComponent(id)}`);
     },
     
     cancel: async (id: string): Promise<void> => {

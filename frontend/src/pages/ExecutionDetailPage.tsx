@@ -39,7 +39,7 @@ export function ExecutionDetailPage() {
 
     api.executions
       .get(executionId)
-      .then((result) => setRun(result as DiscoveryRun))
+      .then((result) => setRun(result))
       .catch((err) => {
         if (err instanceof ApiError && err.statusCode === 404) {
           setError(`Execution ${executionId} was not found.`);

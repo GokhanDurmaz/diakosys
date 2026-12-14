@@ -39,15 +39,15 @@ export default tseslint.config(
       },
     },
     rules: {
-      // API responses and query parameters arrive as `unknown`; the app narrows
-      // them in the api layer. A warning keeps the sites visible without failing
-      // the build for a shape the JSON contract cannot express.
-      '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-unsafe-assignment': 'warn',
-      '@typescript-eslint/no-unsafe-member-access': 'warn',
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      '@typescript-eslint/no-unsafe-call': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
+      // Closed (issue #18 stage 6): JSON crossing the network and SSE boundary
+      // is narrowed with runtime guards in `utils/json.ts` before use, and API
+      // types describe server responses. No `any` or unsafe access remains.
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
       // Closed (issue #18 stage 1): payload text goes through `textOr`, and the
       // query-parameter type only accepts primitives, so no template literal can
       // stringify an object into `[object Object]`.

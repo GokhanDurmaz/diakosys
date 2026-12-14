@@ -13,7 +13,7 @@ interface PollOptions {
 class PollingManager {
   private timeouts = new Map<number, NodeJS.Timeout>();
   private activeTabs = new Set<string>();
-  private listeners = new Map<string, Set<(result: unknown) => void>>();
+  private listeners = new Map<string, Set<() => void>>();
 
   constructor() {
     this.setupTabDetection();
@@ -49,7 +49,7 @@ class PollingManager {
         // Notify all listeners
         const listeners = this.listeners.get(id);
         if (listeners) {
-          listeners.forEach((listener: any) => listener());
+          listeners.forEach((listener) => listener());
         }
       } catch (error) {
         console.error('Polling error:', error);
@@ -76,14 +76,14 @@ class PollingManager {
     }
   }
 
-  addListener(id: string, callback: (result: unknown) => void): void {
+  addListener(id: string, callback: () => void): void {
     if (!this.listeners.has(id)) {
       this.listeners.set(id, new Set());
     }
     this.listeners.get(id)!.add(callback);
   }
 
-  removeListener(id: string, callback: (result: unknown) => void): void {
+  removeListener(id: string, callback: () => void): void {
     const listeners = this.listeners.get(id);
     if (listeners) {
       listeners.delete(callback);

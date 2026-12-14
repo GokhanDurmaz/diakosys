@@ -37,14 +37,19 @@ export function useCreateTask() {
   });
 }
 
+export interface UpdateTaskVariables {
+  id: string;
+  data: Partial<Task>;
+}
+
 export function useUpdateTask() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (variables: any) => {
+    mutationFn: (variables: UpdateTaskVariables) => {
       return api.tasks.update(variables.id, variables.data);
     },
-    onSuccess: (_, variables: any) => {
+    onSuccess: (_, variables) => {
       void queryClient.invalidateQueries({ queryKey: [queryKeys.tasks] });
       queryClient.setQueryData([queryKeys.tasks, 'detail', variables.id], (old: Task | undefined) =>
         old ? { ...old, ...variables.data, updatedAt: new Date().toISOString() } : old
