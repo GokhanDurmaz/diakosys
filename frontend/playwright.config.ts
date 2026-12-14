@@ -30,7 +30,13 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev',
+    // The suite is served from the production bundle rather than the Vite dev
+    // server. One navigation asks the server for a handful of assets instead of
+    // the ~530 individual modules the dev server streams, so several workers can
+    // run at once without the machine swapping (see issue #30).
+    // `vite preview` applies the same `/api` proxy as `vite`, so the suites that
+    // do not stub `/api/**` still reach the API through it.
+    command: 'npm run build && vite preview --port 5173',
     url: 'http://localhost:5173',
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
