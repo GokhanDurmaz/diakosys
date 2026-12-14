@@ -254,13 +254,14 @@ test.describe.serial('Overview failure and refresh behaviour', () => {
 
   test('retry recovers a transient failure', async ({ page }) => {
     await useFixtureApi(page);
-    // StrictMode mounts the page twice, so the initial refresh issues the request
-    // twice. Everything up to and including those attempts is forced to fail; the
-    // request triggered by the Retry button then reaches the real backend.
-    let attempts = 0;
+    // Every request issued before the Retry button is clicked is forced to fail.
+    // Counting attempts instead would tie the test to how many requests the first
+    // render makes: the dev server mounts the page twice under StrictMode, the
+    // production bundle mounts it once. Gating on the click keeps the same
+    // behaviour in both, and the request triggered by Retry reaches the fixture.
+    let retryClicked = false;
     await page.route('http://localhost:5173/api/analytics/executions*', async (route) => {
-      attempts += 1;
-      if (attempts <= 2) {
+      if (!retryClicked) {
         await route.fulfill({ status: 503, json: { statusCode: 503, error: 'Service Unavailable', message: 'Analytics busy' } });
         return;
       }
@@ -271,6 +272,7 @@ test.describe.serial('Overview failure and refresh behaviour', () => {
     await expect(page.getByTestId('overview-partial')).toContainText('Analytics busy');
     await expect(page.getByTestId('overview-executions')).toContainText('could not be loaded');
 
+    retryClicked = true;
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByTestId('overview-exec-total')).toContainText('5');
     await expect(page.getByTestId('overview-partial')).toHaveCount(0);
@@ -365,16 +367,18 @@ test.describe.serial('Overview failure and refresh behaviour', () => {
   test('refresh re-reads every source instead of showing stale values', async ({ page }) => {
     await useFixtureApi(page);
 
-    let attempt = 0;
+    let refreshClicked = false;
     await page.route('http://localhost:5173/api/analytics/tasks*', async (route) => {
-      attempt += 1;
-      // The initial (StrictMode) loads read the real fixture; the refresh that
-      // follows the Refresh click returns an updated snapshot.
-      if (attempt <= 2) {
+      // The initial load reads the real fixture; the refresh triggered by the
+      // Refresh button returns an updated snapshot. Gating on the click instead
+      // of on a request count keeps the test independent of how many requests the
+      // first render issues (two under StrictMode in development, one in the
+      // production bundle).
+      if (!refreshClicked) {
         await route.continue({ url: fixtureUrl(route.request().url()) });
         return;
       }
-      // Second refresh: a task was completed in the meantime, so the snapshot and
+      // The refresh reports a task completed in the meantime, so the snapshot and
       // the window counters must change together.
       await route.fulfill({
         status: 200,
@@ -408,6 +412,7 @@ test.describe.serial('Overview failure and refresh behaviour', () => {
     await page.goto('/overview');
     await expect(page.getByTestId('overview-stat-completed')).toContainText('6');
 
+    refreshClicked = true;
     await page.getByRole('button', { name: 'Refresh overview data' }).click();
     await expect(page.getByTestId('overview-stat-completed')).toContainText('7');
     await expect(page.getByTestId('overview-completed-in-window')).toContainText('5');
