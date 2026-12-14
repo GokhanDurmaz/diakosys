@@ -1,5 +1,7 @@
 // API Types based on Phase 0a OpenAPI specification
 
+import type { EventSortColumn, SortDirection } from '../utils/events-query';
+
 export interface ApiError {
   message: string;
   statusCode?: number;
@@ -349,6 +351,12 @@ export interface EventSearchResult {
   range: { from: string; to: string; fromMs: number; toMs: number };
   filters: Record<string, unknown>;
   total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  sort: EventSortColumn;
+  direction: SortDirection;
+  /** Legacy cursor fields: in page mode limit equals pageSize and nextCursor is null. */
   limit: number;
   nextCursor: number | null;
   events: EventLogEntry[];

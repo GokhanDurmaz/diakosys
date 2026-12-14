@@ -19,6 +19,7 @@ import type {
   NotificationMarkReadResult,
   QueryParams,
 } from './types';
+import type { EventSortColumn, SortDirection } from '../utils/events-query';
 
 // A blank VITE_API_URL is a misconfiguration rather than a usable base, so it
 // falls back to the default /api path.
@@ -363,6 +364,10 @@ export const api = {
       aggregateId?: string;
       agentId?: string;
       q?: string;
+      page?: number;
+      pageSize?: number;
+      sort?: EventSortColumn;
+      direction?: SortDirection;
       cursor?: number;
       limit?: number;
     }): Promise<EventSearchResult> => {

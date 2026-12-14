@@ -118,9 +118,10 @@ insSse.run(
 );
 insSse.run("evt_e2e_malformed", T(-DAY + 12000), "workflow.activity", "execution", "exec_malformed", "{broken");
 
-// 60 events 20 days back, outside the default explorer window. They exist so
-// the UI pagination test can page past the first 50-row page.
-for (let i = 1; i <= 60; i += 1) {
+// 120 events 20 days back, outside the default explorer window. They exist so
+// the UI pagination tests can exercise pages larger than 100 rows and sort
+// across several page boundaries.
+for (let i = 1; i <= 120; i += 1) {
   insSse.run(
     `evt_bulk_${i}`,
     T(-20 * DAY) + i * 1000,

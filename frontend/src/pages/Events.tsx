@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -9,12 +10,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Loader2,
+} from 'lucide-react';
 import { api } from '../api/client';
 import type { EventLogEntry, EventSearchResult } from '../api/types';
+import {
+  EVENT_PAGE_SIZES,
+  buildEventTableParams,
+  isEventPageSize,
+  nextSortState,
+  parseEventTableQuery,
+  visibleEventRange,
+  type EventPageSize,
+  type EventSortColumn,
+  type SortDirection,
+} from '../utils/events-query';
 
 const DAY_MS = 86_400_000;
-const PAGE_LIMIT = 50;
 
 interface EventFilters {
   from: string;
@@ -38,17 +55,65 @@ function defaultFilters(): EventFilters {
   };
 }
 
+const SORT_LABELS: Record<EventSortColumn, string> = {
+  sequence: 'Sequence',
+  timestamp: 'Timestamp',
+  eventType: 'Event type',
+  aggregateType: 'Aggregate type',
+  aggregateId: 'Aggregate ID',
+};
+
+interface SortableHeaderProps {
+  column: EventSortColumn;
+  sort: EventSortColumn;
+  direction: SortDirection;
+  onSort: (column: EventSortColumn) => void;
+  className?: string;
+}
+
+function SortableHeader({ column, sort, direction, onSort, className }: SortableHeaderProps) {
+  const active = sort === column;
+  const ariaSort = active ? (direction === 'asc' ? 'ascending' : 'descending') : 'none';
+  const Indicator = active ? (direction === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
+  const label = SORT_LABELS[column];
+
+  return (
+    <th
+      scope="col"
+      aria-sort={ariaSort}
+      data-testid={`sort-header-${column}`}
+      className={`py-2 pr-3 font-medium ${className ?? ''}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        aria-label={`Sort by ${label}`}
+        className="inline-flex items-center gap-1 rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span>{label}</span>
+        <Indicator
+          className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-foreground' : 'text-muted-foreground/60'}`}
+          aria-hidden="true"
+          data-testid={`sort-indicator-${column}`}
+        />
+      </button>
+    </th>
+  );
+}
+
 export function EventsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { page, pageSize, sort, direction } = parseEventTableQuery(searchParams);
   const [filters, setFilters] = useState<EventFilters>(defaultFilters);
   const [eventTypes, setEventTypes] = useState<string[]>([]);
   const [aggregateTypes, setAggregateTypes] = useState<string[]>([]);
   const [result, setResult] = useState<EventSearchResult | null>(null);
-  const [loadedEvents, setLoadedEvents] = useState<EventLogEntry[]>([]);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [events, setEvents] = useState<EventLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<EventLogEntry | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     api.analytics
@@ -63,41 +128,13 @@ export function EventsPage() {
       });
   }, []);
 
-  const loadFirstPage = useCallback(async (activeFilters: EventFilters) => {
+  const loadEvents = useCallback(async () => {
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
     setLoading(true);
     setError(null);
     try {
       const search = await api.analytics.events({
-        from: activeFilters.from,
-        to: activeFilters.to,
-        eventType: activeFilters.eventType || undefined,
-        aggregateType: activeFilters.aggregateType || undefined,
-        aggregateId: activeFilters.aggregateId || undefined,
-        agentId: activeFilters.agentId || undefined,
-        q: activeFilters.query || undefined,
-        limit: PAGE_LIMIT,
-      });
-      setResult(search);
-      setLoadedEvents(search.events);
-      setNextCursor(search.nextCursor);
-    } catch (err) {
-      setResult(null);
-      setLoadedEvents([]);
-      setNextCursor(null);
-      setError(err instanceof Error ? err.message : 'Failed to load events');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadFirstPage(filters);
-  }, [filters, loadFirstPage]);
-
-  const loadMore = async () => {
-    if (nextCursor === null) return;
-    try {
-      const page = await api.analytics.events({
         from: filters.from,
         to: filters.to,
         eventType: filters.eventType || undefined,
@@ -105,15 +142,61 @@ export function EventsPage() {
         aggregateId: filters.aggregateId || undefined,
         agentId: filters.agentId || undefined,
         q: filters.query || undefined,
-        cursor: nextCursor,
-        limit: PAGE_LIMIT,
+        page,
+        pageSize,
+        sort,
+        direction,
       });
-      setLoadedEvents((current) => [...current, ...page.events]);
-      setNextCursor(page.nextCursor);
+      if (requestIdRef.current !== requestId) return;
+      setResult(search);
+      setEvents(search.events);
+      if (search.page !== page) {
+        setSearchParams(
+          buildEventTableParams({
+            page: search.page,
+            pageSize,
+            sort,
+            direction,
+          }),
+          { replace: true },
+        );
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load more events');
+      if (requestIdRef.current !== requestId) return;
+      setResult(null);
+      setEvents([]);
+      setError(err instanceof Error ? err.message : 'Failed to load events');
+    } finally {
+      if (requestIdRef.current === requestId) setLoading(false);
     }
-  };
+  }, [filters, page, pageSize, sort, direction, setSearchParams]);
+
+  useEffect(() => {
+    void loadEvents();
+  }, [loadEvents]);
+
+  const updateTableQuery = useCallback(
+    (
+      updates: Partial<{
+        page: number;
+        pageSize: EventPageSize;
+        sort: EventSortColumn;
+        direction: SortDirection;
+      }>,
+      replace = false,
+    ) => {
+      setSearchParams(
+        buildEventTableParams({
+          page: updates.page ?? page,
+          pageSize: updates.pageSize ?? pageSize,
+          sort: updates.sort ?? sort,
+          direction: updates.direction ?? direction,
+        }),
+        { replace },
+      );
+    },
+    [page, pageSize, sort, direction, setSearchParams],
+  );
 
   const openDetail = async (event: EventLogEntry) => {
     setDetailError(null);
@@ -127,7 +210,36 @@ export function EventsPage() {
 
   const setFilter = (key: keyof EventFilters, value: string) => {
     setFilters((current) => ({ ...current, [key]: value }));
+    // Changing any filter returns to page 1 while keeping the page size and
+    // sort selection intact.
+    if (page !== 1) updateTableQuery({ page: 1 }, true);
   };
+
+  const handlePageSizeChange = (value: number) => {
+    if (!isEventPageSize(value)) return;
+    updateTableQuery({ pageSize: value, page: 1 });
+  };
+
+  const handleSort = (column: EventSortColumn) => {
+    const next = nextSortState({ sort, direction }, column);
+    updateTableQuery({ ...next, page: 1 });
+  };
+
+  const goToPage = (targetPage: number) => {
+    const totalPages = result?.totalPages ?? 1;
+    const nextPage = Math.min(Math.max(targetPage, 1), totalPages);
+    updateTableQuery({ page: nextPage });
+  };
+
+  const currentPage = result?.page ?? page;
+  const totalPages = result?.totalPages ?? 1;
+  const range = result
+    ? visibleEventRange(result.page, result.pageSize, result.total)
+    : { start: 0, end: 0 };
+  const navigationDisabled = loading || error !== null || result === null;
+  const canGoPrevious = !navigationDisabled && currentPage > 1;
+  const canGoNext = !navigationDisabled && currentPage < totalPages;
+  const sortDescription = `${SORT_LABELS[sort]} ${direction === 'asc' ? 'ascending' : 'descending'}`;
 
   return (
     <div className="space-y-6">
@@ -236,7 +348,15 @@ export function EventsPage() {
         <CardHeader>
           <CardTitle>Events</CardTitle>
           <CardDescription>
-            Newest first. {result ? `${loadedEvents.length} of ${result.total} matching events loaded` : 'Loading…'}
+            <span data-testid="events-range">
+              {result
+                ? `Showing ${range.start}–${range.end} of ${result.total} matching events`
+                : loading
+                  ? 'Loading…'
+                  : 'Event log unavailable'}
+            </span>
+            {' · '}
+            Sorted by {sortDescription}.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -251,39 +371,136 @@ export function EventsPage() {
                 <AlertCircle className="h-4 w-4" />
                 <span>{error}</span>
               </div>
-              <Button variant="outline" size="sm" onClick={() => void loadFirstPage(filters)}>
+              <Button variant="outline" size="sm" onClick={() => void loadEvents()}>
                 Retry
               </Button>
             </div>
-          ) : loadedEvents.length === 0 ? (
+          ) : events.length === 0 ? (
             <div className="rounded-lg border bg-muted/50 p-6 text-center text-sm text-muted-foreground">
               No events match the current filters in this date range.
             </div>
           ) : (
-            <ul className="space-y-2" aria-label="Event list" data-testid="event-list">
-              {loadedEvents.map((event) => (
-                <li key={`${event.sequence}`} className="rounded-lg border p-3" data-testid="event-item" data-sequence={event.sequence}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">{event.eventType}</Badge>
-                    <span className="text-sm font-medium">{event.aggregateType}: {event.aggregateId}</span>
-                    <span className="text-xs text-muted-foreground ml-auto">{new Date(event.timestamp).toLocaleString()}</span>
-                    <Button variant="ghost" size="sm" onClick={() => void openDetail(event)} aria-label={`Inspect event ${event.id}`}>
-                      Details
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-2 font-mono break-all">{event.snippet}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {!loading && !error && nextCursor !== null && (
-            <div className="mt-4">
-              <Button variant="outline" onClick={() => void loadMore()}>
-                Load more events
-              </Button>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-sm" aria-label="Events table" data-testid="events-table">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <SortableHeader
+                      column="sequence"
+                      sort={sort}
+                      direction={direction}
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column="timestamp"
+                      sort={sort}
+                      direction={direction}
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column="eventType"
+                      sort={sort}
+                      direction={direction}
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column="aggregateType"
+                      sort={sort}
+                      direction={direction}
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column="aggregateId"
+                      sort={sort}
+                      direction={direction}
+                      onSort={handleSort}
+                    />
+                    <th scope="col" className="py-2 font-medium">
+                      Payload / details
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {events.map((event) => (
+                    <tr
+                      key={event.sequence}
+                      className="border-b align-top last:border-0"
+                      data-testid="event-item"
+                      data-sequence={event.sequence}
+                      data-event-type={event.eventType}
+                      data-aggregate-type={event.aggregateType}
+                      data-aggregate-id={event.aggregateId}
+                      data-timestamp={event.timestamp}
+                    >
+                      <td className="py-2 pr-3 font-mono text-xs">{event.sequence}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">
+                        {new Date(event.timestamp).toLocaleString()}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <Badge variant="secondary">{event.eventType}</Badge>
+                      </td>
+                      <td className="py-2 pr-3">{event.aggregateType}</td>
+                      <td className="py-2 pr-3 font-mono text-xs break-all">{event.aggregateId}</td>
+                      <td className="py-2">
+                        <p className="text-xs text-muted-foreground font-mono break-all">
+                          {event.snippet}
+                        </p>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void openDetail(event)}
+                          aria-label={`Inspect event ${event.id}`}
+                        >
+                          Details
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Events per page
+              <select
+                value={pageSize}
+                onChange={(event) => handlePageSizeChange(Number(event.target.value))}
+                className="rounded-md border bg-background px-2 py-1 text-foreground"
+                aria-label="Events per page"
+              >
+                {EVENT_PAGE_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted-foreground" data-testid="events-page-indicator">
+                Page {currentPage} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(currentPage - 1)}
+                disabled={!canGoPrevious}
+                aria-label="Previous page"
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(currentPage + 1)}
+                disabled={!canGoNext}
+                aria-label="Next page"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
