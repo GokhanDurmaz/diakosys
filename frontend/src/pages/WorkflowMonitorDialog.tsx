@@ -101,7 +101,7 @@ export function WorkflowMonitorDialog({
             </TabsContent>
 
             <TabsContent value="timeline" className="space-y-4 mt-2">
-              <StageTimeline executionId={executionId || ''} workflowId={workflowId} />
+              <StageTimeline executionId={executionId ?? ''} workflowId={workflowId} />
             </TabsContent>
 
             <TabsContent value="activity" className="space-y-4 mt-2">

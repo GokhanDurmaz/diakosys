@@ -5,6 +5,7 @@ import { Button } from '../ui/button';
 import { COLUMN_LABELS, COMPLETED_STATE, COMPLETABLE_STATES } from '../../api/task-groups';
 import { useCompleteTask } from '../../api/hooks';
 import type { Task, TaskHistoryEvent } from '../../api/types';
+import { displayText } from '../../utils/display';
 
 interface TaskDrawerProps {
   task: Task | null;
@@ -127,7 +128,7 @@ export function TaskDrawer({ task, loading, error, onClose, onCompleted }: TaskD
           </div>
 
           <p className="text-sm" data-testid="task-drawer-description">
-            {task.description || 'No description yet.'}
+            {displayText(task.description, 'No description yet.')}
           </p>
 
           {/* Completion: either the recorded result, or the form that captures one. */}

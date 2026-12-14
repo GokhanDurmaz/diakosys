@@ -26,17 +26,16 @@ async function main(): Promise<void> {
   let sharedCatalogAdapter: OpenCodeAdapter | null = null;
 
   const catalogAdapterFactory = (): OpenCodeAdapter => {
-    if (sharedCatalogAdapter === null) {
-      sharedCatalogAdapter = new LiveOpenCodeAdapter({
-        projectDirectory: config.projectDirectory,
-        model: config.model,
-        agent: config.agent,
-        port: config.port,
-        startupTimeoutMs: config.startupTimeoutMs,
-        endpoint: config.endpoint,
-      });
-    }
-    return sharedCatalogAdapter;
+    // `??=` keeps the lazily created adapter: the constructor only runs while
+    // there is no adapter yet.
+    return (sharedCatalogAdapter ??= new LiveOpenCodeAdapter({
+      projectDirectory: config.projectDirectory,
+      model: config.model,
+      agent: config.agent,
+      port: config.port,
+      startupTimeoutMs: config.startupTimeoutMs,
+      endpoint: config.endpoint,
+    }));
   };
 
   const server = await createApiServer("127.0.0.1", port, { catalogAdapterFactory });

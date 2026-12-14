@@ -128,7 +128,7 @@ export class WorkflowRecoveryService {
         } else if (report.skipped.length > 0) {
           console.debug(
             "[WorkflowRecovery] No recoveries needed. Skipped:",
-            report.skipped.map((s) => `${s.executionId} (${s.cause || "unknown"})`).join(", "),
+            report.skipped.map((s) => `${s.executionId} (${s.cause ?? "unknown"})`).join(", "),
           );
         }
       } finally {

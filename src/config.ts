@@ -278,7 +278,7 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
       const configPath = path.join(process.env.HOME ?? ".", ".config", "opencode", "opencode.json");
       if (fs.existsSync(configPath)) {
         const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-        const providers = config.providers || {};
+        const providers = config.providers ?? {};
         for (const [providerId, block] of Object.entries(providers)) {
           if (typeof block === "object" && block !== null) {
             const defaultModel = (block as any).defaultModel;
@@ -342,7 +342,7 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
   // not if they used defaults. providerOnly/modelIdOnly may be set to defaults
   // even when no explicit model is configured.
   const hasExplicitModel = fullModel !== undefined ||
-    (user?.provider && user?.modelId) ||
+    (!!user?.provider && !!user?.modelId) ||
     (providerOnly !== undefined && modelIdOnly !== undefined);
 
   let effective: Awaited<ReturnType<typeof resolveEffectiveModel>> | undefined;

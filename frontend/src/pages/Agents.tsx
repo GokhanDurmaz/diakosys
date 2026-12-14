@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button';
 import { AlertCircle, Bot, Loader2, RotateCw } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import type { Agent, AgentPerformanceEntry, Workflow } from '../api/types';
+import { displayText } from '../utils/display';
 
 /**
  * The agent catalog is live: it comes from the OpenCode runtime through
@@ -119,7 +120,7 @@ function AgentCard({
           </Badge>
         </div>
         <CardDescription>
-          {agent.description || 'No description provided by the catalog.'}
+          {displayText(agent.description, 'No description provided by the catalog.')}
         </CardDescription>
       </CardHeader>
 
@@ -258,6 +259,13 @@ export function AgentsPage() {
     active: visibleAgents.filter((agent) => (performanceByAgent.get(agent.id)?.stageCount ?? 0) > 0).length,
   };
 
+  // A derived source can fail on its own without hiding the catalog. An empty
+  // message is not an error, so it is filtered out here instead of at render
+  // time.
+  const partialErrors = [usageError, performanceError].filter(
+    (message): message is string => Boolean(message),
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -299,7 +307,7 @@ export function AgentsPage() {
         </div>
       )}
 
-      {!loading && !error && (usageError || performanceError) && (
+      {!loading && !error && partialErrors.length > 0 && (
         <div
           className="rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-4 text-sm"
           data-testid="agents-partial"
@@ -308,7 +316,7 @@ export function AgentsPage() {
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4" />
             <span>
-              Derived data unavailable: {[usageError, performanceError].filter(Boolean).join('; ')}
+              Derived data unavailable: {partialErrors.join('; ')}
             </span>
           </div>
         </div>

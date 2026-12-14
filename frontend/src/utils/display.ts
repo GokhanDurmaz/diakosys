@@ -11,3 +11,22 @@ export function textOr(value: unknown, fallback = ''): string {
   if (typeof value === 'boolean') return String(value);
   return fallback;
 }
+
+/**
+ * `value` when it is a non-empty string, otherwise `fallback`.
+ *
+ * `||` would express the same thing, but it hides legitimate values in other
+ * contexts. Naming the rule makes the "empty means missing" behaviour of the
+ * UI placeholders explicit.
+ */
+export function displayText(value: string | null | undefined, fallback: string): string {
+  return value?.length ? value : fallback;
+}
+
+/**
+ * `value` when it is a non-empty string, otherwise `undefined`.
+ * Used where an empty string means "not set" rather than a real value.
+ */
+export function nonEmpty(value: string | null | undefined): string | undefined {
+  return value?.length ? value : undefined;
+}

@@ -535,10 +535,16 @@ void test("recovery: handles execution with no stages gracefully", async () => {
     // Should skip because there are no stages to fail
     assert.equal(report.recovered, 0);
     assert.ok(report.skipped.length > 0);
-    const firstSkip = report.skipped[0];
-    assert.ok(firstSkip?.cause?.includes("workflow has no stages") ||
-                  firstSkip?.cause?.includes("all stages already completed") ||
-                  firstSkip?.cause?.includes("no running stages"));
+    const cause = report.skipped[0]?.cause ?? "";
+    const expectedCauses = [
+      "workflow has no stages",
+      "all stages already completed",
+      "no running stages",
+    ];
+    assert.ok(
+      expectedCauses.some((expected) => cause.includes(expected)),
+      `unexpected skip cause: ${cause}`,
+    );
   } finally {
     h.close();
   }
