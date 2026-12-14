@@ -46,7 +46,7 @@ export interface PersistedEvent { id: string; timestamp: number; eventType: stri
 
 export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {
   if (!row.id || !row.eventType || !row.aggregateId) return false;
-  const payload = row.payload as any;
+  const payload: unknown = row.payload;
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return false;
   return true;
 }
@@ -181,7 +181,10 @@ export class EventBus {
 
     const storedEvents = getEventsSinceStorage(this.db, sinceEventId);
     for (const row of storedEvents) {
-      if (validateEventRow(row)) { events.push(row as any); }
+      // validateEventRow checks the envelope fields and payload shape; the
+      // persisted row stores eventType as a plain string, so the union cast is
+      // the boundary between generic storage and the supported-event contract.
+      if (validateEventRow(row)) { events.push(row as SupportedEventType); }
     }
     return events;
   }

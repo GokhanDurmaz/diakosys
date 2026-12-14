@@ -87,7 +87,7 @@ export async function loadAgentCatalog(
  * Returns an array of validation errors, or empty array if valid.
  */
 export function validateAssignments(
-  workflowStages: { name: string; agentAssignments: string[] }[],
+  workflowStages: { name: string; agentAssignments: unknown }[],
   catalog?: ReadonlyMap<string, AgentDescriptor>,
   dispatch: "primary" | "subagent" = "primary",
 ): string[] {
@@ -103,7 +103,10 @@ export function validateAssignments(
     }
 
     // Filter to non-empty strings
-    const validIds = agentAssignments.filter((id) => typeof id === "string" && id.trim().length > 0);
+    const validIds: string[] = [];
+    for (const id of agentAssignments) {
+      if (typeof id === "string" && id.trim().length > 0) validIds.push(id);
+    }
 
     if (validIds.length === 0) {
       errors.push(`Stage "${stageName}" has no valid agent assigned`);

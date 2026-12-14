@@ -170,8 +170,9 @@ export function extractJsonCandidates(text: string): ParsedProposals {
     if (Array.isArray(value)) {
       // Only object elements can become proposals; scalars (numbers, strings,
       // booleans) inside arrays are model noise and are dropped here instead
-      // of surfacing as unvalidatable items.
-      items.push(...value.filter(isObjectElement));
+      // of surfacing as unvalidatable items. The array check above makes the
+      // narrowing explicit without spreading an `any[]`.
+      items.push(...(value as unknown[]).filter(isObjectElement));
     } else if (value !== null && typeof value === "object") {
       const wrapper = value as Record<string, unknown>;
       if (Array.isArray(wrapper.proposals)) {

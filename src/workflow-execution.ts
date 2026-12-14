@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SqlRow } from "./sql-row.ts";
+import { workflowStageFromRow } from "./workflow.ts";
 import type { Workflow, WorkflowStage } from "./workflow.ts";
 import type { TaskStore } from "./store.ts";
 import type { OpenCodeAdapter } from "./opencode.ts";
@@ -221,15 +222,7 @@ export async function executeWorkflowStage(
       return { success: false, error: `Stage ${stageIndex} not found in workflow ${workflow.id}` };
     }
 
-    const stage: WorkflowStage = {
-      id: String(stageRow.id),
-      name: String(stageRow.name),
-      description: String(stageRow.description ?? ""),
-      instructions: String(stageRow.instructions ?? ""),
-      agentAssignments: stageRow.agent_assignments ? JSON.parse(String(stageRow.agent_assignments)) : [],
-      conditions: stageRow.conditions ? JSON.parse(String(stageRow.conditions)) : {},
-      order: Number(stageRow.order_index),
-    };
+    const stage = workflowStageFromRow(stageRow);
 
     if (stage.agentAssignments.length === 0) {
       return { success: false, error: `Stage "${stage.name}" has no agent assigned` };

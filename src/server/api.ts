@@ -10,7 +10,8 @@ import Fastify from "fastify";
 import fastifyCors from "@fastify/cors";
 import fastifySensible from "@fastify/sensible";
 import fastifySwagger from "@fastify/swagger";
-import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply, FastifyPluginCallback } from "fastify";
+import type { SqlRow } from "../sql-row.ts";
 import { canComplete } from "../state.ts";
 import { apiPort } from "./config.ts";
 import {
@@ -386,8 +387,11 @@ export async function createApiServer(
     methods: ["GET", "POST", "PATCH", "DELETE"],
   });
 
-  // Configure OpenAPI schema
-  await server.register(fastifySwagger as any, {
+  // Configure OpenAPI schema. @fastify/swagger 9 exposes a callback plugin whose
+  // options type is not assignable to Fastify's register overload in this
+  // TypeScript version, so widen only the plugin's option parameter while
+  // keeping the runtime function untouched.
+  await server.register(fastifySwagger as FastifyPluginCallback<Record<string, unknown>>, {
     openapi: {
       info: {
         title: "Diakosys API",
@@ -471,7 +475,7 @@ export async function createApiServer(
 
   // Manually register OpenAPI docs endpoint since swagger-ui is not compatible with Fastify 5.x
   server.get("/api/docs", async (_request, reply) => {
-    const spec = (server as any).swagger();
+    const spec = server.swagger();
     return reply.send(spec);
   });
 
@@ -480,15 +484,22 @@ export async function createApiServer(
 
   // Middleware: Global error handler
   server.setErrorHandler((error, _request, reply) => {
-    const err = error as any;
-    const statusCode = err.statusCode ?? 500;
-    const message = err.message ?? "Internal server error";
+    const statusCode =
+      typeof error === "object" && error !== null && "statusCode" in error &&
+      typeof error.statusCode === "number"
+        ? error.statusCode
+        : 500;
+    const message = error instanceof Error && error.message.length > 0
+      ? error.message
+      : "Internal server error";
+    const details =
+      typeof error === "object" && error !== null && "details" in error ? error.details : undefined;
 
     return reply.status(statusCode).send({
       statusCode,
       error: "Error",
       message,
-      ...(err.details !== undefined ? { details: err.details } : {}),
+      ...(details !== undefined ? { details } : {}),
     });
   });
 
@@ -895,7 +906,7 @@ export async function createApiServer(
     }
   });
 
-  server.post("/api/workflows", async (request: FastifyRequest<{ Body: Omit<Workflow, "id" | "createdAt" | "updatedAt"> }>, reply) => {
+  server.post("/api/workflows", async (request: FastifyRequest<{ Body: Omit<Workflow, "createdAt" | "updatedAt"> }>, reply) => {
     try {
       const body = request.body;
 
@@ -936,11 +947,7 @@ export async function createApiServer(
         });
       }
 
-      const workflow = createWorkflow(db, {
-        ...body as any,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      const workflow = createWorkflow(db, body);
       return reply.status(201).send(workflow);
     } catch (err) {
       console.error("[API] Error creating workflow:", err instanceof Error ? err.message : String(err));
@@ -1332,7 +1339,9 @@ export async function createApiServer(
       const { name, projectDirPath } = request.body ?? {};
 
       // Get existing project
-      const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as any;
+      const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as
+        | SqlRow
+        | undefined;
       if (!existing) {
         return reply.status(404).send({
           statusCode: 404,
@@ -1381,7 +1390,7 @@ export async function createApiServer(
         name: nextName,
         path: nextPath,
         isDefault: Boolean(existing.is_default),
-        createdAt: existing.created_at,
+        createdAt: Number(existing.created_at),
         updatedAt: now,
       });
     } catch (err) {
@@ -2259,38 +2268,41 @@ export async function createApiServer(
     });
   });
 
-  // Graceful shutdown handling
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  server.addHook<any>("onClose", async (_instance, done) => {
+  // Graceful shutdown handling. Fastify's synchronous `onClose` hook is called
+  // with `done`; the drain work is async, so it runs in an inner promise that
+  // calls `done()` once every resource is released.
+  server.addHook("onClose", (_instance, done) => {
     console.log("[API] Server closing...");
-    try {
-      recoveryService?.stop();
-    } catch (err) {
-      console.error(
-        "[API] Failed to stop workflow recovery service:",
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-    try {
-      if (launcherPromise !== null) {
-        const launcher = await launcherPromise.catch(() => null);
-        if (launcher !== null) {
-          // Abort active prompts and wait for every execution to settle before
-          // the database is closed underneath it.
-          await launcher.shutdown();
-        }
+    void (async () => {
+      try {
+        recoveryService?.stop();
+      } catch (err) {
+        console.error(
+          "[API] Failed to stop workflow recovery service:",
+          err instanceof Error ? err.message : String(err),
+        );
       }
-    } catch (err) {
-      console.error(
-        "[API] Failed to drain workflow executions during shutdown:",
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-    // FIX: Close database when it IS open (was inverted before)
-    if (db?.isOpen) {
-      closeDatabase(db);
-    }
-    done();
+      try {
+        if (launcherPromise !== null) {
+          const launcher = await launcherPromise.catch(() => null);
+          if (launcher !== null) {
+            // Abort active prompts and wait for every execution to settle before
+            // the database is closed underneath it.
+            await launcher.shutdown();
+          }
+        }
+      } catch (err) {
+        console.error(
+          "[API] Failed to drain workflow executions during shutdown:",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      // FIX: Close database when it IS open (was inverted before)
+      if (db?.isOpen) {
+        closeDatabase(db);
+      }
+      done();
+    })();
   });
 
   // Start server

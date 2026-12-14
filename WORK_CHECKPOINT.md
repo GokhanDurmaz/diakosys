@@ -30,10 +30,25 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - Frontend lint: 0 errors, 0 warnings. Typecheck pass. Build pass.
 - Pre-existing untracked artifacts untouched.
 
+### Stage 6 - merged
+
+- PR #46 merged (squash) as `136ff6c81aac6b2ca4824b504d6dbe4baf3d0c09`; `origin/main` at `136ff6c`.
+- CI: repository hygiene, backend lint/typecheck/tests, frontend lint/typecheck/build, Playwright all pass.
+- Frontend lint: 0 errors, 0 warnings. Typecheck pass, build pass. Six unsafe/`any` rules are `error` in `frontend/eslint.config.mjs`.
+
+### Stage 7 - backend `src/` typing - IMPLEMENTED, PR pending
+
+- Branch `lint/stage-7-backend-src-typing` from `origin/main` (`136ff6c`).
+- `src/workflow.ts`: `parseJsonColumn`/`isRecord`/`parseStringArrayColumn`/`parseJsonRecordColumn`/`parseRetryHistoryColumn` helpers, shared exported `workflowStageFromRow`, explicit row mapping in `getWorkflow`/`listWorkflows`/`getWorkflowStagesForWorkflow`, `validateWorkflowInput` takes `unknown[]` stages and narrows each stage, execution stage rows use validated retry history.
+- `src/workflow-execution.ts` reuses `workflowStageFromRow`; `src/workflow-sequential-executor.ts` uses `isUnknownArray` for retry history.
+- `src/event-storage.ts`: `parseEventPayload` returns a validated object, `getEventCount` reads the row without a cast; `src/events.ts` validates the payload and documents the envelope-to-union boundary.
+- `src/agent-catalog.ts`: `validateAssignments` accepts `unknown` assignments and narrows them; `src/proposal.ts` narrows the array branch; `src/config.ts` uses `isRecord` for the global OpenCode config; `src/runner.ts` throws an explicit error when `beginSession` is unavailable; `src/server/api.ts` types the swagger register, the error handler, the workflow POST body (`Omit<Workflow, "createdAt" | "updatedAt">`, id required by `validateWorkflowInput`), the projects row as `SqlRow | undefined`, and removes the `addHook<any>` suppression.
+- Measured: backend lint 698 -> 581 warnings (all in `tests/`), 0 errors; `src/` and `scripts/` are clean. Typecheck pass. Tests 739/739.
+
 ## Remaining Stages
 
-- Stage 7+: backend typing. Backend 698 warnings: unsafe-member-access 335, unsafe-assignment 147, no-explicit-any 132, unsafe-argument 41, unsafe-call 27, unsafe-return 16.
-- Plan: type source boundaries and tests in coherent stages, promote each rule at zero findings, PRs with `Refs #18`.
+- Stage 8: backend `tests/` typing. 581 warnings: unsafe-member-access 296, unsafe-assignment 116, no-explicit-any 111, unsafe-argument 26, unsafe-call 23, unsafe-return 9. Promote the six rules to `error` in `eslint.config.mjs` only after tests are clean.
+- Then the DoD gate run: both lints, both typechecks, backend tests, frontend build, full Playwright.
 
 ## Workspace Rules
 
