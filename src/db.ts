@@ -444,10 +444,14 @@ function assertSqliteVersionFloor(db: DatabaseSync): void {
 export function openDatabase(path: string): DatabaseSync {
   validateDatabaseFile(path);
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
-  assertSqliteVersionFloor(db);
+  // `busy_timeout` has to be the first statement. Until it is set SQLite
+  // rejects a contended connection with SQLITE_BUSY immediately (errcode 261),
+  // so a version probe or a WAL switch that runs before it fails instead of
+  // waiting — which is what killed the multi-process recovery test (issue #39).
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA busy_timeout = 5000;");
+  assertSqliteVersionFloor(db);
   applyMigrations(db);
   return db;
 }
