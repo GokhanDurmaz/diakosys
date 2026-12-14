@@ -19,11 +19,15 @@ test.describe('Diakosys Frontend - Main Acceptance Tests', () => {
     const h1 = page.locator('h1');
     await expect(h1).toContainText(/Overview/i);
 
-    // Health card - check for Card component with System Health text
-    const healthCardTitle = page.locator('h3').filter({ hasText: /System Health/i }).first();
-    if (await healthCardTitle.count() > 0) {
-      await expect(healthCardTitle).toBeVisible();
-    }
+    // Health card. The card heading changes as the data arrives ("Checking
+    // system health…", then "All Systems Operational"), so an h3 whose text
+    // contains "System Health" only exists while the page is still loading. The
+    // previous guard matched that transient heading and the expect then failed
+    // because the heading had been replaced. The card and its static label are
+    // stable.
+    const healthCard = page.getByTestId('overview-health');
+    await expect(healthCard.getByText('System Health', { exact: true })).toBeVisible();
+    await expect(healthCard.getByRole('heading')).toBeVisible();
   });
 
   test('should render metric cards on Overview', async ({ page }) => {
@@ -63,10 +67,16 @@ test.describe('Diakosys Frontend - Main Acceptance Tests', () => {
       const sidebarRect = await sidebar.boundingBox();
       expect(sidebarRect?.width).toBeGreaterThan(60);
 
-      // Toggle collapse
-      const toggleBtn = page.locator('button[aria-label*="sidebar"]').first();
+      // Toggle collapse. The control lives inside the aside; the header also has
+      // a "Toggle sidebar" button, but it is hidden on desktop viewports.
+      const toggleBtn = sidebar.locator('button[aria-label*="sidebar"]').first();
       await toggleBtn.click();
-      await page.waitForTimeout(300);
+
+      // The aside animates its width (`transition-all duration-300`), so the
+      // measurement has to wait for the collapsed state instead of sleeping a
+      // fixed 300 ms and hoping the transition finished.
+      await expect(sidebar).toHaveClass(/w-16/);
+      await expect(sidebar).toHaveCSS('width', '64px');
 
       // Sidebar should be collapsed - check width is smaller
       const collapsedRect = await sidebar.boundingBox();

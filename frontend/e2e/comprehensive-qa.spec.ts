@@ -189,11 +189,11 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
     const h1 = page.locator('h1');
     await expect(h1).toContainText(/Overview/i);
 
-    // Health card - check for Card component with System Health text
-    const healthCardTitle = page.locator('h3').filter({ hasText: /System Health/i }).first();
-    if (await healthCardTitle.count() > 0) {
-      await expect(healthCardTitle).toBeVisible();
-    }
+    // Health card. The heading text changes while the page loads, so it is not a
+    // stable target; the card and its "System Health" label are.
+    const healthCard = page.getByTestId('overview-health');
+    await expect(healthCard.getByText('System Health', { exact: true })).toBeVisible();
+    await expect(healthCard.getByRole('heading')).toBeVisible();
 
     // Metric cards grid - use class-based selector
     const statCards = page.locator('.grid').first();
@@ -232,12 +232,15 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
       const sidebarWidth = (await sidebar.boundingBox())?.width;
       expect(sidebarWidth).toBeGreaterThan(60);
 
-      // Toggle sidebar collapse
-      const toggleBtn = page.locator('button[aria-label*="sidebar"]').first();
+      // Toggle sidebar collapse (the control is inside the aside).
+      const toggleBtn = sidebar.locator('button[aria-label*="sidebar"]').first();
       await toggleBtn.click();
 
-      // Wait for transition
-      await page.waitForTimeout(300);
+      // The aside animates its width (`transition-all duration-300`), so waiting
+      // for the collapsed state is deterministic where a fixed 300 ms sleep was
+      // not.
+      await expect(sidebar).toHaveClass(/w-16/);
+      await expect(sidebar).toHaveCSS('width', '64px');
 
       // Sidebar should be collapsed - check width is smaller
       const collapsedWidth = (await sidebar.boundingBox())?.width;
