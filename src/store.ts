@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { SqlRow } from "./sql-row.ts";
 import type { Task, TaskState } from "./types.ts";
 import { canTransition, COMPLETABLE_STATES } from "./state.ts";
 import { withWriteTx, type WriteTx } from "./tx.ts";
@@ -12,7 +13,7 @@ function newTaskId(): string {
   return `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function rowToTask(row: Record<string, unknown> | undefined): Task | undefined {
+function rowToTask(row: SqlRow | undefined): Task | undefined {
   if (!row) return undefined;
   return {
     id: String(row.id),
@@ -157,7 +158,7 @@ export class TaskStore {
 
   getTask(id: string): Task | undefined {
     return rowToTask(
-      this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id),
+      this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as SqlRow | undefined,
     );
   }
 
@@ -167,10 +168,7 @@ export class TaskStore {
         ? "SELECT * FROM tasks ORDER BY priority DESC, created_at ASC"
         : "SELECT * FROM tasks WHERE status = ? ORDER BY priority DESC, created_at ASC";
     const stmt = this.db.prepare(sql);
-    const rows = (state === undefined ? stmt.all() : stmt.all(state)) as unknown as Record<
-      string,
-      unknown
-    >[];
+    const rows = (state === undefined ? stmt.all() : stmt.all(state)) as unknown as SqlRow[];
     return rows.map((r) => rowToTask(r)!);
   }
 
@@ -217,7 +215,7 @@ export class TaskStore {
       .prepare(
         `SELECT * FROM tasks WHERE ${where} ORDER BY priority DESC, created_at ASC LIMIT ? OFFSET ?`,
       )
-      .all(...params, limit, offset) as unknown as Record<string, unknown>[];
+      .all(...params, limit, offset) as unknown as SqlRow[];
 
     return { items: rows.map((row) => rowToTask(row)!), total: Number(counts.total) };
   }
@@ -745,7 +743,7 @@ export class TaskStore {
   eventsFor(taskId: string): TaskEvent[] {
     const rows = this.db
       .prepare("SELECT * FROM task_events WHERE task_id = ? ORDER BY seq ASC")
-      .all(taskId) as unknown as Record<string, unknown>[];
+      .all(taskId) as unknown as SqlRow[];
     return rows.map((r) => ({
       seq: Number(r.seq),
       taskId: String(r.task_id),

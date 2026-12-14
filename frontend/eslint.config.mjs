@@ -48,8 +48,11 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'warn',
       '@typescript-eslint/no-unsafe-call': 'warn',
       '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-base-to-string': 'warn',
-      '@typescript-eslint/restrict-template-expressions': 'warn',
+      // Closed (issue #18 stage 1): payload text goes through `textOr`, and the
+      // query-parameter type only accepts primitives, so no template literal can
+      // stringify an object into `[object Object]`.
+      '@typescript-eslint/no-base-to-string': 'error',
+      '@typescript-eslint/restrict-template-expressions': 'error',
       // Style, not correctness: `||` is deliberate where an empty string or a
       // zero is a legitimate fallback. Rewriting to `??` would change behaviour.
       '@typescript-eslint/prefer-nullish-coalescing': 'warn',

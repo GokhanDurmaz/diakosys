@@ -46,6 +46,16 @@ export interface StageLoggerOptions {
   now?: NowFn;
 }
 
+/**
+ * Context carried with a stage event. `areaId` is the only field the logger
+ * reads by name, so it is typed as a string instead of `unknown`: the stage key
+ * is built from it and must never stringify to `[object Object]`.
+ */
+export interface StageExtra {
+  areaId?: string;
+  [key: string]: unknown;
+}
+
 export class StageLogger {
   private readonly onLifecycle: ((ev: LifecycleEvent) => void) | undefined;
   private readonly now: () => number;
@@ -60,7 +70,7 @@ export class StageLogger {
   }
 
   /** Record a stage start; idempotent for the same stage+area pair. */
-  start(stage: string, extra: Record<string, unknown> = {}): void {
+  start(stage: string, extra: StageExtra = {}): void {
     const key = `${stage}:${extra.areaId ?? "run"}`;
     if (this.startedAt.has(key)) {
       return;
@@ -78,7 +88,7 @@ export class StageLogger {
   }
 
   /** Complete a started stage: emits `completed` with durationMs. */
-  complete(stage: string, extra: Record<string, unknown> = {}): void {
+  complete(stage: string, extra: StageExtra = {}): void {
     const key = `${stage}:${extra.areaId ?? "run"}`;
     const startedAt = this.startedAt.get(key);
     if (startedAt === undefined) return;
@@ -87,7 +97,7 @@ export class StageLogger {
   }
 
   /** Report a stage that never completed (extraction failure, prompt error). Only emits if the stage was started. */
-  failed(stage: string, extra: Record<string, unknown> = {}): void {
+  failed(stage: string, extra: StageExtra = {}): void {
     const key = `${stage}:${extra.areaId ?? "run"}`;
     const startedAt = this.startedAt.get(key);
     // Only emit failed if the stage was started (match complete() behavior)
@@ -100,11 +110,11 @@ export class StageLogger {
   }
 
   /** Fire a one-shot stage transition (no duration); every call emits. */
-  oneShot(stage: string, event: string, extra: Record<string, unknown> = {}): void {
+  oneShot(stage: string, event: string, extra: StageExtra = {}): void {
     this.emit(stage, event, extra);
   }
 
-  private outcome(stage: string, event: string, extra: Record<string, unknown> = {}): void {
+  private outcome(stage: string, event: string, extra: StageExtra = {}): void {
     // No cross-area suppression: each area completes/fails its own stage, so
     // two areas produce two outcomes for the same stage key.
     this.emit(stage, event, extra);

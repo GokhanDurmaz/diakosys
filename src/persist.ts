@@ -32,7 +32,7 @@ export function persistProposals(
   onCreated: (taskId: string) => void,
 ): void {
   const existingTitles = store.listTasks().map((t) => t.title);
-  let firstFailure: unknown;
+  let firstFailure: Error | undefined;
   for (const proposal of result.proposals) {
     if (existingTitles.some((t) => titleSimilarity(t, proposal.title) >= 0.7)) {
       continue;
@@ -58,12 +58,10 @@ export function persistProposals(
     } catch (err) {
       // Partial batch persistence: a failed proposal rolls back its own
       // transaction; the batch keeps going so the rest still lands.
-      if (firstFailure === undefined) {
-        firstFailure = err;
-      }
+      firstFailure ??= err instanceof Error ? err : new Error(`proposal persistence failed: ${JSON.stringify(err)}`);
     }
   }
   if (firstFailure !== undefined) {
-    throw firstFailure instanceof Error ? firstFailure : new Error(`proposal persistence failed: ${String(firstFailure)}`);
+    throw firstFailure;
   }
 }

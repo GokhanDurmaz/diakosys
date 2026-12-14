@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { SqlRow } from "./sql-row.ts";
 import type { Workflow, WorkflowStage } from "./workflow.ts";
 import type { TaskStore } from "./store.ts";
 import type { OpenCodeAdapter } from "./opencode.ts";
@@ -192,7 +193,7 @@ export async function executeWorkflowStage(
     }
 
     const execRow = db.prepare("SELECT * FROM workflow_executions WHERE id = ?").get(executionId) as
-      | Record<string, unknown>
+      | SqlRow
       | undefined;
     if (!execRow) {
       return { success: false, error: `Execution ${executionId} not found` };
@@ -209,7 +210,7 @@ export async function executeWorkflowStage(
     }
 
     const stageRow = db.prepare(`SELECT * FROM workflow_stages WHERE id = ?`).get(stageDef.id) as
-      | Record<string, unknown>
+      | SqlRow
       | undefined;
     if (!stageRow) {
       return { success: false, error: `Stage ${stageIndex} not found in workflow ${workflow.id}` };

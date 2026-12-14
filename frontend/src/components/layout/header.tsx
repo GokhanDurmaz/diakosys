@@ -12,6 +12,7 @@ import { buildBreadcrumbs } from '../../navigation/routes';
 import { api } from '../../api/client';
 import type { Task, NotificationRecord } from '../../api/types';
 import { liveEvents, type LiveEvent } from '../../api/live-events';
+import { textOr } from '../../utils/display';
 
 interface HeaderProps {
   onSidebarToggle?: () => void;
@@ -30,13 +31,13 @@ function eventSummary(event: LiveEvent | NotificationRecord): string {
   const payload = event.payload ?? {};
   switch (event.eventType) {
     case 'task.created':
-      return `Task created: ${String(payload.title ?? event.aggregateId)}`;
+      return `Task created: ${textOr(payload.title, event.aggregateId)}`;
     case 'task.transitioned':
-      return `Task ${String(payload.taskId ?? event.aggregateId)}: ${String(payload.fromState ?? '?')} → ${String(payload.toState ?? '?')}`;
+      return `${textOr(payload.taskId, event.aggregateId)}: ${textOr(payload.fromState, '?')} → ${textOr(payload.toState, '?')}`;
     case 'task.deleted':
       return `Task deleted: ${event.aggregateId}`;
     case 'task.planning':
-      return `Planning update: ${String(payload.detail ?? event.aggregateId)}`;
+      return `Planning update: ${textOr(payload.detail, event.aggregateId)}`;
     default:
       return event.eventType;
   }

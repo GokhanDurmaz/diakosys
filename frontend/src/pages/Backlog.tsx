@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from '../api/hooks';
-import type { Task, TaskState } from '../api/types';
+import type { Task, TaskState, QueryParams } from '../api/types';
 import {
   BOARD_STATES,
   COLUMN_LABELS,
@@ -11,6 +11,7 @@ import {
 } from '../api/task-groups';
 import { liveEvents } from '../api/live-events';
 import { api } from '../api/client';
+import { textOr } from '../utils/display';
 import { TaskDrawer } from '../components/kanban/task-drawer';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -104,7 +105,7 @@ export function BacklogPage() {
   // The tasks stay in the store; they are only removed from the active board.
   const [historySearch, setHistorySearch] = useState('');
   const [historyOffset, setHistoryOffset] = useState(0);
-  const historyParams: Record<string, unknown> = {
+  const historyParams: QueryParams = {
     state: COMPLETED_STATE,
     limit: COMPLETED_HISTORY_LIMIT,
     offset: historyOffset,
@@ -191,8 +192,8 @@ export function BacklogPage() {
               changed = true;
               updatedTasks.push({
                 id: event.aggregateId,
-                title: String(event.payload.title ?? ''),
-                description: String(event.payload.description || ''),
+                title: textOr(event.payload.title),
+                description: textOr(event.payload.description),
                 priority: Number(event.payload.priority ?? 0),
                 state: event.payload.initialStatus as TaskState,
                 createdAt: new Date().toISOString(),

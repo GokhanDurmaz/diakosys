@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { SqlRow } from "./sql-row.ts";
 import { resolveConfig } from "./config.ts";
 import { withWriteTx } from "./tx.ts";
 import { validateAssignments } from "./agent-catalog.ts";
@@ -552,9 +553,9 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
               output, error, id, retry_history
        FROM execution_stages WHERE execution_id = ? ORDER BY stage_index, rowid`,
     )
-    .all(executionId) as Record<string, unknown>[];
+    .all(executionId) as SqlRow[];
 
-  const byIndex = new Map<number, Record<string, unknown>>();
+  const byIndex = new Map<number, SqlRow>();
   for (const row of rows) byIndex.set(Number(row.stage_index), row);
 
   return [...byIndex.entries()]
@@ -580,7 +581,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
     }));
 }
 
-function executionFromRow(db: DatabaseSync, row: Record<string, unknown>): WorkflowExecution {
+function executionFromRow(db: DatabaseSync, row: SqlRow): WorkflowExecution {
   return {
     id: String(row.id),
     workflowId: String(row.workflow_id),
@@ -633,7 +634,7 @@ function insertExecution(db: DatabaseSync, workflow: Workflow): WorkflowExecutio
 
   return executionFromRow(
     db,
-    db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id) as Record<string, unknown>,
+    db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id) as SqlRow,
   );
 }
 
@@ -661,7 +662,7 @@ export function createOrGetActiveExecution(
          WHERE workflow_id = ? AND status = 'running'
          ORDER BY started_at DESC, rowid DESC LIMIT 1`,
       )
-      .get(workflow.id) as Record<string, unknown> | undefined;
+      .get(workflow.id) as SqlRow | undefined;
     if (row !== undefined) {
       return { execution: executionFromRow(db, row), created: false };
     }
@@ -703,7 +704,7 @@ export function recordStageResult(db: DatabaseSync, executionId: string, stageIn
  */
 export function getExecution(db: DatabaseSync, id: string): WorkflowExecution | null {
   const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(id) as
-    | Record<string, unknown>
+    | SqlRow
     | undefined;
   if (!row) return null;
   return executionFromRow(db, row);
@@ -718,7 +719,7 @@ export function listActiveExecutions(db: DatabaseSync): WorkflowExecution[] {
       `SELECT * FROM workflow_executions WHERE status IN ('running', 'failed')
        ORDER BY started_at DESC, rowid DESC`,
     )
-    .all() as Record<string, unknown>[];
+    .all() as SqlRow[];
   return rows.map((row) => executionFromRow(db, row));
 }
 
@@ -736,7 +737,7 @@ export function listExecutionsForWorkflow(
       `SELECT * FROM workflow_executions WHERE workflow_id = ?
        ORDER BY started_at DESC, rowid DESC LIMIT ?`,
     )
-    .all(workflowId, safeLimit) as Record<string, unknown>[];
+    .all(workflowId, safeLimit) as SqlRow[];
   return rows.map((row) => executionFromRow(db, row));
 }
 

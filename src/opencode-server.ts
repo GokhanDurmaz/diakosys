@@ -84,7 +84,8 @@ export function getSpawnOpenCode(): (options: SpawnOptions) => SpawnedProc {
  *  injected as `OPENCODE_SERVER_PASSWORD` (mirrors the SDK's cross-spawn call). */
 function defaultSpawnOpenCode(options: SpawnOptions): SpawnedProc {
   const args = [`serve`, `--hostname=${options.hostname}`, `--port=${options.port}`];
-  if (options.config?.logLevel) args.push(`--log-level=${options.config.logLevel}`);
+  const logLevel = options.config?.logLevel;
+  if (typeof logLevel === "string" && logLevel !== "") args.push(`--log-level=${logLevel}`);
   const proc = spawn("opencode", args, {
     env: {
       ...process.env,
