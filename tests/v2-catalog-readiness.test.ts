@@ -5,21 +5,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { V2ClientImpl, type CatalogReadinessOptions } from "../src/opencode-v2.ts";
+import { V2ClientImpl, type CatalogReadinessOptions, type V2SdkClientApi } from "../src/opencode-v2.ts";
 import type { AgentDescriptor } from "../src/agent-catalog.ts";
+import type { AgentInfo } from "@opencode/client";
 import { CatalogUnavailableError } from "../src/errors.ts";
 import { isAgentNotFoundError } from "@opencode/client";
 
-interface FakeAgentApi {
-  listCalls: number;
-  getCalls: number;
+/** SDK agent record as a live server returns it, built from a catalog entry. */
+function agentInfo(agent: AgentDescriptor): AgentInfo {
+  return {
+    id: agent.id,
+    name: agent.name,
+    description: agent.description,
+    mode: agent.mode,
+    hidden: agent.hidden,
+    request: { settings: {}, headers: {}, body: {} },
+    permissions: [],
+  };
 }
 
-interface FakeClient extends FakeAgentApi {
-  agent: {
-    list: () => Promise<{ data: AgentDescriptor[] }>;
-    get: (input: { agentID: string }) => Promise<{ data: AgentDescriptor }>;
-  };
+/** Namespaces a catalog test never reaches; calling one fails the test loudly. */
+function unusedNamespace(name: string): never {
+  throw new Error(`v2 catalog test double does not implement ${name}`);
 }
 
 const FAST: Required<CatalogReadinessOptions> = { pollIntervalMs: 10, settleMs: 40, timeoutMs: 500 };
@@ -29,24 +36,29 @@ function makeV2Client(handlers: {
   get: (agentId: string) => Promise<AgentDescriptor>;
 }, readiness: CatalogReadinessOptions = FAST): { client: V2ClientImpl; calls: { list: number; get: number } } {
   const calls = { list: 0, get: 0 };
-  const fake: FakeClient = {
-    listCalls: 0,
-    getCalls: 0,
+  const fake: V2SdkClientApi = {
     agent: {
       list: async () => {
         calls.list += 1;
-        return { data: await handlers.list() };
+        return { data: (await handlers.list()).map(agentInfo) };
       },
-      get: async (input: { agentID: string }) => {
+      get: async (input) => {
         calls.get += 1;
-        return { data: await handlers.get(input.agentID) };
+        return { data: agentInfo(await handlers.get(input.agentID)) };
       },
     },
+    session: {
+      create: () => unusedNamespace("session.create"),
+      prompt: () => unusedNamespace("session.prompt"),
+      interrupt: () => unusedNamespace("session.interrupt"),
+    },
+    event: { subscribe: () => unusedNamespace("event.subscribe") },
+    message: { list: () => unusedNamespace("message.list") },
   };
   const client = new V2ClientImpl({
     url: "http://127.0.0.1:1",
     directory: "/tmp/v2-catalog-readiness",
-    client: fake as any,
+    client: fake,
     modelProvider: "mock",
     modelId: "mock-model",
     password: "unused",

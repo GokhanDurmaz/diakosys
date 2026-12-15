@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDatabase, closeDatabase, applyMigrations } from "../src/db.ts";
 import { createWorkflowsTable, createExecutionTables } from "../src/workflow.ts";
+import type { SqlRow } from "../src/sql-row.ts";
 
 /**
  * Minimal isolated database setup test.
@@ -47,11 +48,12 @@ void test("database setup: real migrations and workflow tables accept parameteri
       `INSERT INTO execution_stages (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run("es_setup", "exec_setup", 0, "pending", JSON.stringify(["agent-a"]), now, null);
 
-    const wf = db.prepare(`SELECT * FROM workflows WHERE id = ?`).get("wf_setup") as any;
-    const stage = db.prepare(`SELECT * FROM workflow_stages WHERE id = ?`).get("stage_setup") as any;
-    const exec = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get("exec_setup") as any;
-    const es = db.prepare(`SELECT * FROM execution_stages WHERE id = ?`).get("es_setup") as any;
+    const wf = db.prepare(`SELECT * FROM workflows WHERE id = ?`).get("wf_setup") as SqlRow | undefined;
+    const stage = db.prepare(`SELECT * FROM workflow_stages WHERE id = ?`).get("stage_setup") as SqlRow | undefined;
+    const exec = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get("exec_setup") as SqlRow | undefined;
+    const es = db.prepare(`SELECT * FROM execution_stages WHERE id = ?`).get("es_setup") as SqlRow | undefined;
 
+    assert.ok(wf && stage && exec && es, "the seeded rows are present");
     assert.equal(wf.name, "Setup Workflow");
     assert.equal(stage.agent_assignments, JSON.stringify(["agent-a"]));
     assert.equal(exec.status, "running");

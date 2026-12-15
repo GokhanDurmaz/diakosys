@@ -16,8 +16,10 @@ import assert from "node:assert/strict";
 import { createApiServer } from "../src/server/api.ts";
 import { closeDatabase, openDatabase } from "../src/db.ts";
 import type { WorkflowExecution } from "../src/workflow.ts";
+import type { SqlRow } from "../src/sql-row.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import type { AgentDescriptor, OpenCodeAdapter, OpenCodePromptResult } from "../src/opencode.ts";
+import { asJsonArray, asJsonObject, stringField, type JsonObject } from "./helpers.ts";
 import { STUB_AGENTS } from "./helpers.ts";
 
 type ApiServer = Awaited<ReturnType<typeof createApiServer>>;
@@ -126,7 +128,7 @@ async function createWorkflowViaApi(
   return { id };
 }
 
-async function postJson(url: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function postJson(url: string, body?: unknown): Promise<{ status: number; body: JsonObject }> {
   const response = await fetch(url, {
     method: "POST",
     // Fastify rejects an empty body when the content type is JSON, so requests
@@ -134,7 +136,7 @@ async function postJson(url: string, body?: unknown): Promise<{ status: number; 
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: asJsonObject(await response.json(), url) };
 }
 
 async function getExecution(
@@ -191,7 +193,7 @@ void test(
 
       const started = await postJson(`${harness.baseUrl}/api/workflows/${workflow.id}/execute`);
       assert.equal(started.status, 201, `execute failed: ${JSON.stringify(started.body)}`);
-      const executionId = started.body.id as string;
+      const executionId = stringField(started.body, "id", "execution response");
 
       const failed = await waitForTerminal(harness, workflow.id, executionId);
       assert.equal(failed.status, "failed");
@@ -231,7 +233,7 @@ void test(
         `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${executionId}/stages/1/retry`,
       );
       assert.equal(again.status, 400);
-      assert.ok(again.body.message.includes("cannot be retried"), again.body.message);
+      assert.ok(stringField(again.body, "message", "retry error body").includes("cannot be retried"), stringField(again.body, "message", "retry error body"));
     } finally {
       await harness.close();
     }
@@ -255,7 +257,7 @@ void test(
 
       const started = await postJson(`${harness.baseUrl}/api/workflows/${workflow.id}/execute`);
       assert.equal(started.status, 201, `execute failed: ${JSON.stringify(started.body)}`);
-      const executionId = started.body.id as string;
+      const executionId = stringField(started.body, "id", "execution response");
       const failed = await waitForTerminal(harness, workflow.id, executionId);
       assert.equal(failed.status, "failed");
 
@@ -264,7 +266,7 @@ void test(
         `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${executionId}/stages/1/retry`,
       );
       assert.equal(notFailed.status, 400);
-      assert.ok(notFailed.body.message.includes("not in a failed state"), notFailed.body.message);
+      assert.ok(stringField(notFailed.body, "message", "retry error body").includes("not in a failed state"), stringField(notFailed.body, "message", "retry error body"));
 
       // Mark stage 1 failed with a healthy stage 0 missing: the retry request is
       // still rejected because the predecessor did not succeed.
@@ -284,7 +286,7 @@ void test(
         `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${executionId}/stages/1/retry`,
       );
       assert.equal(blocked.status, 400);
-      assert.ok(blocked.body.message.includes("has not completed successfully"), blocked.body.message);
+      assert.ok(stringField(blocked.body, "message", "retry error body").includes("has not completed successfully"), stringField(blocked.body, "message", "retry error body"));
 
       const after = await getExecution(harness, workflow.id, executionId);
       assert.equal(after.status, "failed", "a rejected retry must not strand the execution as running");
@@ -314,7 +316,7 @@ void test(
     try {
       const workflow = await createWorkflowViaApi(harness, [{ name: "Only" }], "Retry Limit");
       const started = await postJson(`${harness.baseUrl}/api/workflows/${workflow.id}/execute`);
-      const executionId = started.body.id as string;
+      const executionId = stringField(started.body, "id", "execution response");
       await waitForTerminal(harness, workflow.id, executionId);
 
       for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -329,7 +331,7 @@ void test(
         `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${executionId}/stages/0/retry`,
       );
       assert.equal(exhausted.status, 429);
-      assert.ok(exhausted.body.message.includes("Maximum retry attempts"), exhausted.body.message);
+      assert.ok(stringField(exhausted.body, "message", "retry error body").includes("Maximum retry attempts"), stringField(exhausted.body, "message", "retry error body"));
 
       const db = openDatabase(harness.dbPath);
       try {
@@ -341,8 +343,10 @@ void test(
 
         const history = db
           .prepare("SELECT retry_history FROM execution_stages WHERE execution_id = ? AND stage_index = 0")
-          .get(executionId) as { retry_history: string };
-        assert.equal(JSON.parse(String(history.retry_history)).length, 3);
+          .get(executionId) as SqlRow | undefined;
+        assert.ok(history, "the retried stage row exists");
+        const parsedHistory: unknown = JSON.parse(String(history.retry_history ?? "[]"));
+        assert.equal(asJsonArray(parsedHistory, "retry history").length, 3);
       } finally {
         closeDatabase(db);
       }
@@ -366,7 +370,7 @@ void test(
       assert.equal(missing.status, 404);
 
       const started = await postJson(`${harness.baseUrl}/api/workflows/${workflow.id}/execute`);
-      const executionId = started.body.id as string;
+      const executionId = stringField(started.body, "id", "execution response");
       await waitForTerminal(harness, workflow.id, executionId);
 
       const outOfRange = await postJson(

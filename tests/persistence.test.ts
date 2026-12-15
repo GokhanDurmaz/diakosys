@@ -468,7 +468,7 @@ void test("proposal persistence rolls back after a mid-batch failure", () => {
   const a = mkProposal("alpha survives the batch failure", 6, "high");
   const b = mkProposal("beta fails mid-batch", 6, "high");
   const c = mkProposal("gamma survives the batch failure", 6, "high");
-  const original = Object.getPrototypeOf(store).createTaskWithCoordinator;
+  const original = store.createTaskWithCoordinator.bind(store);
   try {
   // patch the instance only — the prototype method is a class "const", so the
   // wrapper is an own property of this store and is restored by re-assigning
@@ -478,7 +478,7 @@ void test("proposal persistence rolls back after a mid-batch failure", () => {
     authority: CoordinatorAuthority,
   ) {
     if (input.title === b.title) throw new Error("simulated proposal failure");
-    return original.call(this, input, authority);
+    return original(input, authority);
   };
 
   let threw = false;
@@ -1031,7 +1031,7 @@ void test("proposal persistence uses one transaction per proposal", () => {
     // makes them title-similar duplicates and would be skipped).
     const third = mkProposal("third proposal transaction", 6, "high");
     const fourth = mkProposal("fourth proposal transaction", 6, "high");
-    const original = Object.getPrototypeOf(store).createTaskWithCoordinator;
+    const original = store.createTaskWithCoordinator.bind(store);
     let calls = 0;
     store.createTaskWithCoordinator = function (
       input: { title: string; description: string; priority: number; metadata: Record<string, unknown>; planningDetail: string },
@@ -1039,7 +1039,7 @@ void test("proposal persistence uses one transaction per proposal", () => {
     ) {
       calls++;
       if (input.title === fourth.title) throw new Error("simulated proposal failure");
-      return original.call(this, input, authority);
+      return original(input, authority);
     };
     let threw = false;
     try {

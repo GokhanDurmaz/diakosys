@@ -17,6 +17,15 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 import http from "node:http";
+import {
+  arrayField,
+  asJsonObject,
+  booleanField,
+  nullableNumberField,
+  numberField,
+  stringField,
+  type JsonObject,
+} from "./helpers.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -72,18 +81,53 @@ async function stopEntrypoint(child: ChildProcess): Promise<void> {
   await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
-async function getJson(port: number, route: string): Promise<{ status: number; body: any }> {
-  const response = await fetch(`http://127.0.0.1:${port}${route}`);
-  return { status: response.status, body: await response.json() };
+/** One notification row as the API returns it. */
+interface NotificationItem {
+  id: string;
+  timestamp: number;
+  eventType: string;
+  readAt: number | null;
+  unread: boolean;
 }
 
-async function postJson(port: number, route: string, body: unknown): Promise<{ status: number; body: any }> {
+/** The documented `GET /api/notifications` contract, validated field by field. */
+function notificationResponse(body: JsonObject): {
+  items: NotificationItem[];
+  total: number;
+  unread: number;
+  limit: number;
+  offset: number;
+} {
+  return {
+    items: arrayField(body, "items", "notification response").map((item) => {
+      const record = asJsonObject(item, "notification item");
+      return {
+        id: stringField(record, "id", "notification item"),
+        timestamp: numberField(record, "timestamp", "notification item"),
+        eventType: stringField(record, "eventType", "notification item"),
+        readAt: nullableNumberField(record, "readAt", "notification item"),
+        unread: booleanField(record, "unread", "notification item"),
+      };
+    }),
+    total: numberField(body, "total", "notification response"),
+    unread: numberField(body, "unread", "notification response"),
+    limit: numberField(body, "limit", "notification response"),
+    offset: numberField(body, "offset", "notification response"),
+  };
+}
+
+async function getJson(port: number, route: string): Promise<{ status: number; body: JsonObject }> {
+  const response = await fetch(`http://127.0.0.1:${port}${route}`);
+  return { status: response.status, body: asJsonObject(await response.json(), route) };
+}
+
+async function postJson(port: number, route: string, body: unknown): Promise<{ status: number; body: JsonObject }> {
   const response = await fetch(`http://127.0.0.1:${port}${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: asJsonObject(await response.json(), route) };
 }
 
 void describe("Notification routes via the application entrypoint", () => {
@@ -113,8 +157,8 @@ void describe("Notification routes via the application entrypoint", () => {
       ["items", "limit", "offset", "total", "unread"],
       "the notification response contract changed",
     );
-    assert.strictEqual(body.limit, 20);
-    assert.strictEqual(body.offset, 0);
+    assert.strictEqual(numberField(body, "limit", "notification response"), 20);
+    assert.strictEqual(numberField(body, "offset", "notification response"), 0);
     assert.ok(Array.isArray(body.items));
   });
 
@@ -122,9 +166,10 @@ void describe("Notification routes via the application entrypoint", () => {
     const { status, body } = await getJson(port, "/api/notifications?limit=20");
 
     assert.strictEqual(status, 200);
-    assert.strictEqual(body.total, 0);
-    assert.strictEqual(body.unread, 0);
-    assert.deepStrictEqual(body.items, []);
+    const list = notificationResponse(body);
+    assert.strictEqual(list.total, 0);
+    assert.strictEqual(list.unread, 0);
+    assert.deepStrictEqual(list.items, []);
   });
 
   void it("exposes events created through the API as unread notifications", async () => {
@@ -136,10 +181,12 @@ void describe("Notification routes via the application entrypoint", () => {
 
     const { status, body } = await getJson(port, "/api/notifications?limit=20");
     assert.strictEqual(status, 200);
-    assert.ok(body.total >= 1);
-    assert.strictEqual(body.unread, body.total);
+    const list = notificationResponse(body);
+    assert.ok(list.total >= 1);
+    assert.strictEqual(list.unread, list.total);
 
-    const item = body.items[0];
+    const item = list.items[0];
+    assert.ok(item, "the notification list contains the created task event");
     assert.strictEqual(typeof item.id, "string");
     assert.strictEqual(typeof item.timestamp, "number");
     assert.strictEqual(typeof item.eventType, "string");
@@ -150,12 +197,13 @@ void describe("Notification routes via the application entrypoint", () => {
   void it("uses the default limit when none is given and honours an explicit one", async () => {
     const withoutLimit = await getJson(port, "/api/notifications");
     assert.strictEqual(withoutLimit.status, 200);
-    assert.strictEqual(withoutLimit.body.limit, 20);
+    assert.strictEqual(numberField(withoutLimit.body, "limit", "notification response"), 20);
 
     const withLimit = await getJson(port, "/api/notifications?limit=1");
     assert.strictEqual(withLimit.status, 200);
-    assert.strictEqual(withLimit.body.limit, 1);
-    assert.strictEqual(withLimit.body.items.length, 1);
+    const limited = notificationResponse(withLimit.body);
+    assert.strictEqual(limited.limit, 1);
+    assert.strictEqual(limited.items.length, 1);
   });
 
   void it("pages notifications without double counting or dropping records", async () => {
@@ -168,24 +216,27 @@ void describe("Notification routes via the application entrypoint", () => {
 
     assert.strictEqual(first.status, 200);
     assert.strictEqual(second.status, 200);
-    assert.strictEqual(first.body.total, second.body.total);
-    assert.strictEqual(first.body.items.length, 2);
-    assert.strictEqual(second.body.items.length, 2);
+    const firstList = notificationResponse(first.body);
+    const secondList = notificationResponse(second.body);
+    assert.strictEqual(firstList.total, secondList.total);
+    assert.strictEqual(firstList.items.length, 2);
+    assert.strictEqual(secondList.items.length, 2);
 
-    const firstIds = first.body.items.map((item: { id: string }) => item.id);
-    const secondIds = second.body.items.map((item: { id: string }) => item.id);
+    const firstIds = firstList.items.map((item) => item.id);
+    const secondIds = secondList.items.map((item) => item.id);
     for (const id of secondIds) {
       assert.ok(!firstIds.includes(id), "pagination returned the same notification twice");
     }
 
     const beyond = await getJson(port, "/api/notifications?limit=2&offset=1000");
     assert.strictEqual(beyond.status, 200);
-    assert.strictEqual(beyond.body.total, first.body.total);
-    assert.deepStrictEqual(beyond.body.items, []);
+    const beyondList = notificationResponse(beyond.body);
+    assert.strictEqual(beyondList.total, firstList.total);
+    assert.deepStrictEqual(beyondList.items, []);
   });
 
   void it("rejects invalid pagination parameters", async () => {
-    const cases = [
+    const cases: [string, string][] = [
       ["limit=abc", "limit must be an integer"],
       ["limit=0", "limit must be between 1 and 100"],
       ["limit=101", "limit must be between 1 and 100"],
@@ -196,20 +247,21 @@ void describe("Notification routes via the application entrypoint", () => {
     for (const [query, message] of cases) {
       const { status, body } = await getJson(port, `/api/notifications?${query}`);
       assert.strictEqual(status, 400, `invalid parameter ${query} was accepted`);
-      assert.ok(body.message.includes(message), `unexpected message for ${query}: ${body.message}`);
+      const responseMessage = stringField(body, "message", "notification error body");
+      assert.ok(responseMessage.includes(message), `unexpected message for ${query}: ${responseMessage}`);
     }
   });
 
   void it("marks every stored notification read and reports it on a fresh GET", async () => {
     const markRead = await postJson(port, "/api/notifications/mark-read", {});
     assert.strictEqual(markRead.status, 200);
-    assert.ok(markRead.body.marked >= 1);
-    assert.strictEqual(markRead.body.unread, 0);
+    assert.ok(numberField(markRead.body, "marked", "mark-read result") >= 1);
+    assert.strictEqual(numberField(markRead.body, "unread", "mark-read result"), 0);
 
     const refreshed = await getJson(port, "/api/notifications?limit=20");
     assert.strictEqual(refreshed.status, 200);
-    assert.strictEqual(refreshed.body.unread, 0);
-    for (const item of refreshed.body.items) {
+    const refreshedItems = notificationResponse(refreshed.body).items;
+    for (const item of refreshedItems) {
       assert.strictEqual(item.unread, false);
       assert.strictEqual(typeof item.readAt, "number");
     }
@@ -217,20 +269,23 @@ void describe("Notification routes via the application entrypoint", () => {
     // Repeating the operation is safe and changes nothing.
     const again = await postJson(port, "/api/notifications/mark-read", {});
     assert.strictEqual(again.status, 200);
-    assert.strictEqual(again.body.marked, 0);
+    assert.strictEqual(numberField(again.body, "marked", "mark-read result"), 0);
   });
 
   void it("keeps a notification published after mark-read unread", async () => {
     const before = await getJson(port, "/api/notifications?limit=1");
-    assert.strictEqual(before.body.unread, 0);
+    assert.strictEqual(numberField(before.body, "unread", "notification response"), 0);
 
     await postJson(port, "/api/tasks", { title: "Published after mark-read" });
 
     const after = await getJson(port, "/api/notifications?limit=1");
     assert.strictEqual(after.status, 200);
-    assert.strictEqual(after.body.unread, 1);
-    assert.strictEqual(after.body.items[0].unread, true);
-    assert.strictEqual(after.body.items[0].readAt, null);
+    const afterList = notificationResponse(after.body);
+    assert.strictEqual(afterList.unread, 1);
+    const newest = afterList.items[0];
+    assert.ok(newest, "the newest notification is present");
+    assert.strictEqual(newest.unread, true);
+    assert.strictEqual(newest.readAt, null);
   });
 
   void it("keeps read state after the entrypoint is stopped and started again", async () => {
@@ -243,11 +298,14 @@ void describe("Notification routes via the application entrypoint", () => {
 
     const { status, body } = await getJson(restartPort, "/api/notifications?limit=100");
     assert.strictEqual(status, 200);
-    assert.ok(body.total >= 5, "the event rows were not reloaded from the persisted database");
+    const list = notificationResponse(body);
+    assert.ok(list.total >= 5, "the event rows were not reloaded from the persisted database");
 
-    const unread = body.items.filter((item: { unread: boolean }) => item.unread);
+    const unread = list.items.filter((item) => item.unread);
     assert.strictEqual(unread.length, 1, "read state was not persisted across reinitialisation");
-    assert.strictEqual(unread[0].eventType, "task.created");
+    const unreadItem = unread[0];
+    assert.ok(unreadItem, "the unread notification is present");
+    assert.strictEqual(unreadItem.eventType, "task.created");
   });
 
   void it("does not lose read state when the SSE stream replays history", async () => {
@@ -257,14 +315,17 @@ void describe("Notification routes via the application entrypoint", () => {
     const response = await fetch(`http://127.0.0.1:${port}/api/events`, { signal: controller.signal });
     assert.strictEqual(response.status, 200);
 
-    const reader = response.body!.getReader();
+    const body = response.body;
+    assert.ok(body, "the SSE endpoint returned a body");
+    const stream: ReadableStream<Uint8Array> = body;
+    const reader = stream.getReader();
     const firstChunk = await reader.read();
     controller.abort();
 
-    assert.ok((firstChunk.value ?? "").length > 0, "the SSE endpoint replayed no history");
+    assert.ok((firstChunk.value ?? new Uint8Array()).length > 0, "the SSE endpoint replayed no history");
 
-    const { body } = await getJson(port, "/api/notifications?limit=100");
-    const unread = body.items.filter((item: { unread: boolean }) => item.unread);
+    const { body: listBody } = await getJson(port, "/api/notifications?limit=100");
+    const unread = notificationResponse(listBody).items.filter((item) => item.unread);
     assert.strictEqual(unread.length, 1, "replaying history changed persisted read state");
   });
 });

@@ -707,7 +707,14 @@ function mapV1Agent(v1Agent: { name: string; description?: string; mode: string 
 export class MockOpenCodeAdapter implements OpenCodeAdapter {
   readonly kind = "mock" as const;
   readonly options: OpenCodeAdapterOptions;
-  readonly calls: { title: string; description: string; directory: string; agent?: string }[] = [];
+  readonly calls: {
+    title: string;
+    description: string;
+    directory: string;
+    agent?: string;
+    /** Session the prompt ran in, recorded so session-scoping tests can assert it. */
+    sessionId?: string;
+  }[] = [];
   readonly aborted: (string | undefined)[] = [];
   /** Session ids handed out by beginSession(), in call order — lets tests
    *  assert one distinct session per discovery area. */
@@ -774,7 +781,7 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
     tools?: Record<string, boolean>;
     onActivity?: (activity: OpenCodeActivity) => void;
   }): Promise<OpenCodePromptResult> {
-    this.calls.push(input);
+    this.calls.push({ ...input, sessionId: this.currentSessionId });
     const scripted = this.activityQueue.splice(0);
     for (const activity of scripted) {
       input.onActivity?.(activity);

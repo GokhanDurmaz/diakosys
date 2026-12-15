@@ -22,8 +22,9 @@ import { TaskStore } from "../src/store.ts";
 import { claimTask, claimTaskById } from "../src/queue.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
+import type { SqlRow, SqlValue } from "../src/sql-row.ts";
 import { eventBus } from "../src/events.ts";
-import { coordinatorAuth } from "./helpers.ts";
+import { asJsonObject, coordinatorAuth } from "./helpers.ts";
 
 interface Harness {
   db: DatabaseSync;
@@ -74,20 +75,44 @@ function makeWorkflow(
   });
 }
 
-function executionRow(db: DatabaseSync, executionId: string) {
-  return db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(executionId) as any;
+/** Execution row, or a clear failure when the row is missing. */
+function executionRow(db: DatabaseSync, executionId: string): SqlRow {
+  const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(executionId) as
+    | SqlRow
+    | undefined;
+  if (!row) throw new Error(`execution ${executionId} is missing from workflow_executions`);
+  return row;
 }
 
-function stageRows(db: DatabaseSync, executionId: string, stageIndex: number) {
+/** Every stage row written for one execution/stage pair, in insertion order. */
+function stageRows(db: DatabaseSync, executionId: string, stageIndex: number): SqlRow[] {
   return db.prepare(
     `SELECT * FROM execution_stages WHERE execution_id = ? AND stage_index = ? ORDER BY rowid`,
-  ).all(executionId, stageIndex) as any[];
+  ).all(executionId, stageIndex) as unknown as SqlRow[];
 }
 
-function taskRow(db: DatabaseSync, taskId: string) {
-  const row = db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(taskId) as any;
-  if (!row) return row;
-  return { ...row, execution_metadata: JSON.parse(String(row.execution_metadata ?? "{}")) };
+/** Task row with the JSON metadata column validated instead of cast. */
+interface TaskRow {
+  status: SqlValue;
+  title: SqlValue;
+  description: SqlValue;
+  attempts: SqlValue;
+  lease_owner: SqlValue;
+  execution_metadata: Record<string, unknown>;
+}
+
+function taskRow(db: DatabaseSync, taskId: string): TaskRow {
+  const row = db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(taskId) as SqlRow | undefined;
+  if (!row) throw new Error(`task ${taskId} is missing from the tasks table`);
+  const parsed: unknown = JSON.parse(String(row.execution_metadata ?? "{}"));
+  return {
+    status: row.status ?? null,
+    title: row.title ?? null,
+    description: row.description ?? null,
+    attempts: row.attempts ?? null,
+    lease_owner: row.lease_owner ?? null,
+    execution_metadata: asJsonObject(parsed, "task execution_metadata"),
+  };
 }
 
 // ——— single-stage success ————————————————————————————————————————————————
@@ -266,12 +291,16 @@ void test("sequential executor: stage 1 failure prevents stage 2 and preserves t
 
     const first = stageRows(h.db, execution.id, 0);
     assert.equal(first.length, 1);
-    assert.equal(first[0].status, "failed");
-    assert.ok(String(first[0].error).includes("agent exploded"));
+    const firstStage = first[0];
+    assert.ok(firstStage, "the failed stage row is present");
+    assert.equal(firstStage.status, "failed");
+    assert.ok(String(firstStage.error).includes("agent exploded"));
 
     const second = stageRows(h.db, execution.id, 1);
     assert.equal(second.length, 1);
-    assert.equal(second[0].status, "pending", "stage 2 must remain pending");
+    const secondStage = second[0];
+    assert.ok(secondStage, "the pending stage row is present");
+    assert.equal(secondStage.status, "pending", "stage 2 must remain pending");
 
     const exec = executionRow(h.db, execution.id);
     assert.equal(exec.status, "failed");
@@ -391,7 +420,9 @@ void test("sequential executor: completed execution cannot be resumed or re-exec
 
     const rows = stageRows(h.db, execution.id, 0);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].status, "success");
+    const stageRow = rows[0];
+    assert.ok(stageRow, "the stage row is present");
+    assert.equal(stageRow.status, "success");
   } finally {
     h.close();
   }
@@ -612,8 +643,10 @@ void test("recovery: a stage left running is marked interrupted, never retried b
 
     const rows = stageRows(h.db, execution.id, 0);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].status, "failed");
-    assert.ok(String(rows[0].error).includes("interrupted"));
+    const stageRow = rows[0];
+    assert.ok(stageRow, "the interrupted stage row is present");
+    assert.equal(stageRow.status, "failed");
+    assert.ok(String(stageRow.error).includes("interrupted"));
 
     const exec = executionRow(h.db, execution.id);
     assert.equal(exec.status, "failed");
@@ -836,11 +869,17 @@ void test("schema: legacy execution tables are upgraded in place without losing 
       .get();
     assert.ok(mappingTable, "workflow_stage_tasks missing");
 
-    const exec = db.prepare(`SELECT * FROM workflow_executions WHERE id = 'exec_legacy'`).get() as any;
+    const exec = db.prepare(`SELECT * FROM workflow_executions WHERE id = 'exec_legacy'`).get() as
+      | SqlRow
+      | undefined;
+    assert.ok(exec, "the legacy execution row is present");
     assert.equal(exec.status, "running");
     assert.equal(Number(exec.current_stage), 0);
     assert.equal(Number(exec.exec_gen), 0);
-    const stage = db.prepare(`SELECT * FROM execution_stages WHERE id = 'es_legacy'`).get() as any;
+    const stage = db.prepare(`SELECT * FROM execution_stages WHERE id = 'es_legacy'`).get() as
+      | SqlRow
+      | undefined;
+    assert.ok(stage, "the legacy stage row is present");
     assert.equal(stage.status, "success");
     assert.equal(stage.output, null);
     assert.equal(stage.error, null);
@@ -869,8 +908,8 @@ void test("agent forwarding: selected stage agent reaches adapter prompt", async
     await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
 
     assert.equal(adapter.calls.length, 2);
-    assert.equal((adapter.calls[0] as any).agent, "build", "first stage must use build agent");
-    assert.equal((adapter.calls[1] as any).agent, "diakosys-test", "second stage must use diakosys-test agent");
+    assert.equal(adapter.calls[0]?.agent, "build", "first stage must use build agent");
+    assert.equal(adapter.calls[1]?.agent, "diakosys-test", "second stage must use diakosys-test agent");
   } finally {
     h.close();
   }
@@ -914,12 +953,15 @@ void test("agent forwarding: agent is recorded in execution metadata", async () 
 
     // Verify that the adapter was called with the correct agent
     assert.equal(adapter.calls.length, 1);
-    assert.equal((adapter.calls[0] as any).agent, "custom-agent");
+    assert.equal(adapter.calls[0]?.agent, "custom-agent");
 
     // The runner records agent in execution_metadata; verify it's present if task row exists
-    const taskRow = h.db.prepare(`SELECT execution_metadata FROM tasks WHERE title = ?`).get("Metadata Test: Meta") as any;
-    if (taskRow) {
-      const metadata = JSON.parse(String(taskRow.execution_metadata ?? "{}"));
+    const metadataRow = h.db.prepare(`SELECT execution_metadata FROM tasks WHERE title = ?`).get("Metadata Test: Meta") as
+      | SqlRow
+      | undefined;
+    if (metadataRow) {
+      const parsed: unknown = JSON.parse(String(metadataRow.execution_metadata ?? "{}"));
+      const metadata = asJsonObject(parsed, "task execution_metadata");
       assert.ok(metadata.agent === "custom-agent", "execution_metadata should record the selected agent");
     } else {
       // If task row not found, at least verify the agent was passed to adapter
@@ -1005,12 +1047,11 @@ void test("fresh session: prompt uses the session created for that stage", async
     assert.equal(adapter.sessionAgents[1], "agent-2", "second session bound to agent-2");
 
     // Each call should use the session created before it
-    const firstCall = (adapter.calls[0] as any) as { sessionId?: string };
-    const secondCall = (adapter.calls[1] as any) as { sessionId?: string };
-    if (firstCall.sessionId && secondCall.sessionId) {
-      assert.equal(firstCall.sessionId, adapter.createdSessions[0], "first prompt uses first session");
-      assert.equal(secondCall.sessionId, adapter.createdSessions[1], "second prompt uses second session");
-    }
+    const firstCall = adapter.calls[0];
+    const secondCall = adapter.calls[1];
+    assert.ok(firstCall && secondCall, "both stages prompted the adapter");
+    assert.equal(firstCall.sessionId, adapter.createdSessions[0], "first prompt uses first session");
+    assert.equal(secondCall.sessionId, adapter.createdSessions[1], "second prompt uses second session");
   } finally {
     h.close();
   }

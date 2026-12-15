@@ -37,10 +37,18 @@ export type SupportedEventType =
   | { id: string; timestamp: number; eventType: "workflow.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.activity"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION };
 
-// Generic envelope type for storage (allows any aggregate type)
+// Generic envelope type for storage (allows any aggregate type and any stored
+// schema version, which is what a persisted row actually carries)
 export interface EventEnvelope {
-  id: string; timestamp: number; eventType: string; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION;
+  id: string; timestamp: number; eventType: string; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: number;
 }
+
+/**
+ * Synthetic events the test suites publish to exercise ordering, replay and
+ * buffering. The events table stores `eventType` as a plain string, so these
+ * fixtures are typed with the `test.` prefix instead of cast to `any`.
+ */
+export type SyntheticTestEvent = EventEnvelope & { eventType: `test.${string}` };
 
 export interface PersistedEvent { id: string; timestamp: number; eventType: string; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: number; }
 
@@ -54,7 +62,7 @@ export function validateEventRow(row: EventEnvelope | PersistedEvent): boolean {
 export class EventBus {
   private subscribers = new Map<
     string,
-    { callback: (event: SupportedEventType) => void; sinceEventId?: string; buffer: SupportedEventType[]; bufferMaxSize: number; isReplaying: boolean }
+    { callback: (event: EventEnvelope) => void; sinceEventId?: string; buffer: EventEnvelope[]; bufferMaxSize: number; isReplaying: boolean }
   >();
   public db: DatabaseSync | null = null;
   private readonly prefix: string;
@@ -73,7 +81,7 @@ export class EventBus {
   }
 
   subscribe(
-    onEvent: (event: SupportedEventType) => void,
+    onEvent: (event: EventEnvelope) => void,
     sinceEventId?: string,
     options?: { liveOnly?: boolean },
   ): () => void {
@@ -141,7 +149,7 @@ export class EventBus {
     }
   }
 
-  publish(event: SupportedEventType): void {
+  publish(event: SupportedEventType | SyntheticTestEvent): void {
     if (!this.connected) return;
 
     const envelope: EventEnvelope = {
@@ -164,10 +172,10 @@ export class EventBus {
         // CRITICAL FIX: Check isReplaying BEFORE calling callback to ensure events are buffered correctly
         if (isReplaying && buffer.length < bufferMaxSize) {
           // Buffer the event first - it will be delivered after replay completes
-          buffer.push(envelope as SupportedEventType);
+          buffer.push(envelope);
         } else {
           // Deliver the event immediately (either not replaying or buffer is full)
-          callback(envelope as SupportedEventType);
+          callback(envelope);
         }
       } catch (err) {
         console.error(`[EventBus] Error notifying subscriber ${subscriberId}:`, err);
@@ -175,16 +183,15 @@ export class EventBus {
     }
   }
 
-  getEventsSince(sinceEventId: string | undefined): SupportedEventType[] {
-    const events: SupportedEventType[] = [];
+  getEventsSince(sinceEventId: string | undefined): EventEnvelope[] {
+    const events: EventEnvelope[] = [];
     if (!this.db) return events;
 
     const storedEvents = getEventsSinceStorage(this.db, sinceEventId);
     for (const row of storedEvents) {
-      // validateEventRow checks the envelope fields and payload shape; the
-      // persisted row stores eventType as a plain string, so the union cast is
-      // the boundary between generic storage and the supported-event contract.
-      if (validateEventRow(row)) { events.push(row as SupportedEventType); }
+      // Every stored row is an envelope; validateEventRow checks the required
+      // fields and the payload shape before the event is handed to subscribers.
+      if (validateEventRow(row)) { events.push(row); }
     }
     return events;
   }

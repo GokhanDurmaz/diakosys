@@ -82,7 +82,7 @@ function spawnRecoveryWorker(
       doneReject(new Error(String(message.error)));
     }
   });
-  worker.on("error", (err) => {
+  worker.on("error", (err: Error) => {
     clearTimeout(timer);
     readyReject(err);
     doneReject(err);

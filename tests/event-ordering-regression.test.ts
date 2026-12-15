@@ -42,7 +42,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "evt_1234567890_abc123",
       timestamp: Date.now(),
-      eventType: "test.event1" as any,
+      eventType: "test.event1",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -52,7 +52,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "evt_1234567890_def456",
       timestamp: Date.now(),
-      eventType: "test.event2" as any,
+      eventType: "test.event2",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -87,7 +87,7 @@ void describe("Event Ordering Regression Tests", () => {
       bus.publish({
         id: `evt_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -132,7 +132,7 @@ void describe("Event Ordering Regression Tests", () => {
       bus.publish({
         id: `evt_seq_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -165,7 +165,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "evt_custom_10",
       timestamp: Date.now(),
-      eventType: "test.event10" as any,
+      eventType: "test.event10",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -175,7 +175,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "evt_custom_2",
       timestamp: Date.now(),
-      eventType: "test.event2" as any,
+      eventType: "test.event2",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -185,7 +185,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "evt_custom_1",
       timestamp: Date.now(),
-      eventType: "test.event1" as any,
+      eventType: "test.event1",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -226,7 +226,7 @@ void describe("Event Ordering Regression Tests", () => {
       bus.publish({
         id: `evt_seq_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -267,7 +267,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "custom-id-with-dashes",
       timestamp: Date.now(),
-      eventType: "test.dash" as any,
+      eventType: "test.dash",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -277,7 +277,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "custom_id_with_underscores",
       timestamp: Date.now(),
-      eventType: "test.underscore" as any,
+      eventType: "test.underscore",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -287,7 +287,7 @@ void describe("Event Ordering Regression Tests", () => {
     bus.publish({
       id: "customid.with.dots",
       timestamp: Date.now(),
-      eventType: "test.dot" as any,
+      eventType: "test.dot",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},

@@ -25,7 +25,16 @@ import { acquireInstanceLock, releaseInstanceLock } from "../src/coordinator.ts"
 import { readLockRow } from "../src/locks.ts";
 import { WorkflowExecutionLauncher } from "../src/server/workflow-execution-launcher.ts";
 import { TaskStore } from "../src/store.ts";
-import { STUB_AGENTS, getStubAgent, listStubAgents } from "./helpers.ts";
+import {
+  STUB_AGENTS,
+  getStubAgent,
+  listStubAgents,
+  asJsonObject,
+  numberField,
+  objectField,
+  stringField,
+  type JsonObject,
+} from "./helpers.ts";
 
 type ApiServer = Awaited<ReturnType<typeof createApiServer>>;
 
@@ -257,12 +266,12 @@ function seedWorkflow(
 async function startExecution(
   harness: Harness,
   workflowId: string,
-): Promise<{ status: number; body: any }> {
+): Promise<{ status: number; body: JsonObject }> {
   const response = await fetch(
     `${harness.baseUrl}/api/workflows/${encodeURIComponent(workflowId)}/execute`,
     { method: "POST" },
   );
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: asJsonObject(await response.json(), "POST /api/workflows/:id/execute") };
 }
 
 async function getExecutionDetail(
@@ -468,14 +477,14 @@ void test(
 
       const started = await startExecution(harness, workflow.id);
       assert.equal(started.status, 201);
-      assert.equal(typeof started.body.id, "string");
+      assert.equal(typeof stringField(started.body, "id", "execution response"), "string");
       assert.equal(started.body.workflowId, workflow.id);
-      assert.equal(started.body.totalStages, 1);
+      assert.equal(numberField(started.body, "totalStages", "execution response"), 1);
 
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -491,7 +500,7 @@ void test(
       // The list endpoint exposes the same persisted state.
       const executions = await listExecutions(harness, workflow.id);
       assert.equal(executions.length, 1);
-      assert.equal(executions[0]?.id, started.body.id);
+      assert.equal(executions[0]?.id, stringField(started.body, "id", "execution response"));
       assert.equal(executions[0]?.status, "completed");
       assert.equal(executions[0]?.stages[0]?.output, "api single-stage output");
     } finally {
@@ -524,7 +533,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -572,7 +581,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "failed");
@@ -622,7 +631,7 @@ void test(
       // still running when the duplicate request arrives.
       const second = await startExecution(harness, workflow.id);
       assert.equal(second.status, 200);
-      assert.equal(second.body.id, first.body.id);
+      assert.equal(stringField(second.body, "id", "execution response"), stringField(first.body, "id", "execution response"));
       assert.equal(created.length, 1, "a second adapter must not be created");
 
       const before = await listExecutions(harness, workflow.id);
@@ -632,7 +641,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        first.body.id,
+        stringField(first.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -680,7 +689,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -753,12 +762,12 @@ void test(
 
       const started = await startExecution(harness, workflow.id);
       assert.equal(started.status, 500);
-      assert.equal(typeof started.body.executionId, "string");
-      assert.equal(started.body.execution.id, started.body.executionId);
-      assert.equal(started.body.execution.status, "failed");
-      assert.ok(String(started.body.execution.error).includes("adapter factory exploded"));
+      assert.equal(typeof stringField(started.body, "executionId", "execution response"), "string");
+      assert.equal(objectField(started.body, "execution", "execution response").id, stringField(started.body, "executionId", "execution response"));
+      assert.equal(objectField(started.body, "execution", "execution response").status, "failed");
+      assert.ok(String(objectField(started.body, "execution", "execution response").error).includes("adapter factory exploded"));
 
-      const detail = await getExecutionDetail(harness, workflow.id, started.body.executionId);
+      const detail = await getExecutionDetail(harness, workflow.id, stringField(started.body, "executionId", "execution response"));
       assert.equal(detail.status, "failed");
       assert.ok(String(detail.error).includes("adapter factory exploded"));
       assert.equal(detail.stages.length, 1);
@@ -799,7 +808,7 @@ void test(
       await waitUntil(() => adapter.calls.length === 1, "adapter prompt to start");
 
       const cancelResponse = await fetch(
-        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${stringField(started.body, "id", "execution response")}/cancel`,
         { method: "POST" },
       );
       assert.equal(cancelResponse.status, 200);
@@ -810,7 +819,7 @@ void test(
       const settled = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.stages.some((stage) => stage.status === "success"),
       );
       assert.equal(settled.status, "cancelled", "completion must not overwrite cancellation");
@@ -839,20 +848,20 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
 
       const cancelResponse = await fetch(
-        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${stringField(started.body, "id", "execution response")}/cancel`,
         { method: "POST" },
       );
       assert.equal(cancelResponse.status, 409);
       const body = (await cancelResponse.json()) as { execution: WorkflowExecution };
       assert.equal(body.execution.status, "completed");
 
-      const detail = await getExecutionDetail(harness, workflow.id, started.body.id);
+      const detail = await getExecutionDetail(harness, workflow.id, stringField(started.body, "id", "execution response"));
       assert.equal(detail.status, "completed");
       assert.equal(detail.stages[0]?.output, "done");
     } finally {
@@ -887,7 +896,7 @@ void test(
       try {
         const row = db
           .prepare("SELECT status, error FROM workflow_executions WHERE id = ?")
-          .get(started.body.id) as { status: string; error: string | null } | undefined;
+          .get(stringField(started.body, "id", "execution response")) as { status: string; error: string | null } | undefined;
         assert.ok(row, "execution row must still exist");
         assert.equal(row.status, "failed");
         assert.ok(String(row.error).includes("aborted during server shutdown"));
@@ -896,7 +905,7 @@ void test(
           .prepare(
             "SELECT status, error FROM execution_stages WHERE execution_id = ? ORDER BY stage_index",
           )
-          .all(started.body.id) as { status: string; error: string | null }[];
+          .all(stringField(started.body, "id", "execution response")) as { status: string; error: string | null }[];
         assert.equal(stages.length, 1);
         assert.equal(stages[0]?.status, "failed");
         assert.ok(String(stages[0]?.error).includes("aborted during server shutdown"));
@@ -1239,7 +1248,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -1286,7 +1295,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -1909,7 +1918,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -1947,7 +1956,7 @@ void test(
       await adapter.started;
 
       const cancelResponse = await fetch(
-        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${stringField(started.body, "id", "execution response")}/cancel`,
         { method: "POST" },
       );
       assert.equal(cancelResponse.status, 200);
@@ -1967,7 +1976,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        restarted.body.id,
+        stringField(restarted.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -2020,7 +2029,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -2066,7 +2075,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -2104,7 +2113,7 @@ void test(
       const finished = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.equal(finished.status, "completed");
@@ -2140,7 +2149,7 @@ void test(
       await waitUntil(() => adapter.calls.length === 1, "adapter prompt to start");
 
       const cancelRequest = fetch(
-        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${started.body.id}/cancel`,
+        `${harness.baseUrl}/api/workflows/${workflow.id}/executions/${stringField(started.body, "id", "execution response")}/cancel`,
         { method: "POST" },
       );
       // Let the prompt finish at the same time as the cancel request. Either
@@ -2155,7 +2164,7 @@ void test(
       const settled = await waitForExecution(
         harness,
         workflow.id,
-        started.body.id,
+        stringField(started.body, "id", "execution response"),
         (execution) => execution.status !== "running",
       );
       assert.ok(

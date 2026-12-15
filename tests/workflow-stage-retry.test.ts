@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { asJsonObject, asJsonArray } from "./helpers.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { SqlRow } from "../src/sql-row.ts";
 import { openDatabase, closeDatabase } from "../src/db.ts";
@@ -135,13 +136,14 @@ void test("retry: a failed stage is re-run from that stage and predecessors are 
         [1, "success", "retry-Retry Workflow: Two"],
       ],
     );
-    const history = JSON.parse(String(stageRow(h.db, executionId, 1)?.retry_history ?? "[]"));
+    const parsedHistory: unknown = JSON.parse(String(stageRow(h.db, executionId, 1)?.retry_history ?? "[]"));
+    const history = asJsonArray(parsedHistory, "retry history");
     assert.equal(
       history.length,
       2,
       "the rewind preserves the existing retry history and appends the new attempt",
     );
-    assert.equal(history[0]?.error, "stage 1 exploded", "an existing retry attempt record is preserved");
+    assert.equal(asJsonObject(history[0], "retry attempt record").error, "stage 1 exploded", "an existing retry attempt record is preserved");
     assert.equal(
       Number(h.db.prepare("SELECT retry_attempts FROM workflow_executions WHERE id = ?").get(executionId)?.retry_attempts),
       1,
