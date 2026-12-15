@@ -1,6 +1,6 @@
 // API Types based on Phase 0a OpenAPI specification
 
-import type { EventSortColumn, SortDirection } from '../utils/events-query';
+import type { EventSortColumn, SortDirection } from '../utils/events-query.ts';
 
 export interface ApiError {
   message: string;

@@ -482,56 +482,60 @@ export function EventsPage() {
               <span className="text-sm text-muted-foreground" data-testid="events-page-indicator">
                 Page {currentPage} of {totalPages}
               </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => goToPage(currentPage - 1)}
-                disabled={!canGoPrevious}
-                aria-label="Previous page"
-              >
-                Previous
-              </Button>
-              <div
-                className="flex flex-wrap items-center gap-1"
-                role="navigation"
-                aria-label="Event log pages"
-              >
-                {pageControls(currentPage, totalPages).map((control, index) =>
-                  control === 'gap' ? (
-                    <span
-                      key={`gap-${index}`}
-                      className="text-sm text-muted-foreground"
-                      aria-hidden="true"
-                      data-testid="page-gap"
-                    >
-                      …
-                    </span>
-                  ) : (
-                    <Button
-                      key={control}
-                      variant={control === currentPage ? 'default' : 'outline'}
-                      size="sm"
-                      onClick={() => goToPage(control)}
-                      disabled={navigationDisabled}
-                      aria-label={`Go to page ${control}`}
-                      aria-current={control === currentPage ? 'page' : undefined}
-                      data-testid="page-number"
-                      data-page={control}
-                    >
-                      {control}
-                    </Button>
-                  ),
-                )}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => goToPage(currentPage + 1)}
-                disabled={!canGoNext}
-                aria-label="Next page"
-              >
-                Next
-              </Button>
+              {result === null ? null : (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => goToPage(currentPage - 1)}
+                    disabled={!canGoPrevious}
+                    aria-label="Previous page"
+                  >
+                    Previous
+                  </Button>
+                  <div
+                    className="flex flex-wrap items-center gap-1"
+                    role="navigation"
+                    aria-label="Event log pages"
+                  >
+                    {pageControls(currentPage, totalPages).map((control, index) =>
+                      control === 'gap' ? (
+                        <span
+                          key={`gap-${index}`}
+                          className="text-sm text-muted-foreground"
+                          aria-hidden="true"
+                          data-testid="page-gap"
+                        >
+                          …
+                        </span>
+                      ) : (
+                        <Button
+                          key={control}
+                          variant={control === currentPage ? 'default' : 'outline'}
+                          size="sm"
+                          onClick={() => goToPage(control)}
+                          disabled={navigationDisabled}
+                          aria-label={`Go to page ${control}`}
+                          aria-current={control === currentPage ? 'page' : undefined}
+                          data-testid="page-number"
+                          data-page={control}
+                        >
+                          {control}
+                        </Button>
+                      ),
+                    )}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => goToPage(currentPage + 1)}
+                    disabled={!canGoNext}
+                    aria-label="Next page"
+                  >
+                    Next
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </CardContent>

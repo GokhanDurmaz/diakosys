@@ -74,5 +74,16 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - Actual gap: no numbered page controls anywhere in the frontend (`frontend/src/pages/Events.tsx` footer only has Prev/Next + indicator), and no regression coverage for the acceptance table.
 - Branch `fix/events-numbered-pagination` from `origin/main` (`645f2dd`).
 - Changes: `pageControls()` helper in `frontend/src/utils/events-query.ts`; numbered page buttons (`data-testid="page-number"`, `aria-current`, `page-gap`) in `Events.tsx`; new `tests/events-pagination.test.ts` (8 cases incl. 7/10/11/20/21/101 record table); new `frontend/e2e/events-pagination.spec.ts` (9 scenarios x 3 projects); `pageControls` unit tests added to `tests/events-query.test.ts`.
-- Gates: backend lint 0/0 (111 files), typecheck 0, tests 750/750; frontend lint 0/0 (78 files), typecheck 0, build 0; Playwright events-pagination 27 passed.
+- Gates: backend lint 0/0 (111 files), typecheck 0, tests 750/750; frontend lint 0/0 (78 files), typecheck 0, build 0; Playwright events-pagination 27 passed; full Playwright suite 603 passed / 9 skipped / 0 failed (exit 0).
+- Outcome: PR #50 squash-merged into `main` as `1ce2b87ea72566143988515f681c7ca14b4b4350` (CI run 49505986970 all jobs success). Issue #49 CLOSED, evidence comment posted. Task complete.
 - Observation (out of scope, recorded in issue #49): the Events UI seeds a 7-day window while the API default is 30 days.
+
+## New task - Events pagination contract (issue #51)
+
+- User-confirmed symptom: `/events` renders more than 10 rows and the 10/50/100 selector has no effect.
+- Reproduced in Chromium against the app (frontend proxied to port 3000): a backend instance started before PR #44 (PID 10880, Dec 12) answers `/api/analytics/events?page=1&pageSize=10` with `{total:403, limit:50, nextCursor:354}` and 50 rows, no page metadata. Rendered: 50 rows, "Page 1 of 1", "Showing NaN-NaN of 180", URL `page=undefined`. Against a current backend the same page is correct (10/50/100 rows, 14/3/2 pages).
+- Root cause: the frontend casts the JSON body to `EventSearchResult` and renders `result.events` with no envelope validation. Server-side LIMIT/OFFSET and the count query are correct.
+- Fix: `validateEventSearchResult()` in `frontend/src/utils/events-query.ts` (pure, unit-tested), applied in `frontend/src/api/client.ts` `analytics.events`; `Events.tsx` footer hides page controls when there is no valid result.
+- New fixture: `scripts/seed-events-pagination-e2e.ts` (132 events inside the default 7-day window, deterministic sequences) + `frontend/e2e/events-pagination-fixture-server.ts` on port 3113, wired into `frontend/e2e/global-setup.ts`.
+- Tests: 8 envelope unit tests in `tests/events-query.test.ts`; 2 new backend contract tests (132-record table, cursor/page mixing rejected, full page walk) in `tests/events-pagination.test.ts`; 13 Playwright scenarios x 3 projects in `frontend/e2e/events-pagination.spec.ts` (10/50/100 rows, page 2 distinctness, last-page remainder, page walk, sorting, filtering, clamping, legacy-response rejection, non-envelope rejection).
+- Gates: backend lint 0/0 (112 files), typecheck 0, tests 758/758; frontend lint 0/0 (79 files), typecheck 0, build 0; Playwright events-pagination 39 passed.
