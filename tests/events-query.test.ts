@@ -20,8 +20,10 @@ import {
   nextSortState,
   pageControls,
   parseEventTableQuery,
+  validateEventSearchResult,
   visibleEventRange,
 } from "../frontend/src/utils/events-query.ts";
+import type { EventSearchResult } from "../frontend/src/api/types.ts";
 
 void test("events query: absent parameters use page 1, size 10, sequence descending", () => {
   const query = parseEventTableQuery(new URLSearchParams());
@@ -197,4 +199,115 @@ void test("events query: page controls never emit an out-of-range or duplicated 
       }
     }
   }
+});
+
+/**
+ * The Events table renders whatever `events` array it receives, so an API that
+ * ignores the requested page size would silently render a full result set.
+ * validateEventSearchResult is the boundary that makes that impossible.
+ */
+function eventRows(count: number): EventSearchResult["events"] {
+  return Array.from({ length: count }, (_, index) => ({
+    sequence: count - index,
+    id: `evt_${index}`,
+    timestamp: 0,
+    timestampIso: "2026-12-01T00:00:00.000Z",
+    eventType: "task.created",
+    aggregateType: "task",
+    aggregateId: `agg_${index}`,
+    payload: { index },
+    snippet: JSON.stringify({ index }),
+  }));
+}
+
+function envelope(
+  total: number,
+  page: number,
+  pageSize: number,
+  totalPages: number,
+  rowCount: number,
+): EventSearchResult {
+  return {
+    range: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-15T00:00:00.000Z", fromMs: 0, toMs: 0 },
+    filters: {},
+    total,
+    page,
+    pageSize,
+    totalPages,
+    sort: "sequence",
+    direction: "desc",
+    limit: pageSize,
+    nextCursor: null,
+    events: eventRows(rowCount),
+  };
+}
+
+void test("events envelope: a complete page-mode response is accepted", () => {
+  const result = envelope(132, 1, 10, 14, 10);
+  assert.equal(validateEventSearchResult(result, 10), result);
+  assert.equal(validateEventSearchResult(envelope(132, 14, 10, 14, 2), 10).events.length, 2);
+  assert.equal(validateEventSearchResult(envelope(132, 1, 100, 2, 100), 100).events.length, 100);
+});
+
+void test("events envelope: an empty result set is a single empty page", () => {
+  const empty = validateEventSearchResult(envelope(0, 1, 10, 1, 0), 10);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.events.length, 0);
+});
+
+void test("events envelope: a legacy cursor response without page metadata is rejected", () => {
+  // The response shape of an API instance predating the pagination contract.
+  const legacy = {
+    total: 180,
+    limit: 50,
+    nextCursor: 49,
+    events: eventRows(50),
+  } as EventSearchResult;
+
+  assert.throws(
+    () => validateEventSearchResult(legacy, 10),
+    /incomplete pagination envelope/,
+  );
+});
+
+void test("events envelope: more rows than the requested page size are rejected", () => {
+  // Same envelope the stale API produced: 50 rows although 10 were requested.
+  const oversized = envelope(132, 1, 10, 14, 50);
+  assert.throws(
+    () => validateEventSearchResult(oversized, 10),
+    /returned 50 rows for a page size of 10/,
+  );
+});
+
+void test("events envelope: a page count that contradicts the record count is rejected", () => {
+  // 132 records at page size 10 cannot be one page.
+  assert.throws(
+    () => validateEventSearchResult(envelope(132, 1, 10, 1, 10), 10),
+    /reported 1 pages for 132 matching records/,
+  );
+});
+
+void test("events envelope: a pageSize that differs from the request is rejected", () => {
+  assert.throws(
+    () => validateEventSearchResult(envelope(132, 1, 50, 3, 50), 10),
+    /`pageSize` is 50 but 10 was requested/,
+  );
+});
+
+void test("events envelope: an envelope whose metadata is not numeric is rejected", () => {
+  const malformed: EventSearchResult = {
+    range: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-15T00:00:00.000Z", fromMs: 0, toMs: 0 },
+    filters: {},
+    total: Number.NaN,
+    page: 1,
+    pageSize: 10,
+    totalPages: 14,
+    sort: "sequence",
+    direction: "desc",
+    limit: 10,
+    nextCursor: null,
+    events: eventRows(10),
+  };
+  assert.throws(() => validateEventSearchResult(malformed, 10), /incomplete pagination envelope/);
 });

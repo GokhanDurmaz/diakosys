@@ -182,6 +182,9 @@ void test(
       { total: 101, pageSize: 10, expectedPages: 11, expectedRows: 10 },
       { total: 101, pageSize: 50, expectedPages: 3, expectedRows: 50 },
       { total: 101, pageSize: 100, expectedPages: 2, expectedRows: 100 },
+      { total: 132, pageSize: 10, expectedPages: 14, expectedRows: 10 },
+      { total: 132, pageSize: 50, expectedPages: 3, expectedRows: 50 },
+      { total: 132, pageSize: 100, expectedPages: 2, expectedRows: 100 },
     ];
 
     for (const testCase of cases) {
@@ -393,6 +396,36 @@ void test(
         const response = await getJson(`${harness.baseUrl}/api/analytics/events?${RANGE}&${query}`);
         assert.equal(response.status, 400, `${query} must be rejected with 400`);
       }
+    } finally {
+      await harness.close();
+    }
+  },
+);
+
+void test(
+  "events pagination: a page request never falls back to the legacy cursor slice",
+  { timeout: 20_000 },
+  async () => {
+    const harness = await startHarness();
+    try {
+      seedEvents(harness.dbPath, 132);
+
+      // Mixing the two modes is a contract violation, not a silent fallback.
+      const mixed = await getJson(`${harness.baseUrl}/api/analytics/events?${RANGE}&page=1&pageSize=10&limit=50`);
+      assert.equal(mixed.status, 400, "cursor/limit cannot be combined with page/pageSize");
+
+      // Walking every page keeps each page within the requested size and covers
+      // the whole dataset exactly once.
+      const seen: string[] = [];
+      for (let page = 1; page <= 14; page += 1) {
+        const result = await fetchPage(harness.baseUrl, `page=${page}&pageSize=10`);
+        assert.equal(result.page, page);
+        assert.equal(result.pageSize, 10);
+        assert.ok(result.events.length <= 10, `page ${page} returned ${result.events.length} rows`);
+        seen.push(...result.events.map((event) => event.id));
+      }
+      assert.equal(seen.length, 132, "every record appears exactly once across the 14 pages");
+      assert.equal(new Set(seen).size, 132, "no record is duplicated across pages");
     } finally {
       await harness.close();
     }

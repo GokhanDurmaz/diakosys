@@ -21,6 +21,12 @@ import type {
   QueryParams,
 } from './types';
 import type { EventSortColumn, SortDirection } from '../utils/events-query';
+import {
+  DEFAULT_EVENT_PAGE_SIZE,
+  isEventPageSize,
+  validateEventSearchResult,
+  type EventPageSize,
+} from '../utils/events-query';
 
 // A blank VITE_API_URL is a misconfiguration rather than a usable base, so it
 // falls back to the default /api path.
@@ -392,7 +398,19 @@ export const api = {
       cursor?: number;
       limit?: number;
     }): Promise<EventSearchResult> => {
-      return request<EventSearchResult>('/analytics/events', { params });
+      const raw = await request<unknown>('/analytics/events', { params });
+      const requested = params.pageSize ?? DEFAULT_EVENT_PAGE_SIZE;
+      const requestedPageSize: EventPageSize = isEventPageSize(requested) ? requested : DEFAULT_EVENT_PAGE_SIZE;
+      // The table renders exactly the rows this response carries, so the
+      // envelope has to describe the page that was requested. A response from
+      // an older API (cursor slice, no page metadata) is rejected instead of
+      // silently rendered as one unpaginated list.
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ApiError({
+          message: 'Events API returned a response that is not a pagination envelope.',
+        });
+      }
+      return validateEventSearchResult(raw as EventSearchResult, requestedPageSize);
     },
 
     eventTypes: async (): Promise<{ eventTypes: string[]; aggregateTypes: string[] }> => {

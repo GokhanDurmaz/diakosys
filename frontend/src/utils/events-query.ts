@@ -7,6 +7,8 @@
  * normalizes untrusted URL input for the UI.
  */
 
+import type { EventSearchResult } from '../api/types.ts';
+
 export const EVENT_PAGE_SIZES = [10, 50, 100] as const;
 export type EventPageSize = (typeof EVENT_PAGE_SIZES)[number];
 export const DEFAULT_EVENT_PAGE_SIZE: EventPageSize = 10;
@@ -131,4 +133,67 @@ export function pageControls(current: number, totalPages: number, window = 2): P
   if (end < totalPages - 1) controls.push('gap');
   controls.push(totalPages);
   return controls;
+}
+
+/**
+ * Validate the page-mode envelope before the table renders it.
+ *
+ * The selector, the URL, the request and the rendered rows are only consistent
+ * when the response really describes the page that was asked for. An API
+ * instance older than the Events pagination contract answers
+ * `/api/analytics/events` with a fixed cursor slice and no page metadata: it
+ * ignores `page` and `pageSize`, returns 50 rows, and the explorer then renders
+ * 50 rows while reporting "Page 1 of 1". Rejecting that envelope turns a silent
+ * contract mismatch into an explicit error instead of an unpaginated table.
+ */
+export function validateEventSearchResult(
+  result: EventSearchResult,
+  requestedPageSize: EventPageSize,
+): EventSearchResult {
+  const problems: string[] = [];
+
+  if (!Number.isInteger(result.total) || result.total < 0) {
+    problems.push('`total` is not a non-negative integer');
+  }
+  if (!Number.isInteger(result.page) || result.page < 1) {
+    problems.push('`page` is missing or is not a positive integer');
+  }
+  if (!Number.isInteger(result.pageSize) || result.pageSize !== requestedPageSize) {
+    problems.push(`\`pageSize\` is ${result.pageSize} but ${requestedPageSize} was requested`);
+  }
+  if (!Number.isInteger(result.totalPages) || result.totalPages < 1) {
+    problems.push('`totalPages` is missing or is not a positive integer');
+  }
+  if (!Array.isArray(result.events)) {
+    problems.push('`events` is not an array');
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Events API returned an incomplete pagination envelope (${problems.join('; ')}). ` +
+        'The API answering /api predates the Events page pagination contract. ' +
+        'Start the current backend (npm run server) or point the frontend at it with DIAKOSYS_API_URL.',
+    );
+  }
+
+  // A page can never carry more rows than the page size it was asked for; the
+  // last page may carry fewer.
+  if (result.events.length > requestedPageSize) {
+    throw new Error(
+      `Events API returned ${result.events.length} rows for a page size of ${requestedPageSize}. ` +
+        `The ${requestedPageSize}-row page was replaced by an unpaginated result set.`,
+    );
+  }
+
+  // An empty result set still has exactly one (empty) page, matching the
+  // backend's `Math.max(1, ceil(total / pageSize))`.
+  const expectedPages = Math.max(1, Math.ceil(result.total / requestedPageSize));
+  if (result.totalPages !== expectedPages) {
+    throw new Error(
+      `Events API reported ${result.totalPages} pages for ${result.total} matching records ` +
+        `at page size ${requestedPageSize} (expected ${expectedPages}).`,
+    );
+  }
+
+  return result;
 }
