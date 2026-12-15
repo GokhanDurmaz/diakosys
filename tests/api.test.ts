@@ -7,20 +7,46 @@ import {describe, it, before, after} from "node:test";
 import { fileURLToPath } from "url";
 import path from "node:path";
 import fs from "node:fs";
+import type { FastifyInstance } from "fastify";
 import { createApiServer } from "../src/server/api.ts";
 import type { TaskState } from "../src/types.ts";
-
-interface HealthResponse {
-  status: "ok";
-  timestamp: number;
-  database: boolean;
-  migrationsApplied: number;
-}
+import {
+  arrayField,
+  asJsonArray,
+  asJsonObject,
+  booleanField,
+  nullableNumberField,
+  numberField,
+  objectField,
+  optionalStringField,
+  readJsonArray,
+  readJsonObject,
+  stringField,
+  type JsonObject,
+} from "./helpers.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/** Narrow the paginated `/api/tasks` body into the fields the tests assert. */
+function readTaskList(body: Record<string, unknown>) {
+  return {
+    items: asJsonArray(body.items, "task list items"),
+    total: numberField(body, "total", "task list"),
+    limit: numberField(body, "limit", "task list"),
+    offset: numberField(body, "offset", "task list"),
+  };
+}
+
+/** Narrow a single task object returned by the task endpoints. */
+function readTask(body: JsonObject, context = "task"): { id: string; state: string } {
+  return {
+    id: stringField(body, "id", context),
+    state: stringField(body, "state", context),
+  };
+}
+
 void describe("Diakosys API Server", () => {
-  let server: ReturnType<typeof createApiServer>;
+  let server: FastifyInstance;
   let baseUrl: string;
   let dbPath: string | undefined;
 
@@ -40,18 +66,18 @@ void describe("Diakosys API Server", () => {
     process.env.DIAKOSYS_ORCHESTRATOR_DB = dbPath;
 
     console.log(`[TEST] Starting API server with DB: ${dbPath}`);
-    const srv = await createApiServer("127.0.0.1", 0) as unknown as ReturnType<typeof createApiServer>;
-    server = srv;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const addr = (server as any).server.address();
-    baseUrl = `http://127.0.0.1:${(addr).port}`;
+    server = await createApiServer("127.0.0.1", 0);
+    const address = server.server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("test API server did not report a listening port");
+    }
+    baseUrl = `http://127.0.0.1:${address.port}`;
 
     console.log(`Test server running at ${baseUrl}`);
   });
 
   after(async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (server as any).close();
+    await server.close();
     console.log("Test server stopped");
 
     // Clean up test database
@@ -69,11 +95,11 @@ void describe("Diakosys API Server", () => {
       const response = await fetch(`${baseUrl}/api/health`);
       assert.strictEqual(response.status, 200);
 
-      const data = (await response.json()) as HealthResponse;
+      const data = await readJsonObject(response, "GET /api/health");
       assert.strictEqual(data.status, "ok");
       assert.ok(typeof data.timestamp === "number");
       assert.strictEqual(typeof data.database, "boolean");
-      assert.ok(data.migrationsApplied >= 0);
+      assert.ok(numberField(data, "migrationsApplied", "health response") >= 0);
     });
   });
 
@@ -83,7 +109,7 @@ void describe("Diakosys API Server", () => {
         const response = await fetch(`${baseUrl}/api/tasks`);
         assert.strictEqual(response.status, 200);
 
-        const data = (await response.json()) as { items: any[]; total: number; limit: number; offset: number };
+        const data = readTaskList(await readJsonObject(response, "GET /api/tasks"));
         assert.deepStrictEqual(data, {
           items: [],
           total: 0,
@@ -99,7 +125,7 @@ void describe("Diakosys API Server", () => {
         const response = await fetch(`${baseUrl}/api/tasks?state=DISCOVERED`);
         assert.strictEqual(response.status, 200);
 
-        const data = (await response.json()) as { items: any[]; total: number };
+        const data = readTaskList(await readJsonObject(response, "GET /api/tasks?state=DISCOVERED"));
         // Task is created with DISCOVERED status
         assert.ok(data.total >= 1);
         assert.strictEqual(data.items.length, 1);
@@ -114,7 +140,7 @@ void describe("Diakosys API Server", () => {
         const response = await fetch(`${baseUrl}/api/tasks?limit=2&offset=1`);
         assert.strictEqual(response.status, 200);
 
-        const data = (await response.json()) as { items: any[]; total: number; limit: number; offset: number };
+        const data = readTaskList(await readJsonObject(response, "GET /api/tasks?limit=2&offset=1"));
         assert.strictEqual(data.limit, 2);
         assert.strictEqual(data.offset, 1);
         assert.ok(data.total >= 5);
@@ -127,17 +153,17 @@ void describe("Diakosys API Server", () => {
 
         const response = await fetch(`${baseUrl}/api/tasks?q=NEEDLE`);
         assert.strictEqual(response.status, 200);
-        const data = (await response.json()) as { items: any[]; total: number };
+        const data = readTaskList(await readJsonObject(response, "GET /api/tasks?q=NEEDLE"));
         assert.strictEqual(data.total, 1);
-        assert.strictEqual(data.items[0].title, "Searchable needle task");
+        assert.strictEqual(stringField(asJsonObject(data.items[0], "search result"), "title", "search result"), "Searchable needle task");
 
         // Description search works too and the state filter still applies.
         const byDescription = await fetch(`${baseUrl}/api/tasks?q=haystack&state=DISCOVERED`);
-        const descriptionData = (await byDescription.json()) as { items: any[]; total: number };
+        const descriptionData = readTaskList(await readJsonObject(byDescription, "GET /api/tasks?q=haystack&state=DISCOVERED"));
         assert.strictEqual(descriptionData.total, 1);
 
         const noMatch = await fetch(`${baseUrl}/api/tasks?q=zzzz-not-a-task`);
-        const noMatchData = (await noMatch.json()) as { items: any[]; total: number };
+        const noMatchData = readTaskList(await readJsonObject(noMatch, "GET /api/tasks?q=zzzz-not-a-task"));
         assert.strictEqual(noMatchData.total, 0);
         assert.deepStrictEqual(noMatchData.items, []);
       });
@@ -146,19 +172,31 @@ void describe("Diakosys API Server", () => {
         await createTestTask({ title: "Contract exact match alpha", description: "exact alpha notes" });
         await createTestTask({ title: "Contract partial omega", description: "nothing here" });
 
-        const exact = (await (await fetch(`${baseUrl}/api/tasks?q=Contract%20exact%20match%20alpha`)).json()) as { items: any[]; total: number };
+        const exact = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=Contract%20exact%20match%20alpha`),
+          "GET /api/tasks?q=Contract exact match alpha",
+        ));
         assert.strictEqual(exact.total, 1);
-        assert.strictEqual(exact.items[0].title, "Contract exact match alpha");
+        assert.strictEqual(stringField(asJsonObject(exact.items[0], "exact search result"), "title"), "Contract exact match alpha");
 
-        const partial = (await (await fetch(`${baseUrl}/api/tasks?q=omega`)).json()) as { total: number };
+        const partial = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=omega`),
+          "GET /api/tasks?q=omega",
+        ));
         assert.strictEqual(partial.total, 1);
 
-        const upperCase = (await (await fetch(`${baseUrl}/api/tasks?q=OMEGA`)).json()) as { total: number };
+        const upperCase = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=OMEGA`),
+          "GET /api/tasks?q=OMEGA",
+        ));
         assert.strictEqual(upperCase.total, 1);
 
         // "gamma" lives in the title and "notes" in the description of different
         // tasks, so the query has no matching record and must not return one.
-        const splitFields = (await (await fetch(`${baseUrl}/api/tasks?q=partial%20notes`)).json()) as { items: any[]; total: number };
+        const splitFields = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=partial%20notes`),
+          "GET /api/tasks?q=partial notes",
+        ));
         assert.strictEqual(splitFields.total, 0);
         assert.deepStrictEqual(splitFields.items, []);
       });
@@ -166,16 +204,22 @@ void describe("Diakosys API Server", () => {
       void it("returns no records for an empty or whitespace-only query", async () => {
         const empty = await fetch(`${baseUrl}/api/tasks?q=`);
         assert.strictEqual(empty.status, 200);
-        const emptyData = (await empty.json()) as { items: any[]; total: number };
+        const emptyData = readTaskList(await readJsonObject(empty, "GET /api/tasks?q="));
         assert.strictEqual(emptyData.total, 0);
         assert.deepStrictEqual(emptyData.items, []);
 
-        const whitespace = (await (await fetch(`${baseUrl}/api/tasks?q=%20%20%20`)).json()) as { items: any[]; total: number };
+        const whitespace = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=%20%20%20`),
+          "GET /api/tasks?q=   ",
+        ));
         assert.strictEqual(whitespace.total, 0);
         assert.deepStrictEqual(whitespace.items, []);
 
         // The plain listing without `q` is not a search and still lists tasks.
-        const listing = (await (await fetch(`${baseUrl}/api/tasks?limit=1`)).json()) as { items: any[]; total: number };
+        const listing = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?limit=1`),
+          "GET /api/tasks?limit=1",
+        ));
         assert.ok(listing.total >= 1);
         assert.strictEqual(listing.items.length, 1);
       });
@@ -183,9 +227,12 @@ void describe("Diakosys API Server", () => {
       void it("normalises repeated whitespace in the query", async () => {
         await createTestTask({ title: "Whitespace probe task", description: "collapsed spaces" });
 
-        const data = (await (await fetch(`${baseUrl}/api/tasks?q=Whitespace   probe    task`)).json()) as { items: any[]; total: number };
+        const data = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=Whitespace   probe    task`),
+          "GET /api/tasks?q=Whitespace probe task",
+        ));
         assert.strictEqual(data.total, 1);
-        assert.strictEqual(data.items[0].title, "Whitespace probe task");
+        assert.strictEqual(stringField(asJsonObject(data.items[0], "search result"), "title"), "Whitespace probe task");
       });
 
       void it("never returns records that do not contain every query word", async () => {
@@ -194,14 +241,15 @@ void describe("Diakosys API Server", () => {
         await createTestTask({ title: "Totally different task", description: "unrelated alpha here" });
 
         const response = await fetch(`${baseUrl}/api/tasks?q=regression%20probe%20alpha`);
-        const data = (await response.json()) as { items: any[]; total: number };
+        const data = readTaskList(await readJsonObject(response, "GET /api/tasks?q=regression probe alpha"));
 
         assert.strictEqual(data.total, 1);
-        for (const item of data.items) {
-          const haystack = `${item.title} ${item.description}`.toLowerCase();
-          assert.ok(haystack.includes("regression"), `unrelated record returned: ${item.title}`);
-          assert.ok(haystack.includes("probe"), `unrelated record returned: ${item.title}`);
-          assert.ok(haystack.includes("alpha"), `unrelated record returned: ${item.title}`);
+        for (const record of data.items) {
+          const item = asJsonObject(record, "search result");
+          const haystack = `${stringField(item, "title", "search result")} ${stringField(item, "description", "search result")}`.toLowerCase();
+          assert.ok(haystack.includes("regression"), `unrelated record returned: ${stringField(item, "title", "search result")}`);
+          assert.ok(haystack.includes("probe"), `unrelated record returned: ${stringField(item, "title", "search result")}`);
+          assert.ok(haystack.includes("alpha"), `unrelated record returned: ${stringField(item, "title", "search result")}`);
         }
       });
 
@@ -210,44 +258,60 @@ void describe("Diakosys API Server", () => {
           await createTestTask({ title: `Bulk search item ${i}`, description: "identical words" });
         }
 
-        const firstPage = (await (await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10`)).json()) as { items: any[]; total: number };
+        const firstPage = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10`),
+          "GET /api/tasks?q=Bulk search&limit=10",
+        ));
         assert.strictEqual(firstPage.total, 12);
         assert.strictEqual(firstPage.items.length, 10);
 
-        const secondPage = (await (await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10&offset=10`)).json()) as { items: any[]; total: number };
+        const secondPage = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=Bulk%20search&limit=10&offset=10`),
+          "GET /api/tasks?q=Bulk search&limit=10&offset=10",
+        ));
         assert.strictEqual(secondPage.total, 12);
         assert.strictEqual(secondPage.items.length, 2);
 
-        const firstIds = new Set(firstPage.items.map((task) => task.id));
-        for (const task of secondPage.items) {
-          assert.ok(!firstIds.has(task.id), "pagination returned a record twice");
-          assert.ok(task.title.toLowerCase().includes("bulk") && task.title.toLowerCase().includes("search"));
+        const firstIds = new Set(firstPage.items.map((task) => stringField(asJsonObject(task, "search result"), "id")));
+        for (const record of secondPage.items) {
+          const task = asJsonObject(record, "search result");
+          const title = stringField(task, "title", "search result");
+          assert.ok(!firstIds.has(stringField(task, "id", "search result")), "pagination returned a record twice");
+          assert.ok(title.toLowerCase().includes("bulk") && title.toLowerCase().includes("search"));
         }
       });
 
       void it("treats LIKE wildcards in the query literally", async () => {
         await createTestTask({ title: "Literal percent 50% task", description: "wildcard probe" });
 
-        const percent = (await (await fetch(`${baseUrl}/api/tasks?q=%25`)).json()) as { items: any[] };
+        const percent = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=%25`),
+          "GET /api/tasks?q=%",
+        ));
         assert.ok(percent.items.length > 0);
-        for (const item of percent.items) {
-          assert.ok(`${item.title}${item.description}`.includes("%"), `wildcard matched an unrelated record: ${item.title}`);
+        for (const record of percent.items) {
+          const item = asJsonObject(record, "search result");
+          const haystack = `${stringField(item, "title", "search result")}${stringField(item, "description", "search result")}`;
+          assert.ok(haystack.includes("%"), `wildcard matched an unrelated record: ${stringField(item, "title", "search result")}`);
         }
 
-        const underscore = (await (await fetch(`${baseUrl}/api/tasks?q=a_b`)).json()) as { total: number };
+        const underscore = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?q=a_b`),
+          "GET /api/tasks?q=a_b",
+        ));
         assert.strictEqual(underscore.total, 0);
       });
 
       void it("rejects invalid pagination values", async () => {
         const badLimit = await fetch(`${baseUrl}/api/tasks?limit=abc`);
         assert.strictEqual(badLimit.status, 400);
-        const badLimitBody = (await badLimit.json()) as { message: string };
-        assert.ok(badLimitBody.message.includes("limit"));
+        const badLimitBody = await readJsonObject(badLimit, "GET /api/tasks?limit=abc error");
+        assert.ok(stringField(badLimitBody, "message", "limit error body").includes("limit"));
 
         const negativeOffset = await fetch(`${baseUrl}/api/tasks?offset=-1`);
         assert.strictEqual(negativeOffset.status, 400);
-        const negativeOffsetBody = (await negativeOffset.json()) as { message: string };
-        assert.ok(negativeOffsetBody.message.includes("offset"));
+        const negativeOffsetBody = await readJsonObject(negativeOffset, "GET /api/tasks?offset=-1 error");
+        assert.ok(stringField(negativeOffsetBody, "message", "offset error body").includes("offset"));
       });
     });
 
@@ -264,13 +328,13 @@ void describe("Diakosys API Server", () => {
         });
 
         assert.strictEqual(response.status, 201);
-        const data = (await response.json()) as any;
+        const data = await readJsonObject(response, "POST /api/tasks");
 
-        assert.ok(data.id.startsWith("task_"));
-        assert.strictEqual(data.title, "New test task");
-        assert.strictEqual(data.description, "A test task for the API");
-        assert.strictEqual(data.priority, 5);
-        assert.strictEqual(data.status, "DISCOVERED");
+        assert.ok(stringField(data, "id", "created task").startsWith("task_"));
+        assert.strictEqual(stringField(data, "title", "created task"), "New test task");
+        assert.strictEqual(stringField(data, "description", "created task"), "A test task for the API");
+        assert.strictEqual(numberField(data, "priority", "created task"), 5);
+        assert.strictEqual(stringField(data, "status", "created task"), "DISCOVERED");
       });
 
       void it("should reject missing title", async () => {
@@ -281,9 +345,9 @@ void describe("Diakosys API Server", () => {
         });
 
         assert.strictEqual(response.status, 400);
-        const data = (await response.json()) as { statusCode: number; error: string };
-        assert.strictEqual(data.statusCode, 400);
-        assert.strictEqual(data.error, "Bad Request");
+        const data = await readJsonObject(response, "POST /api/tasks error");
+        assert.strictEqual(numberField(data, "statusCode", "error body"), 400);
+        assert.strictEqual(stringField(data, "error", "error body"), "Bad Request");
       });
 
       void it("should reject empty title", async () => {
@@ -294,9 +358,9 @@ void describe("Diakosys API Server", () => {
         });
 
         assert.strictEqual(response.status, 400);
-        const data = (await response.json()) as { statusCode: number; error: string };
-        assert.strictEqual(data.statusCode, 400);
-        assert.strictEqual(data.error, "Bad Request");
+        const data = await readJsonObject(response, "POST /api/tasks error");
+        assert.strictEqual(numberField(data, "statusCode", "error body"), 400);
+        assert.strictEqual(stringField(data, "error", "error body"), "Bad Request");
       });
     });
 
@@ -309,14 +373,13 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ title: "Task for ID test" }),
         });
         assert.strictEqual(taskRes.status, 201);
-        const taskData = (await taskRes.json()) as any;
-        const currentTaskId = taskData.id;
+        const currentTaskId = stringField(await readJsonObject(taskRes, "POST /api/tasks"), "id", "created task");
 
         const response = await fetch(`${baseUrl}/api/tasks/${currentTaskId}`);
         assert.strictEqual(response.status, 200);
 
-        const data = (await response.json()) as any;
-        assert.strictEqual(data.id, currentTaskId);
+        const data = await readJsonObject(response, "GET /api/tasks/:id");
+        assert.strictEqual(stringField(data, "id", "task detail"), currentTaskId);
         assert.ok(Array.isArray(data.events));
       });
 
@@ -324,9 +387,9 @@ void describe("Diakosys API Server", () => {
         const response = await fetch(`${baseUrl}/api/tasks/non-existent-id`);
         assert.strictEqual(response.status, 404);
 
-        const data = (await response.json()) as { statusCode: number; error: string };
-        assert.strictEqual(data.statusCode, 404);
-        assert.strictEqual(data.error, "Not Found");
+        const data = await readJsonObject(response, "GET /api/tasks/:id error");
+        assert.strictEqual(numberField(data, "statusCode", "error body"), 404);
+        assert.strictEqual(stringField(data, "error", "error body"), "Not Found");
       });
     });
 
@@ -339,8 +402,7 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ title: "Original title" }),
         });
         assert.strictEqual(taskRes.status, 201);
-        const taskData = (await taskRes.json()) as any;
-        const currentTaskId = taskData.id;
+        const currentTaskId = stringField(await readJsonObject(taskRes, "POST /api/tasks"), "id", "created task");
 
         const response = await fetch(`${baseUrl}/api/tasks/${currentTaskId}`, {
           method: "PATCH",
@@ -349,8 +411,8 @@ void describe("Diakosys API Server", () => {
         });
 
         assert.strictEqual(response.status, 200);
-        const updatedData = (await response.json()) as any;
-        assert.strictEqual(updatedData.title, "Updated title");
+        const updatedData = await readJsonObject(response, "PATCH /api/tasks/:id");
+        assert.strictEqual(stringField(updatedData, "title", "updated task"), "Updated title");
       });
 
       void it("should reject updates to leased tasks", () => {
@@ -362,9 +424,9 @@ void describe("Diakosys API Server", () => {
 
     void describe("POST /api/tasks/:id/complete", () => {
       /** Move a freshly created DISCOVERED task into a completable state. */
-      async function taskInPipeline(title: string, state: TaskState): Promise<any> {
+      async function taskInPipeline(title: string, state: TaskState): Promise<{ id: string; state: string }> {
         const created = await createTestTask({ title });
-        let current: any = created;
+        let current = readTask(created);
         const path: TaskState[] = ["BACKLOG", "READY", "IN_PROGRESS", "REVIEW", "VERIFYING"];
         for (const next of path) {
           if (current.state === state || current.state === "DONE") break;
@@ -374,7 +436,7 @@ void describe("Diakosys API Server", () => {
             body: JSON.stringify({ state: next }),
           });
           assert.strictEqual(res.status, 200);
-          current = (await res.json()) as any;
+          current = readTask(await readJsonObject(res, "PATCH /api/tasks/:id"));
         }
         assert.strictEqual(current.state, state);
         return current;
@@ -389,8 +451,8 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ note: "   \n  " }),
         });
         assert.strictEqual(whitespace.status, 400);
-        const body = (await whitespace.json()) as any;
-        assert.ok(String(body.message).toLowerCase().includes("note"));
+        const body = await readJsonObject(whitespace, "POST /api/tasks/:id/complete error");
+        assert.ok(stringField(body, "message", "completion error body").toLowerCase().includes("note"));
 
         const missing = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
           method: "POST",
@@ -401,8 +463,8 @@ void describe("Diakosys API Server", () => {
 
         // The rejected attempts must not change the task.
         const detail = await fetch(`${baseUrl}/api/tasks/${task.id}`);
-        const detailData = (await detail.json()) as any;
-        assert.strictEqual(detailData.state, "IN_PROGRESS");
+        const detailData = await readJsonObject(detail, "GET /api/tasks/:id");
+        assert.strictEqual(stringField(detailData, "state", "task detail"), "IN_PROGRESS");
       });
 
       void it("persists the result note and moves the task out of the active states", async () => {
@@ -414,32 +476,52 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ note:  "  Tests pass, PR merged  " }),
         });
         assert.strictEqual(response.status, 200);
-        const completed = (await response.json()) as any;
-        assert.strictEqual(completed.state, "DONE");
-        assert.strictEqual(completed.completionNote, "Tests pass, PR merged");
+        const completed = await readJsonObject(response, "POST /api/tasks/:id/complete");
+        assert.strictEqual(stringField(completed, "state", "completed task"), "DONE");
+        assert.strictEqual(stringField(completed, "completionNote", "completed task"), "Tests pass, PR merged");
 
-        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
-        assert.strictEqual(detail.executionMetadata.completionNote, "Tests pass, PR merged");
+        const detail = await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks/${task.id}`),
+          "GET /api/tasks/:id",
+        );
+        const metadata = objectField(detail, "executionMetadata", "task detail");
+        assert.strictEqual(stringField(metadata, "completionNote", "task execution metadata"), "Tests pass, PR merged");
 
-        const transitionEvents = detail.events.filter((event: any) => event.eventType === "transition");
+        const transitionEvents = arrayField(detail, "events", "task detail")
+          .map((event) => asJsonObject(event, "task event"))
+          .filter((event) => event.eventType === "transition");
         assert.ok(transitionEvents.length > 0);
-        assert.strictEqual(transitionEvents[transitionEvents.length - 1].toState, "DONE");
-        assert.strictEqual(transitionEvents[transitionEvents.length - 1].detail, "Tests pass, PR merged");
+        const lastTransition = transitionEvents[transitionEvents.length - 1];
+        assert.ok(lastTransition, "the last transition event is present");
+        assert.strictEqual(stringField(lastTransition, "toState", "transition event"), "DONE");
+        assert.strictEqual(stringField(lastTransition, "detail", "transition event"), "Tests pass, PR merged");
 
         // The task is no longer counted in any active state.
-        const active = (await (await fetch(`${baseUrl}/api/tasks?state=IN_PROGRESS`)).json()) as any;
-        assert.ok(!active.items.some((item: any) => item.id === task.id));
+        const active = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?state=IN_PROGRESS`),
+          "GET /api/tasks?state=IN_PROGRESS",
+        ));
+        assert.ok(!active.items.some((item) => asJsonObject(item, "active task").id === task.id));
 
         // Completed history can be found by search and reports the note.
-        const history = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&q=evidence`)).json()) as any;
+        const history = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?state=DONE&q=evidence`),
+          "GET /api/tasks?state=DONE&q=evidence",
+        ));
         assert.strictEqual(history.total, 1);
-        assert.strictEqual(history.items[0].completionNote, "Tests pass, PR merged");
+        assert.strictEqual(
+          stringField(asJsonObject(history.items[0], "history result"), "completionNote"),
+          "Tests pass, PR merged",
+        );
 
         // One task, one count: the authoritative total is not inflated.
-        const totals = (await (await fetch(`${baseUrl}/api/analytics/tasks`)).json()) as any;
-        const snapshot = totals.totals.currentStatusSnapshot as Record<string, number>;
-        const snapshotSum = Object.values(snapshot).reduce((sum, count) => sum + count, 0);
-        assert.strictEqual(snapshotSum, totals.totals.allTasks);
+        const totals = await readJsonObject(
+          await fetch(`${baseUrl}/api/analytics/tasks`),
+          "GET /api/analytics/tasks",
+        );
+        const snapshot = objectField(objectField(totals, "totals", "analytics totals"), "currentStatusSnapshot", "analytics totals");
+        const snapshotSum = Object.values(snapshot).reduce((sum: number, count) => sum + Number(count), 0);
+        assert.strictEqual(snapshotSum, numberField(objectField(totals, "totals", "analytics totals"), "allTasks", "analytics totals"));
         assert.strictEqual(snapshot.DONE ?? 0, 1);
       });
 
@@ -460,26 +542,39 @@ void describe("Diakosys API Server", () => {
         });
         assert.strictEqual(second.status, 409);
 
-        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
-        assert.strictEqual(detail.executionMetadata.completionNote, "closed on the first attempt");
+        const detail = await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks/${task.id}`),
+          "GET /api/tasks/:id",
+        );
+        assert.strictEqual(
+          stringField(objectField(detail, "executionMetadata", "task detail"), "completionNote", "task execution metadata"),
+          "closed on the first attempt",
+        );
       });
 
       void it("refuses to complete a task that never entered the pipeline", async () => {
-        const task = await createTestTask({ title: "Never started" });
+        const created = await createTestTask({ title: "Never started" });
+        const taskId = stringField(created, "id", "created task");
 
-        const response = await fetch(`${baseUrl}/api/tasks/${task.id}/complete`, {
+        const response = await fetch(`${baseUrl}/api/tasks/${taskId}/complete`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ note: "done without starting" }),
         });
         assert.strictEqual(response.status, 409);
 
-        const detail = (await (await fetch(`${baseUrl}/api/tasks/${task.id}`)).json()) as any;
-        assert.strictEqual(detail.state, "DISCOVERED");
+        const detail = await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks/${taskId}`),
+          "GET /api/tasks/:id",
+        );
+        assert.strictEqual(stringField(detail, "state", "task detail"), "DISCOVERED");
       });
 
       void it("paginates the completed history", async () => {
-        const before = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=1`)).json()) as any;
+        const before = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?state=DONE&limit=1`),
+          "GET /api/tasks?state=DONE&limit=1",
+        ));
         const expectedTotal = before.total + 3;
 
         for (let index = 0; index < 3; index += 1) {
@@ -492,14 +587,20 @@ void describe("Diakosys API Server", () => {
           assert.strictEqual(response.status, 200);
         }
 
-        const page = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=0`)).json()) as any;
+        const page = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=0`),
+          "GET /api/tasks?state=DONE&limit=2&offset=0",
+        ));
         assert.strictEqual(page.total, expectedTotal);
         assert.strictEqual(page.items.length, 2);
 
-        const overflow = (await (await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=2`)).json()) as any;
+        const overflow = readTaskList(await readJsonObject(
+          await fetch(`${baseUrl}/api/tasks?state=DONE&limit=2&offset=2`),
+          "GET /api/tasks?state=DONE&limit=2&offset=2",
+        ));
         assert.strictEqual(overflow.total, expectedTotal);
         assert.strictEqual(overflow.items.length, 2);
-        assert.ok(overflow.items.every((item: any) => typeof item.completionNote === "string"));
+        assert.ok(overflow.items.every((item) => typeof asJsonObject(item, "history record").completionNote === "string"));
       });
     });
 
@@ -512,8 +613,7 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ title: "Deletable task" }),
         });
         assert.strictEqual(createRes.status, 201);
-        const createdTask = (await createRes.json()) as any;
-        const taskIdToDelete = createdTask.id;
+        const taskIdToDelete = stringField(await readJsonObject(createRes, "POST /api/tasks"), "id", "created task");
 
         // Verify the task exists before deleting
         const verifyRes = await fetch(`${baseUrl}/api/tasks/${taskIdToDelete}`);
@@ -534,8 +634,7 @@ void describe("Diakosys API Server", () => {
           body: JSON.stringify({ title: "Deletable task" }),
         });
         assert.strictEqual(createRes.status, 201);
-        const createdTask = (await createRes.json()) as any;
-        const taskIdToDelete = createdTask.id;
+        const taskIdToDelete = stringField(await readJsonObject(createRes, "POST /api/tasks"), "id", "created task");
 
         // Delete the task
         const deleteRes = await fetch(`${baseUrl}/api/tasks/${taskIdToDelete}`, {
@@ -555,29 +654,29 @@ void describe("Diakosys API Server", () => {
       const response = await fetch(`${baseUrl}/api/executions`);
       assert.strictEqual(response.status, 200);
 
-      const data = (await response.json()) as any[];
+      const data = await readJsonArray(response, "GET /api/executions");
       assert.ok(Array.isArray(data));
     });
 
     void it("GET /api/executions/:id should return 404 for non-existent run", async () => {
       // First check if there are any runs
       const listRes = await fetch(`${baseUrl}/api/executions`);
-      const listData = (await listRes.json()) as any[];
+      const listData = await readJsonArray(listRes, "GET /api/executions");
 
-      if (Array.isArray(listData) && listData.length > 0) {
+      if (listData.length > 0) {
         // Use an existing run ID but with wrong ID format
         const response = await fetch(`${baseUrl}/api/executions/invalid-format-id`);
         assert.strictEqual(response.status, 404);
 
-        const data = (await response.json()) as { statusCode: number; error: string };
-        assert.strictEqual(data.statusCode, 404);
-        assert.strictEqual(data.error, "Not Found");
+        const data = await readJsonObject(response, "GET /api/executions/:id error");
+        assert.strictEqual(numberField(data, "statusCode", "error body"), 404);
+        assert.strictEqual(stringField(data, "error", "error body"), "Not Found");
       } else {
         // No runs exist - test that we get a proper error message
         const response = await fetch(`${baseUrl}/api/executions/non-existent-id`);
         // Could be 404 (not found) or 500 (database error if runs store not initialized)
         // Either way, verify we get a consistent error response
-        const data = (await response.json()) as { statusCode: number; error: string; message: string };
+        const data = await readJsonObject(response, "GET /api/executions/:id error");
         assert.ok(typeof data.statusCode === "number");
         assert.ok(["404", "500"].includes(String(data.statusCode)));
         assert.ok(typeof data.error === "string");
@@ -587,17 +686,34 @@ void describe("Diakosys API Server", () => {
   });
 
   void describe("Notification read state", () => {
-    async function createNotificationEvent(title: string): Promise<string> {
-      const task = await createTestTask({ title });
-      return task.id as string;
+    interface NotificationItem {
+      id: string;
+      eventType: string;
+      readAt: number | null;
+      unread: boolean;
     }
 
-    async function readNotifications(query = "") {
+    async function createNotificationEvent(title: string): Promise<string> {
+      const task = await createTestTask({ title });
+      return stringField(task, "id", "created task");
+    }
+
+    async function readNotifications(query = ""): Promise<{ items: NotificationItem[]; total: number; unread: number }> {
       const response = await fetch(`${baseUrl}/api/notifications${query}`);
-      return (await response.json()) as {
-        items: { id: string; eventType: string; readAt: number | null; unread: boolean }[];
-        total: number;
-        unread: number;
+      const body = await readJsonObject(response, "GET /api/notifications");
+      const items = arrayField(body, "items", "notification list").map((item) => {
+        const record = asJsonObject(item, "notification");
+        return {
+          id: stringField(record, "id", "notification"),
+          eventType: stringField(record, "eventType", "notification"),
+          readAt: nullableNumberField(record, "readAt", "notification"),
+          unread: booleanField(record, "unread", "notification"),
+        };
+      });
+      return {
+        items,
+        total: numberField(body, "total", "notification list"),
+        unread: numberField(body, "unread", "notification list"),
       };
     }
 
@@ -622,10 +738,10 @@ void describe("Diakosys API Server", () => {
       });
       assert.strictEqual(response.status, 200);
 
-      const result = (await response.json()) as { marked: number; readAt: number; unread: number };
-      assert.ok(result.marked >= 1);
+      const result = await readJsonObject(response, "POST /api/notifications/mark-read");
+      assert.ok(numberField(result, "marked", "mark-read result") >= 1);
       assert.ok(typeof result.readAt === "number");
-      assert.strictEqual(result.unread, 0);
+      assert.strictEqual(numberField(result, "unread", "mark-read result"), 0);
 
       const list = await readNotifications();
       assert.strictEqual(list.unread, 0);
@@ -653,9 +769,9 @@ void describe("Diakosys API Server", () => {
         body: JSON.stringify({}),
       });
       assert.strictEqual(first.status, 200);
-      const firstBody = (await first.json()) as { marked: number; unread: number };
-      assert.strictEqual(firstBody.marked, 0);
-      assert.strictEqual(firstBody.unread, 0);
+      const firstBody = await readJsonObject(first, "POST /api/notifications/mark-read");
+      assert.strictEqual(numberField(firstBody, "marked", "mark-read result"), 0);
+      assert.strictEqual(numberField(firstBody, "unread", "mark-read result"), 0);
     });
 
     void it("keeps a notification published after the mark-read transaction unread", async () => {
@@ -664,7 +780,7 @@ void describe("Diakosys API Server", () => {
       const list = await readNotifications();
       assert.strictEqual(list.unread, 1);
 
-      const newest = list.items[0] as { readAt: number | null; unread: boolean } | undefined;
+      const newest = list.items[0];
       assert.ok(newest, "the notification list contains the newly published event");
       assert.ok(newest.readAt === null);
       assert.strictEqual(newest.unread, true);
@@ -736,8 +852,8 @@ void describe("Diakosys API Server", () => {
       for (const testCase of cases) {
         const response = await fetch(`${baseUrl}/api/notifications${testCase.query}`);
         assert.strictEqual(response.status, 400);
-        const body = (await response.json()) as { message: string };
-        assert.strictEqual(body.message, testCase.message);
+        const body = await readJsonObject(response, "GET /api/notifications error");
+        assert.strictEqual(stringField(body, "message", "notification error body"), testCase.message);
       }
 
       const invalidBody = await fetch(`${baseUrl}/api/notifications/mark-read`, {
@@ -746,8 +862,8 @@ void describe("Diakosys API Server", () => {
         body: JSON.stringify({ readAt: "yesterday" }),
       });
       assert.strictEqual(invalidBody.status, 400);
-      const invalidBodyJson = (await invalidBody.json()) as { message?: string };
-      assert.ok(String(invalidBodyJson.message ?? "").includes("readAt"));
+      const invalidBodyJson = await readJsonObject(invalidBody, "POST /api/notifications/mark-read error");
+      assert.ok((optionalStringField(invalidBodyJson, "message", "mark-read error body") ?? "").includes("readAt"));
 
       const nonObjectBody = await fetch(`${baseUrl}/api/notifications/mark-read`, {
         method: "POST",
@@ -792,7 +908,7 @@ void describe("Diakosys API Server", () => {
       const response = await fetch(`${baseUrl}/api/tasks/invalid-id`);
       assert.strictEqual(response.status, 404);
 
-      const data = (await response.json()) as { statusCode: number; error: string; message: string };
+      const data = await readJsonObject(response, "GET /api/tasks/:id error");
       assert.strictEqual(typeof data.statusCode, "number");
       assert.ok(typeof data.error === "string");
       assert.ok(typeof data.message === "string");
@@ -806,36 +922,32 @@ void describe("Diakosys API Server", () => {
   });
 
   void describe("OpenAPI documentation", () => {
-    interface OpenAPISpec {
-      info: { title: string; version: string };
-      paths: Record<string, any>;
-    }
-
     void it("should serve OpenAPI spec at /api/docs", async () => {
       const response = await fetch(`${baseUrl}/api/docs`);
       assert.strictEqual(response.status, 200);
       assert.ok(response.headers.get("content-type")?.includes("application/json"));
 
-      const data = (await response.json()) as OpenAPISpec;
-      assert.strictEqual(data.info.title, "Diakosys API");
-      assert.strictEqual(data.info.version, "0.1.0");
+      const data = await readJsonObject(response, "GET /api/docs");
+      const info = objectField(data, "info", "OpenAPI spec");
+      assert.strictEqual(stringField(info, "title", "OpenAPI info"), "Diakosys API");
+      assert.strictEqual(stringField(info, "version", "OpenAPI info"), "0.1.0");
     });
 
     void it("should document all task endpoints", async () => {
       const response = await fetch(`${baseUrl}/api/docs`);
-      const data = (await response.json()) as OpenAPISpec;
+      const data = await readJsonObject(response, "GET /api/docs");
 
       // Check that paths are documented
-      assert.ok(data.paths !== undefined);
-      assert.ok(data.paths["/api/tasks"] !== undefined);
+      const paths = objectField(data, "paths", "OpenAPI spec");
+      assert.ok(paths["/api/tasks"] !== undefined);
     });
   });
 
-  function createTestTask(body: { title: string; description?: string; priority?: number }): Promise<any> {
+  function createTestTask(body: { title: string; description?: string; priority?: number }): Promise<JsonObject> {
     return fetch(`${baseUrl}/api/tasks`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then((res) => res.json());
+    }).then((res) => readJsonObject(res, "POST /api/tasks"));
   }
 });

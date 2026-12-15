@@ -5,6 +5,102 @@ import type { AgentDescriptor } from "../src/opencode.ts";
 import type { Proposal } from "../src/proposal.ts";
 
 /**
+ * `fetch(...).json()` is typed as `Promise<any>`, so a test that casts a
+ * response body reads every field as `any` and a shape change becomes a silent
+ * `undefined` comparison. The helpers below return `unknown` and narrow one
+ * field at a time: a response that no longer matches what the test asserts
+ * throws with the endpoint and field name instead of passing quietly.
+ */
+export type JsonObject = Record<string, unknown>;
+
+export function asJsonObject(value: unknown, context = "response"): JsonObject {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(
+      `${context}: expected a JSON object, received ${value === null ? "null" : typeof value}`,
+    );
+  }
+  // The guard above proves `value` is a non-array object; JSON objects are
+  // keyed by string, so this is the boundary between `unknown` and a record.
+  return value as JsonObject;
+}
+
+export function asJsonArray(value: unknown, context = "response"): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`${context}: expected a JSON array, received ${typeof value}`);
+  }
+  return value;
+}
+
+export async function readJsonObject(response: Response, context = "response"): Promise<JsonObject> {
+  return asJsonObject(await response.json(), context);
+}
+
+export async function readJsonArray(response: Response, context = "response"): Promise<unknown[]> {
+  return asJsonArray(await response.json(), context);
+}
+
+export function stringField(object: JsonObject, field: string, context = "response"): string {
+  const value = object[field];
+  if (typeof value !== "string") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected string`);
+  }
+  return value;
+}
+
+export function numberField(object: JsonObject, field: string, context = "response"): number {
+  const value = object[field];
+  if (typeof value !== "number") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected number`);
+  }
+  return value;
+}
+
+/** A field that the API may legitimately omit or send as null. */
+export function optionalNumberField(object: JsonObject, field: string, context = "response"): number | undefined {
+  const value = object[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected number or null`);
+  }
+  return value;
+}
+
+export function optionalStringField(object: JsonObject, field: string, context = "response"): string | undefined {
+  const value = object[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected string or null`);
+  }
+  return value;
+}
+
+/** A field the API may send as `null` (read state, optional links). */
+export function nullableNumberField(object: JsonObject, field: string, context = "response"): number | null {
+  const value = object[field];
+  if (value === null) return null;
+  if (typeof value !== "number") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected number or null`);
+  }
+  return value;
+}
+
+export function booleanField(object: JsonObject, field: string, context = "response"): boolean {
+  const value = object[field];
+  if (typeof value !== "boolean") {
+    throw new TypeError(`${context}: field "${field}" is ${typeof value}, expected boolean`);
+  }
+  return value;
+}
+
+export function objectField(object: JsonObject, field: string, context = "response"): JsonObject {
+  return asJsonObject(object[field], `${context}: field "${field}"`);
+}
+
+export function arrayField(object: JsonObject, field: string, context = "response"): unknown[] {
+  return asJsonArray(object[field], `${context}: field "${field}"`);
+}
+
+/**
  * Restore the listed environment variables to how they were before a test
  * overrode them. A variable that was originally absent is deleted rather than
  * assigned `undefined`, which Node would otherwise store as the literal string

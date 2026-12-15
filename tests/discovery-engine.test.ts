@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { arrayField, asJsonObject } from "./helpers.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -585,12 +586,13 @@ void test("DiscoveryRunStore.persist writes the run result to a manifest the cal
     assert.equal(result.persisted, true);
 
     const manifestPath = path.join(cacheDir, "discovery-runs", "runs.json");
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    assert.equal(typeof manifest, "object");
+    const parsedManifest: unknown = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    assert.equal(typeof parsedManifest, "object");
+    const manifest = asJsonObject(parsedManifest, "discovery manifest");
     assert.ok(manifest.areas !== undefined);
-    assert.ok(manifest.proposals !== undefined);
-    assert.equal(manifest.proposals.length, 1);
-    assert.equal(manifest.proposals[0]!.title, "Guard evaluator against NaN samples");
+    const proposals = arrayField(manifest, "proposals", "discovery manifest");
+    assert.equal(proposals.length, 1);
+    assert.equal(asJsonObject(proposals[0], "manifest proposal").title, "Guard evaluator against NaN samples");
   } finally {
     settings.close();
     await adapterForRun.close();

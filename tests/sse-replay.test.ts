@@ -12,7 +12,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { EventBus } from "../src/events.ts";
+import { EventBus, type SyntheticTestEvent } from "../src/events.ts";
 
 void describe("SSE Replay-to-Live Transition", () => {
   void it("should replay events when connecting with Last-Event-ID", async () => {
@@ -21,23 +21,23 @@ void describe("SSE Replay-to-Live Transition", () => {
 
     try {
       // Publish some initial events
-      const event1 = {
+      const event1: SyntheticTestEvent = {
         id: "evt_1",
         timestamp: Date.now(),
-        eventType: "test.event1" as any,
+        eventType: "test.event1",
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
-        schemaVersion: 1 as const,
+        schemaVersion: 1,
       };
-      const event2 = {
+      const event2: SyntheticTestEvent = {
         id: "evt_2",
         timestamp: Date.now(),
-        eventType: "test.event2" as any,
+        eventType: "test.event2",
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
-        schemaVersion: 1 as const,
+        schemaVersion: 1,
       };
       bus.publish(event1);
       bus.publish(event2);

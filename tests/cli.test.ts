@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { asJsonArray } from "./helpers.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -1599,7 +1600,7 @@ void test("discover persists the proposal as a DISCOVERED task plus a completed 
       const meta = task.executionMetadata;
       // the full proposal payload is preserved (JSON round-trip drops the
       // undefined risks/dependencies keys validateProposal sets)
-      assert.deepEqual(meta.proposal, JSON.parse(DISCOVERY_STUB_REPLY)[0]);
+      assert.deepEqual(meta.proposal, asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0]);
       const runMeta = meta.discoveryRun as { model?: unknown; at?: unknown; areas?: unknown };
       assert.equal(runMeta.model, "Qwen-Mimo/model");
       assert.equal(runMeta.areas, "auto");
@@ -1805,7 +1806,7 @@ void test("discover lists every rejected proposal on stdout and stores the rejec
 void test("discover keeps accepted proposals when the adapter also returns rejected ones (mixed case)", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(JSON.stringify([
-    JSON.parse(DISCOVERY_STUB_REPLY)[0],
+    asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0],
     rejectedProposal("mixed rejected", "does/not/exist/m.ts"),
   ]));
   try {
@@ -2001,7 +2002,7 @@ function auditorRejectedProposal(title: string, evidenceFile: string): unknown {
 void test("discover re-persists the audited manifest with only VALID proposals", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
-    JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
+    JSON.stringify([asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
   );
   try {
     const r = await runStubbed("discover", ["--area", "architecture"], dbPath, home, stub.url);
@@ -2026,7 +2027,7 @@ void test("discover re-persists the audited manifest with only VALID proposals",
 void test("discover records the auditor's rejections in the manifest's existing rejected array", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
-    JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
+    JSON.stringify([asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
   );
   try {
     const r = await runStubbed("discover", ["--area", "architecture"], dbPath, home, stub.url);
@@ -2050,7 +2051,7 @@ void test("discover records the auditor's rejections in the manifest's existing 
 void test("discover reports persisted: true on the post-audit manifest write", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
-    JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
+    JSON.stringify([asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
   );
   try {
     const r = await runStubbed("discover", ["--area", "architecture"], dbPath, home, stub.url);
@@ -2077,7 +2078,7 @@ void test("discover reports persisted: true on the post-audit manifest write", a
 void test("discover --dry-run still creates no manifest after the post-audit re-persist", async () => {
   const { dbPath, home } = tempTarget();
   const stub = await startDiscoveryStub(
-    JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
+    JSON.stringify([asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
   );
   try {
     const r = await runStubbed("discover", ["--dry-run", "--area", "architecture"], dbPath, home, stub.url);
@@ -2107,7 +2108,7 @@ void test("discover reports persisted: false and leaves no manifest when the pos
   // CLI's post-audit re-persist use that same directory.
   fs.writeFileSync(path.join(home, "Cache"), "regular file, not a directory");
   const stub = await startDiscoveryStub(
-    JSON.stringify([JSON.parse(DISCOVERY_STUB_REPLY)[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
+    JSON.stringify([asJsonArray(JSON.parse(DISCOVERY_STUB_REPLY))[0], auditorRejectedProposal("Add lease renewal before expiry", "src/store.ts")]),
   );
   try {
     const r = await runStubbed("discover", ["--area", "architecture"], dbPath, home, stub.url);

@@ -10,6 +10,26 @@ import type { AgentDescriptor } from "./agent-catalog.ts";
 import {CatalogUnavailableError} from "./errors.ts";
 import { isAgentNotFoundError } from "@opencode/client";
 
+/** Full SDK client produced by `OpenCode.make`. */
+type OpenCodeV2Client = ReturnType<typeof OpenCode.make>;
+
+/**
+ * The namespaces and methods this adapter actually calls. Spelling them out
+ * instead of using the whole SDK type keeps the adapter surface explicit, and
+ * a test double only has to implement the methods it exercises — no `any`.
+ * `agent` is narrowed to the fields `mapAgentInfo` reads; the SDK output is a
+ * superset, so a real client still satisfies this view.
+ */
+export interface V2SdkClientApi {
+  agent: {
+    list: (input?: { location?: { directory?: string } }) => Promise<{ data: AgentInfo[] }>;
+    get: (input: { agentID: string; location?: { directory?: string } }) => Promise<{ data: AgentInfo }>;
+  };
+  session: Pick<OpenCodeV2Client["session"], "create" | "prompt" | "interrupt">;
+  event: Pick<OpenCodeV2Client["event"], "subscribe">;
+  message: Pick<OpenCodeV2Client["message"], "list">;
+}
+
 /**
  * OpenCode v2 backend (CLI ≥ v2.x, @opencode/client 2.x).
  *
@@ -143,7 +163,7 @@ export interface V2ServerOptions extends ServerOptions {
 export interface V2ClientImplOptions {
   url: string;
   directory: string;
-  client: ReturnType<typeof OpenCode.make>;
+  client: V2SdkClientApi;
   location?: { directory: string };
   modelProvider: string;
   modelId: string;
@@ -216,7 +236,7 @@ export function createV2Client(server: { url: string; close(): void }, options: 
   });
 }
 
-function v2Probe(client: ReturnType<typeof OpenCode.make>, baseUrl: string, location?: { directory: string }): Promise<string> {
+function v2Probe(client: V2SdkClientApi, baseUrl: string, location?: { directory: string }): Promise<string> {
   return new Promise((resolve, reject) => {
     void client
       .agent.list({ location })
@@ -229,7 +249,7 @@ function v2Probe(client: ReturnType<typeof OpenCode.make>, baseUrl: string, loca
   });
 }
 
-function v2Create(client: ReturnType<typeof OpenCode.make>, options: V2ServerOptions, agent?: string): Promise<string> {
+function v2Create(client: V2SdkClientApi, options: V2ServerOptions, agent?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     void client
       .session.create({
@@ -253,7 +273,7 @@ function v2Create(client: ReturnType<typeof OpenCode.make>, options: V2ServerOpt
 export interface V2ClientImplOptions {
   url: string;
   directory: string;
-  client: ReturnType<typeof OpenCode.make>;
+  client: V2SdkClientApi;
   location?: { directory: string };
   /** Configured model, propagated to session.create so the server runs the right provider/model. */
   modelProvider: string;
@@ -269,7 +289,7 @@ export interface V2ClientImplOptions {
 export class V2ClientImpl implements V2Client {
   readonly url: string;
   readonly directory: string;
-  private readonly client: ReturnType<typeof OpenCode.make>;
+  private readonly client: V2SdkClientApi;
   private readonly location?: { directory: string };
   private readonly modelProvider: string;
   private readonly modelId: string;
@@ -342,7 +362,7 @@ export class V2ClientImpl implements V2Client {
   }
 }
 
-function v2Abort(client: ReturnType<typeof OpenCode.make>, sessionId: string): Promise<void> {
+function v2Abort(client: V2SdkClientApi, sessionId: string): Promise<void> {
   return new Promise((resolve, reject) => {
     void client
       .session.interrupt({ sessionID: sessionId })
@@ -820,7 +840,7 @@ export function createV2ActivityObserver(
   };
 }
 
-async function v2Prompt(client: ReturnType<typeof OpenCode.make>, input: V2PromptInput): Promise<OpenCodePromptResult> {
+async function v2Prompt(client: V2SdkClientApi, input: V2PromptInput): Promise<OpenCodePromptResult> {
   const text = [
     `Task: ${input.title}`,
     input.description.length > 0 ? `\nDescription:\n${input.description}` : "",

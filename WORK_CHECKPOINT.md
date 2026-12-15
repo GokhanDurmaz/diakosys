@@ -50,6 +50,17 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - Stage 8: backend `tests/` typing. 581 warnings: unsafe-member-access 296, unsafe-assignment 116, no-explicit-any 111, unsafe-argument 26, unsafe-call 23, unsafe-return 9. Promote the six rules to `error` in `eslint.config.mjs` only after tests are clean.
 - Then the DoD gate run: both lints, both typechecks, backend tests, frontend build, full Playwright.
 
+### Stage 8 - backend `tests/` typing - IMPLEMENTED, PR pending
+
+- Branch `lint/stage-8-backend-test-typing` from `origin/main` (`3ff8666`).
+- `tests/helpers.ts` exports the narrowing helpers (`JsonObject`, `asJsonObject`, `asJsonArray`, `readJsonObject`, `readJsonArray`, `stringField`, `numberField`, `optionalStringField`, `optionalNumberField`, `nullableNumberField`, `booleanField`, `objectField`, `arrayField`) that replace response casts.
+- Rewritten test files: api (40/40), workflow-sequential-executor (27/27), notifications-routes (10/10), workflow-api-execution, workflow-recovery (13/13), task-deleted-event (5/5), sse-replay-phase10 + event-ordering-regression (15/15), workflow-retry-api (4/4), auto-discovery-additions, sse-replay, v2-catalog-readiness (9/9), workflow-recovery-multiprocess, cli, auditor, discovery-engine, workflow-stage-retry, workflow-db-setup, persistence.
+- `src/events.ts`: `EventEnvelope` is the storage envelope (`schemaVersion: number`), `SyntheticTestEvent` types the `test.*` fixtures, `EventBus.publish/subscribe/getEventsSince` use the envelope instead of casting to `SupportedEventType`.
+- `src/opencode-v2.ts`: `V2SdkClientApi` names the namespaces the adapter calls so the catalog double is typed instead of `as any`.
+- `src/opencode.ts`: `MockOpenCodeAdapter.calls` records `sessionId`, making the session-scoping assertion in the sequential-executor test real.
+- `src/server/api.ts`: SSE subscriber callback typed as `EventEnvelope`.
+- Verified: backend lint 581 -> 0 warnings, 0 errors (110 files, exit 0). Six unsafe/`any` rules promoted to `error`. Typecheck pass. Tests 739/739.
+
 ## Workspace Rules
 
 - Never stage/delete unrelated untracked files.

@@ -12,12 +12,9 @@ import tseslint from 'typescript-eslint';
  * a promise handed to something that calls it synchronously, dead code after a
  * `return`.
  *
- * The rules about `unknown` values crossing the JSON/SQLite boundaries are
- * warnings rather than errors. The store, the HTTP handlers and the OpenCode
- * adapters read those boundaries as `unknown` by design, and typing them
- * properly is a separate refactor (tracked in the "lint debt" issue). Everything
- * else has to pass, so CI can use lint as a gate.
- *
+ * The rules about `unknown` values crossing the JSON/SQLite boundaries are now
+ * errors. Issue #18 stages 6-8 removed every `any` and every unsafe read in the
+ * backend, its scripts and its tests, so these rules gate CI like the rest.
  * The frontend has its own config (frontend/eslint.config.mjs); it is ignored
  * here so one `npm run lint` does not lint the same files twice.
  */
@@ -63,12 +60,15 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
-      '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-unsafe-assignment': 'warn',
-      '@typescript-eslint/no-unsafe-member-access': 'warn',
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      '@typescript-eslint/no-unsafe-call': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
+      // Closed (issue #18 stage 8): `src/`, `scripts/` and `tests/` read the JSON
+      // and SQLite boundaries through validated narrowing helpers instead of
+      // `any`, so these rules have no findings left and now gate CI.
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
       // Closed: every stringification now has a type that proves it is readable
       // (issue #18 stage 1). SQLite rows are typed as SqlRow and query
       // parameters are validated before they reach String().

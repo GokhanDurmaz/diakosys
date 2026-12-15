@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 import http from "node:http";
+import { asJsonObject, arrayField, stringField, type JsonObject } from "./helpers.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -64,18 +65,28 @@ async function stopEntrypoint(child: ChildProcess): Promise<void> {
   await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
-async function postJson(port: number, route: string, body: unknown): Promise<{ status: number; body: any }> {
+/** Event envelope as the SSE stream delivers it. */
+interface StreamEvent {
+  id: string;
+  timestamp: number;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: Record<string, unknown>;
+}
+
+async function postJson(port: number, route: string, body: unknown): Promise<{ status: number; body: JsonObject }> {
   const response = await fetch(`http://127.0.0.1:${port}${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: asJsonObject(await response.json(), route) };
 }
 
-async function getJson(port: number, route: string): Promise<{ status: number; body: any }> {
+async function getJson(port: number, route: string): Promise<{ status: number; body: JsonObject }> {
   const response = await fetch(`http://127.0.0.1:${port}${route}`);
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: asJsonObject(await response.json(), route) };
 }
 
 async function deleteTask(port: number, id: string): Promise<number> {
@@ -91,11 +102,11 @@ async function deleteTask(port: number, id: string): Promise<number> {
  * replayed first, which is how a reconnecting client recovers.
  */
 function openEventStream(port: number, live = true): {
-  events: any[];
+  events: StreamEvent[];
   close: () => void;
-  waitFor: (predicate: (event: any) => boolean, timeoutMs: number) => Promise<any>;
+  waitFor: (predicate: (event: StreamEvent) => boolean, timeoutMs: number) => Promise<StreamEvent | null>;
 } {
-  const events: any[] = [];
+  const events: StreamEvent[] = [];
   const request = http.get(
     `http://127.0.0.1:${port}/api/events${live ? "?live=1" : ""}`,
     { headers: { Accept: "text/event-stream" } },
@@ -109,7 +120,16 @@ function openEventStream(port: number, live = true): {
           const dataLine = frame.split("\n").find((line) => line.startsWith("data: "));
           if (!dataLine) continue;
           try {
-            events.push(JSON.parse(dataLine.slice(6)));
+            const parsed: unknown = JSON.parse(dataLine.slice(6));
+            const record = asJsonObject(parsed, "SSE event frame");
+            events.push({
+              id: stringField(record, "id", "SSE event frame"),
+              timestamp: Number(record.timestamp),
+              eventType: stringField(record, "eventType", "SSE event frame"),
+              aggregateType: stringField(record, "aggregateType", "SSE event frame"),
+              aggregateId: stringField(record, "aggregateId", "SSE event frame"),
+              payload: asJsonObject(record.payload ?? {}, "SSE event payload"),
+            });
           } catch {
             // Not an event frame; skip it.
           }
@@ -159,7 +179,7 @@ void describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
       priority: 7,
     });
     assert.strictEqual(created.status, 201, "task creation failed");
-    const taskId = created.body.id as string;
+    const taskId = stringField(created.body, "id", "created task");
 
     const stream = openEventStream(port);
     try {
@@ -186,18 +206,21 @@ void describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
 
   void it("stores the deleted event so the notification panel can replay it", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Replay probe", state: "BACKLOG" });
-    const taskId = created.body.id as string;
+    const taskId = stringField(created.body, "id", "created task");
     assert.strictEqual(await deleteTask(port, taskId), 204);
 
     const { status, body } = await getJson(port, "/api/notifications?limit=50");
     assert.strictEqual(status, 200);
-    const deleted = body.items.find((item: any) => item.eventType === "task.deleted" && item.aggregateId === taskId);
+    const notifications = arrayField(body, "items", "notification list").map((item) => asJsonObject(item, "notification item"));
+    const deleted = notifications.find(
+      (item) => item.eventType === "task.deleted" && item.aggregateId === taskId,
+    );
     assert.ok(deleted, "the task.deleted event is missing from the persisted event log");
   });
 
   void it("removes the task from the store", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Removed from store", state: "READY" });
-    const taskId = created.body.id as string;
+    const taskId = stringField(created.body, "id", "created task");
     assert.strictEqual(await deleteTask(port, taskId), 204);
 
     const { status } = await getJson(port, `/api/tasks/${encodeURIComponent(taskId)}`);
@@ -222,7 +245,7 @@ void describe("DELETE /api/tasks/:id publishes a task.deleted event", () => {
 
   void it("keeps the deletion event ordered after the creation event in replay", async () => {
     const created = await postJson(port, "/api/tasks", { title: "Order probe", state: "DISCOVERED" });
-    const taskId = created.body.id as string;
+    const taskId = stringField(created.body, "id", "created task");
     assert.strictEqual(await deleteTask(port, taskId), 204);
 
     // A connection without live=1 replays the stored log, which is how a

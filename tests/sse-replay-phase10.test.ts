@@ -58,7 +58,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id,
         timestamp: Date.now(),
-        eventType: `test.${id}` as any,
+        eventType: `test.${id}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -88,7 +88,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
     bus.publish({
       id: "test_1",
       timestamp: Date.now(),
-      eventType: "test.event1" as any,
+      eventType: "test.event1",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -108,7 +108,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
         bus.publish({
           id: "test_live",
           timestamp: Date.now(),
-          eventType: "test.live" as any,
+          eventType: "test.live",
           aggregateType: "test",
           aggregateId: "a1",
           payload: {},
@@ -148,7 +148,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id,
         timestamp: Date.now(),
-        eventType: `test.event${id.replace("test_", "")}` as any,
+        eventType: `test.event${id.replace("test_", "")}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -180,7 +180,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id: `test_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -211,7 +211,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
     bus.publish({
       id: "test_1",
       timestamp: Date.now(),
-      eventType: "test.event1" as any,
+      eventType: "test.event1",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -232,7 +232,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
           bus.publish({
             id: `test_live_${i}`,
             timestamp: Date.now(),
-            eventType: "test.live" as any,
+            eventType: "test.live",
             aggregateType: "test",
             aggregateId: "a1",
             payload: { index: i },
@@ -292,7 +292,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
     bus.publish({
       id: "test_event",
       timestamp: Date.now(),
-      eventType: "test.event" as any,
+      eventType: "test.event",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -312,7 +312,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id: `test_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -337,7 +337,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id: `test_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -374,7 +374,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
       bus.publish({
         id: `test_${i}`,
         timestamp: Date.now(),
-        eventType: `test.event${i}` as any,
+        eventType: `test.event${i}`,
         aggregateType: "test",
         aggregateId: "a1",
         payload: {},
@@ -401,7 +401,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
     bus.publish({
       id: "test_1",
       timestamp: Date.now(),
-      eventType: "test.event1" as any,
+      eventType: "test.event1",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -410,7 +410,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
     bus.publish({
       id: "test_2",
       timestamp: Date.now(),
-      eventType: "test.event2" as any,
+      eventType: "test.event2",
       aggregateType: "test",
       aggregateId: "a1",
       payload: {},
@@ -428,7 +428,7 @@ void describe("SSE Replay-to-Live Transition Guarantees", () => {
         bus.publish({
           id: "test_live_after_2",
           timestamp: Date.now(),
-          eventType: "test.live" as any,
+          eventType: "test.live",
           aggregateType: "test",
           aggregateId: "a1",
           payload: {},

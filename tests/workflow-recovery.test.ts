@@ -16,12 +16,27 @@ import {
   type WorkflowRecoveryReport,
 } from "../src/workflow-sequential-executor.ts";
 import { eventBus } from "../src/events.ts";
-import type { SupportedEventType } from "../src/events.ts";
+import type { EventEnvelope } from "../src/events.ts";
 import { WorkflowRecoveryService } from "../src/workflow-recovery-service.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import { TaskStore } from "../src/store.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
+import type { SqlRow } from "../src/sql-row.ts";
 import { coordinatorAuth } from "./helpers.ts";
+
+/** Execution row as recovery writes it. */
+function executionRow(db: DatabaseSync, executionId: string): SqlRow {
+  const row = db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(executionId) as
+    | SqlRow
+    | undefined;
+  if (!row) throw new Error(`execution ${executionId} is missing from workflow_executions`);
+  return row;
+}
+
+/** Stage rows for an execution, ordered by stage index. */
+function stageRows(db: DatabaseSync, executionId: string): SqlRow[] {
+  return db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ? ORDER BY stage_index`).all(executionId) as unknown as SqlRow[];
+}
 
 interface Harness {
   db: DatabaseSync;
@@ -172,15 +187,15 @@ void test("recovery: an expired lease is recovered", () => {
     assert.equal(report.skipped.length, 0);
 
     // Verify execution is now failed
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "failed", "Execution should be marked failed");
     assert.equal(execRowAfter.executor_owner, null, "Executor owner should be cleared");
     assert.equal(execRowAfter.executor_lease_expires_at, 0, "Lease should be cleared");
 
     // Verify stage is now failed (was pending, now failed)
-    const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
+    const stages = stageRows(h.db, execution.id);
     assert.equal(stages.length, 1, "Should have one stage");
-    assert.equal(String(stages[0].status), "failed", "Stage should be marked failed");
+    assert.equal(String(stages[0]?.status), "failed", "Stage should be marked failed");
   } finally {
     h.close();
   }
@@ -210,9 +225,9 @@ void test("recovery: a fresh null-owner execution is inside the ownership-acquis
     assert.equal(report.skipped.length, 1);
     assert.equal(report.skipped[0]?.cause, "ownership-acquisition window still open");
 
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "running", "Execution must remain running");
-    const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
+    const stages = stageRows(h.db, execution.id);
     assert.equal(String(stages[0]?.status), "pending", "Stages must remain pending");
   } finally {
     h.close();
@@ -251,7 +266,7 @@ void test("recovery: a stale null-owner execution is recovered after the grace p
     assert.deepEqual(report.recoveredExecutionIds, [execution.id]);
     assert.equal(report.skipped.length, 0);
 
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "failed");
     assert.equal(execRowAfter.executor_owner, null);
   } finally {
@@ -302,13 +317,13 @@ void test("recovery: completed stages remain completed", () => {
     assert.equal(report.recovered, 1);
 
     // Verify first stage is still successful
-    const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
+    const stages = stageRows(h.db, execution.id);
     assert.equal(stages.length, 2);
-    assert.equal(String(stages[0].status), "success", "Completed stage should remain success");
-    assert.equal(stages[0].output, "output from stage 1", "Output should be preserved");
+    assert.equal(String(stages[0]?.status), "success", "Completed stage should remain success");
+    assert.equal(stages[0]?.output, "output from stage 1", "Output should be preserved");
     
     // Second stage should be failed
-    assert.equal(String(stages[1].status), "failed", "Running stage should be marked failed");
+    assert.equal(String(stages[1]?.status), "failed", "Running stage should be marked failed");
   } finally {
     h.close();
   }
@@ -352,10 +367,10 @@ void test("recovery: does not re-execute completed stages", () => {
     assert.equal(report.skipped[0]?.cause, "all stages already completed");
     
     // Verify stages are unchanged
-    const stages = h.db.prepare(`SELECT * FROM execution_stages WHERE execution_id = ?`).all(execution.id) as any[];
+    const stages = stageRows(h.db, execution.id);
     assert.equal(stages.length, 2);
-    assert.equal(String(stages[0].status), "success");
-    assert.equal(String(stages[1].status), "success");
+    assert.equal(String(stages[0]?.status), "success");
+    assert.equal(String(stages[1]?.status), "success");
   } finally {
     h.close();
   }
@@ -393,7 +408,7 @@ void test("recovery: idempotent - repeated calls produce same result", () => {
     assert.equal(report1.recovered, 1);
     
     // Verify execution is now failed
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "failed");
 
     // Second recovery pass - should skip because execution is already failed
@@ -426,7 +441,7 @@ void test("recovery: publishes exactly one workflow.failed event per recovered e
       `UPDATE execution_stages SET status = 'running', started_at = ? WHERE execution_id = ?`,
     ).run(Date.now(), execution.id);
 
-    const events: SupportedEventType[] = [];
+    const events: EventEnvelope[] = [];
     const unsubscribe = eventBus.subscribe((event) => {
       if (event.aggregateId === execution.id) events.push(event);
     });
@@ -496,7 +511,7 @@ void test("recovery: handles concurrent recovery attempts safely", () => {
     assert.ok(totalRecovered >= 1, "At least one recovery should occur");
     
     // Verify execution is failed (not corrupted)
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "failed");
     
     // Subsequent calls should skip
@@ -600,7 +615,7 @@ void test("recovery service: startup pass recovers once and stop is idempotent",
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(reports.length, 1, "no pass runs after stop");
 
-    const execRowAfter = h.db.prepare(`SELECT * FROM workflow_executions WHERE id = ?`).get(execution.id) as any;
+    const execRowAfter = executionRow(h.db, execution.id);
     assert.equal(String(execRowAfter.status), "failed");
   } finally {
     h.close();

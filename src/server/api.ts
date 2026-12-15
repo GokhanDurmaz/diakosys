@@ -20,7 +20,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
 } from "../notifications.ts";
-import type {SupportedEventType} from "../events.ts";
+import type {EventEnvelope} from "../events.ts";
 import { eventBus, initEventBus } from "../events.ts";
 
 // Domain imports
@@ -2170,7 +2170,7 @@ export async function createApiServer(
     // from Last-Event-ID), and `executionId` isolates one workflow execution
     // without changing the default unfiltered stream.
     const subscription = eventBus.subscribe(
-      (event: SupportedEventType) => {
+      (event: EventEnvelope) => {
         if (executionFilter !== undefined && event.aggregateId !== executionFilter) return;
         send(formatSSE(event));
       },

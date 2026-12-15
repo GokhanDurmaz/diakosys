@@ -232,7 +232,7 @@ void test("original proposal data is preserved verbatim for accepted proposals",
   const repo = tmpRepo();
   writeTree(repo, makeProposalFixture(repo).files);
   const { proposal } = makeProposalFixture(repo);
-  const original = JSON.parse(JSON.stringify(proposal));
+  const original: unknown = JSON.parse(JSON.stringify(proposal));
 
   const results = auditProposals({ proposals: [proposal], rejected: [] }, repo);
 
