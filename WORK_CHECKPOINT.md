@@ -66,3 +66,13 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - Never stage/delete unrelated untracked files.
 - Do not use `git add .`/`git add -A`, reset, clean, force push, or weaken tests.
 - Preserve all pre-existing untracked artifacts.
+
+## New task - Events pagination (issue #49)
+
+- Reported symptoms: default page size 10 but more than 10 rows; footer "Page 1 of 1" for a dataset with more than 10 records; numbered/Prev-Next navigation not representing the dataset.
+- Verified on `origin/main` `645f2dd`: the page-mode API returns exactly `pageSize` rows and `totalPages = ceil(total/pageSize)` from the same WHERE clause (25-row probe: page1 10 rows/3 pages, page2 10, page3 5). Existing Playwright asserts 10 rows at the default size. So the SQL/count math is not the bug.
+- Actual gap: no numbered page controls anywhere in the frontend (`frontend/src/pages/Events.tsx` footer only has Prev/Next + indicator), and no regression coverage for the acceptance table.
+- Branch `fix/events-numbered-pagination` from `origin/main` (`645f2dd`).
+- Changes: `pageControls()` helper in `frontend/src/utils/events-query.ts`; numbered page buttons (`data-testid="page-number"`, `aria-current`, `page-gap`) in `Events.tsx`; new `tests/events-pagination.test.ts` (8 cases incl. 7/10/11/20/21/101 record table); new `frontend/e2e/events-pagination.spec.ts` (9 scenarios x 3 projects); `pageControls` unit tests added to `tests/events-query.test.ts`.
+- Gates: backend lint 0/0 (111 files), typecheck 0, tests 750/750; frontend lint 0/0 (78 files), typecheck 0, build 0; Playwright events-pagination 27 passed.
+- Observation (out of scope, recorded in issue #49): the Events UI seeds a 7-day window while the API default is 30 days.

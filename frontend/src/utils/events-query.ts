@@ -105,3 +105,30 @@ export function visibleEventRange(
   if (start > total) return { start: 0, end: 0 };
   return { start, end: Math.min(page * pageSize, total) };
 }
+
+/**
+ * Page numbers to render in the footer: the first page, the last page, and a
+ * window of `window` pages around the current one. Non-contiguous stretches are
+ * collapsed into a single 'gap' marker, so a 14-page log renders
+ * [1, 2, 3, 'gap', 14] instead of fourteen buttons. Every page number that is
+ * emitted is clickable and lands on a real page.
+ */
+export type PageControl = number | 'gap';
+
+export function pageControls(current: number, totalPages: number, window = 2): PageControl[] {
+  if (totalPages <= 0) return [];
+  if (totalPages === 1) return [1];
+  if (totalPages <= 2 * window + 3) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+
+  const start = Math.max(2, current - window);
+  const end = Math.min(totalPages - 1, current + window);
+
+  const controls: PageControl[] = [1];
+  if (start > 2) controls.push('gap');
+  for (let page = start; page <= end; page += 1) controls.push(page);
+  if (end < totalPages - 1) controls.push('gap');
+  controls.push(totalPages);
+  return controls;
+}

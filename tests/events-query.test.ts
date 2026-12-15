@@ -18,6 +18,7 @@ import {
   isEventSortColumn,
   isSortDirection,
   nextSortState,
+  pageControls,
   parseEventTableQuery,
   visibleEventRange,
 } from "../frontend/src/utils/events-query.ts";
@@ -156,4 +157,44 @@ void test("events query: page size is validated independently of the page number
   assert.equal(query.pageSize, 100);
   assert.equal(query.sort, "sequence");
   assert.equal(query.direction, "desc");
+});
+
+void test("events query: page controls render every page for short logs", () => {
+  assert.deepEqual(pageControls(1, 0), []);
+  assert.deepEqual(pageControls(1, 1), [1]);
+  assert.deepEqual(pageControls(1, 2), [1, 2]);
+  assert.deepEqual(pageControls(3, 7), [1, 2, 3, 4, 5, 6, 7]);
+  // 7 pages is the widest log that still fits the full list (1 + 2*2 + 2 last).
+  assert.deepEqual(pageControls(1, 8), [1, 2, 3, "gap", 8]);
+});
+
+void test("events query: page controls keep first, current and last pages reachable", () => {
+  assert.deepEqual(pageControls(1, 14), [1, 2, 3, "gap", 14]);
+  assert.deepEqual(pageControls(2, 14), [1, 2, 3, 4, "gap", 14]);
+  assert.deepEqual(pageControls(7, 14), [1, "gap", 5, 6, 7, 8, 9, "gap", 14]);
+  assert.deepEqual(pageControls(13, 14), [1, "gap", 11, 12, 13, 14]);
+  assert.deepEqual(pageControls(14, 14), [1, "gap", 12, 13, 14]);
+  assert.deepEqual(pageControls(5, 10, 0), [1, "gap", 5, "gap", 10]);
+});
+
+void test("events query: page controls never emit an out-of-range or duplicated page", () => {
+  for (const totalPages of [1, 2, 3, 8, 11, 14, 40, 101]) {
+    for (let current = 1; current <= totalPages; current += 1) {
+      const controls = pageControls(current, totalPages);
+      const numbers = controls.filter((control) => control !== "gap");
+      assert.ok(numbers.includes(1), `page 1 missing for ${totalPages} pages, current ${current}`);
+      assert.ok(
+        numbers.includes(totalPages),
+        `last page missing for ${totalPages} pages, current ${current}`,
+      );
+      assert.ok(numbers.includes(current), `current page missing for ${current} of ${totalPages}`);
+      assert.equal(new Set(numbers).size, numbers.length, `duplicate page numbers emitted`);
+      for (const page of numbers) {
+        assert.ok(
+          Number.isInteger(page) && page >= 1 && page <= totalPages,
+          `page ${page} is outside 1..${totalPages}`,
+        );
+      }
+    }
+  }
 });

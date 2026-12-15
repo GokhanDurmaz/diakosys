@@ -24,6 +24,7 @@ import {
   buildEventTableParams,
   isEventPageSize,
   nextSortState,
+  pageControls,
   parseEventTableQuery,
   visibleEventRange,
   type EventPageSize,
@@ -490,6 +491,38 @@ export function EventsPage() {
               >
                 Previous
               </Button>
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="navigation"
+                aria-label="Event log pages"
+              >
+                {pageControls(currentPage, totalPages).map((control, index) =>
+                  control === 'gap' ? (
+                    <span
+                      key={`gap-${index}`}
+                      className="text-sm text-muted-foreground"
+                      aria-hidden="true"
+                      data-testid="page-gap"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <Button
+                      key={control}
+                      variant={control === currentPage ? 'default' : 'outline'}
+                      size="sm"
+                      onClick={() => goToPage(control)}
+                      disabled={navigationDisabled}
+                      aria-label={`Go to page ${control}`}
+                      aria-current={control === currentPage ? 'page' : undefined}
+                      data-testid="page-number"
+                      data-page={control}
+                    >
+                      {control}
+                    </Button>
+                  ),
+                )}
+              </div>
               <Button
                 variant="outline"
                 size="sm"
