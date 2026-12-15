@@ -50,9 +50,9 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - Stage 8: backend `tests/` typing. 581 warnings: unsafe-member-access 296, unsafe-assignment 116, no-explicit-any 111, unsafe-argument 26, unsafe-call 23, unsafe-return 9. Promote the six rules to `error` in `eslint.config.mjs` only after tests are clean.
 - Then the DoD gate run: both lints, both typechecks, backend tests, frontend build, full Playwright.
 
-### Stage 8 - backend `tests/` typing - IMPLEMENTED, PR pending
+### Stage 8 - backend `tests/` typing - MERGED
 
-- Branch `lint/stage-8-backend-test-typing` from `origin/main` (`3ff8666`).
+- Branch `lint/stage-8-backend-test-typing` from `origin/main` (`3ff8666`); commit `b125f13`, PR #48 squash-merged as `645f2dd3becfa847443966c227c50da785dbac33`. `origin/main` now at `645f2dd`.
 - `tests/helpers.ts` exports the narrowing helpers (`JsonObject`, `asJsonObject`, `asJsonArray`, `readJsonObject`, `readJsonArray`, `stringField`, `numberField`, `optionalStringField`, `optionalNumberField`, `nullableNumberField`, `booleanField`, `objectField`, `arrayField`) that replace response casts.
 - Rewritten test files: api (40/40), workflow-sequential-executor (27/27), notifications-routes (10/10), workflow-api-execution, workflow-recovery (13/13), task-deleted-event (5/5), sse-replay-phase10 + event-ordering-regression (15/15), workflow-retry-api (4/4), auto-discovery-additions, sse-replay, v2-catalog-readiness (9/9), workflow-recovery-multiprocess, cli, auditor, discovery-engine, workflow-stage-retry, workflow-db-setup, persistence.
 - `src/events.ts`: `EventEnvelope` is the storage envelope (`schemaVersion: number`), `SyntheticTestEvent` types the `test.*` fixtures, `EventBus.publish/subscribe/getEventsSince` use the envelope instead of casting to `SupportedEventType`.
@@ -60,6 +60,19 @@ Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings
 - `src/opencode.ts`: `MockOpenCodeAdapter.calls` records `sessionId`, making the session-scoping assertion in the sequential-executor test real.
 - `src/server/api.ts`: SSE subscriber callback typed as `EventEnvelope`.
 - Verified: backend lint 581 -> 0 warnings, 0 errors (110 files, exit 0). Six unsafe/`any` rules promoted to `error`. Typecheck pass. Tests 739/739.
+
+## Issue #18 - DONE
+
+- Final DoD gate run (working tree identical to `origin/main` `645f2dd`):
+  - backend lint: 0 warnings, 0 errors, exit 0
+  - backend typecheck: exit 0
+  - backend tests: 739 tests, 739 pass, 0 fail, exit 0
+  - frontend lint: 0 warnings, 0 errors, exit 0 (77 files)
+  - frontend typecheck: exit 0
+  - frontend build: exit 0
+  - full Playwright (`npx playwright test --workers=6 --retries=0`): 576 passed, 9 skipped, 0 failed, exit 0
+  - CI on PR #48: hygiene, backend lint/typecheck/tests, frontend lint/typecheck/build, Playwright all pass
+- All six unsafe/`any` rules plus `no-base-to-string`, `restrict-template-expressions`, `prefer-nullish-coalescing`, `prefer-optional-chain`, `require-await` are `error` in both configs; no `eslint-disable` anywhere.
 
 ## Workspace Rules
 
