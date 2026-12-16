@@ -7,6 +7,7 @@ import { AlertCircle, Bot, Loader2, RotateCw } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import type { Agent, AgentPerformanceEntry, Workflow } from '../api/types';
 import { displayText } from '../utils/display';
+import { ModelManagementSection } from '../components/model-management';
 
 /**
  * The agent catalog is live: it comes from the OpenCode runtime through
@@ -321,6 +322,10 @@ export function AgentsPage() {
           </div>
         </div>
       )}
+
+      {/* Model management works independently of the live catalog: assignments
+          and the provider registry are persisted, not runtime state. */}
+      <ModelManagementSection agents={agents.filter(isAssignable)} />
 
       {!loading && !error && agents.length > 0 && (
         <Card>

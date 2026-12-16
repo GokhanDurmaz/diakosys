@@ -26,7 +26,7 @@ void test("schema is versioned and migrations run once", () => {
     return rows.map((r) => (r as { version: number }).version);
   };
   const v1 = (db1.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v1, 12, "every versioned migration records its version on first open");
+  assert.equal(v1, 15, "every versioned migration records its version on first open");
   applyMigrations(db1);
   const reapplied = versions();
   const seenOnce = reapplied.length === new Set(reapplied).size;
@@ -35,13 +35,13 @@ void test("schema is versioned and migrations run once", () => {
 
   const db2 = openDatabase(dbPath);
   const v2 = (db2.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(v2, 12, "no duplicate migration on reopen");
+  assert.equal(v2, 15, "no duplicate migration on reopen");
   const reopened = (db2.prepare("SELECT version FROM schema_info ORDER BY version").all() as unknown[]).map(
     (r) => (r as { version: number }).version,
   );
   assert.deepEqual(
     reopened,
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     "all migration records present exactly once",
   );
   closeDatabase(db2);
@@ -268,7 +268,7 @@ void test("schema_info missing upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 12, "all migrations applied when schema_info is absent");
+  assert.equal(version, 15, "all migrations applied when schema_info is absent");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'discovery_runs'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'schema_info'").get() !== undefined, true);
   closeDatabase(db);
@@ -289,7 +289,7 @@ void test("empty schema_info table upgrades from scratch", () => {
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 12, "empty schema_info is not a version");
+  assert.equal(version, 15, "empty schema_info is not a version");
   closeDatabase(db);
 });
 
@@ -311,7 +311,7 @@ void test("duplicate schema_info version rows report the highest version", () =>
 
   const db = openDatabase(dbPath);
   const version = (db.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v;
-  assert.equal(version, 12, "duplicate rows resolve to the maximum version");
+  assert.equal(version, 15, "duplicate rows resolve to the maximum version");
   closeDatabase(db);
 });
 
@@ -647,8 +647,8 @@ void test("migration v7 creates projects table", () => {
       .all() as unknown as { version: number; name: string }[];
     assert.deepEqual(
       applied.map((row) => row.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-      "migrations v7-v12 are recorded on top of the existing v1-v6 rows",
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      "migrations v7-v15 are recorded on top of the existing v1-v6 rows",
     );
     assert.equal(applied[6]?.name, "create-projects-table", "v7 migration name is recorded");
     assert.equal(
@@ -736,7 +736,7 @@ void test("migration v8 adds lock owner metadata and preserves an existing v7 lo
     assert.equal(row.owner_pid, 0, "legacy rows default to an unknown pid");
     assert.equal(
       (upgraded.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      12,
+      15,
     );
   } finally {
     closeDatabase(upgraded);
@@ -988,7 +988,7 @@ void test("reopening a migrated database does not execute migration v7 again", (
 
     assert.equal(
       (reopened.prepare("SELECT MAX(version) v FROM schema_info").get() as { v: number }).v,
-      12,
+      15,
       "the reopened database includes the latest migration",
     );
     assert.equal(

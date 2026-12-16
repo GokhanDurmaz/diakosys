@@ -319,6 +319,119 @@ const MIGRATIONS: readonly Migration[] = [
       db.exec("CREATE INDEX IF NOT EXISTS idx_sse_events_read_at ON sse_events(read_at);");
     },
   },
+
+  // Migration v13: Model management — provider registrations and the persistent
+  // model registry. Providers and models are separate entities; a model's
+  // identity is (provider, provider_model_id). `api_key` is sensitive: it is
+  // never serialized by the API (see src/server/model-routes.ts) and only
+  // reaches the spawned OpenCode child process through its per-spawn config.
+  {
+    version: 13,
+    name: "create-model-registry",
+    apply: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS model_providers (
+          id                TEXT PRIMARY KEY,
+          name              TEXT NOT NULL UNIQUE,
+          display_name      TEXT,
+          base_url          TEXT NOT NULL,
+          api_key           TEXT,
+          enabled           INTEGER NOT NULL DEFAULT 1,
+          status            TEXT NOT NULL DEFAULT 'unknown'
+                            CHECK (status IN ('healthy','degraded','offline','unknown','checking','disabled')),
+          last_checked_at   INTEGER,
+          last_success_at   INTEGER,
+          last_failure_at   INTEGER,
+          last_error        TEXT,
+          last_error_category TEXT,
+          latency_ms        REAL,
+          created_at        INTEGER NOT NULL,
+          updated_at        INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS models (
+          id                  TEXT PRIMARY KEY,
+          provider_id         TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
+          provider_model_id   TEXT NOT NULL,
+          display_name        TEXT,
+          enabled             INTEGER NOT NULL DEFAULT 1,
+          status              TEXT NOT NULL DEFAULT 'unknown'
+                              CHECK (status IN ('healthy','degraded','offline','unknown','checking','disabled')),
+          discovered_at       INTEGER NOT NULL,
+          last_seen_at        INTEGER,
+          disappeared_at      INTEGER,
+          context_window      INTEGER,
+          capabilities        TEXT,
+          metadata            TEXT,
+          latency_ms          REAL,
+          ttft_ms             REAL,
+          tokens_per_sec      REAL,
+          last_checked_at     INTEGER,
+          last_success_at     INTEGER,
+          last_failure_at     INTEGER,
+          last_error          TEXT,
+          last_error_category TEXT,
+          UNIQUE (provider_id, provider_model_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_models_provider ON models(provider_id);
+        CREATE INDEX IF NOT EXISTS idx_model_providers_enabled ON model_providers(enabled);
+      `);
+    },
+  },
+
+  // Migration v14: per-agent model assignments and bounded health history.
+  // An assignment survives reload/restart; the model row it points at is the
+  // single source of truth for the model's identity and health.
+  {
+    version: 14,
+    name: "create-agent-assignments-and-health-history",
+    apply: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_model_assignments (
+          agent_id    TEXT PRIMARY KEY,
+          provider_id TEXT NOT NULL REFERENCES model_providers(id),
+          model_id    TEXT NOT NULL REFERENCES models(id),
+          updated_at  INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS model_health_history (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          entity         TEXT NOT NULL CHECK (entity IN ('provider','model')),
+          entity_id      TEXT NOT NULL,
+          kind           TEXT NOT NULL CHECK (kind IN ('connectivity','availability','inference')),
+          status         TEXT NOT NULL,
+          latency_ms     REAL,
+          ttft_ms        REAL,
+          tokens_per_sec REAL,
+          error          TEXT,
+          error_category TEXT,
+          checked_at     INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_health_history_entity
+          ON model_health_history(entity, entity_id, checked_at DESC);
+      `);
+    },
+  },
+
+  // Migration v15: execution stages snapshot the provider/model actually used.
+  // The snapshot is plain JSON copied at stage start, so historical executions
+  // keep their identity even after a provider is edited or removed. Like v10,
+  // skip silently when the stages table does not exist yet — createExecution-
+  // Tables adds the column for databases that bootstrap the table later.
+  {
+    version: 15,
+    name: "add-execution-stage-model-snapshot",
+    apply: (db) => {
+      try {
+        const columns = (db.prepare("PRAGMA table_info(execution_stages)").all() as unknown as { name: string }[]).map(
+          (c) => c.name,
+        );
+        if (columns.length > 0 && !columns.includes("model_snapshot")) {
+          db.exec("ALTER TABLE execution_stages ADD COLUMN model_snapshot TEXT");
+        }
+      } catch {
+        // Table doesn't exist yet - createExecutionTables adds the column too.
+      }
+    },
+  },
 ];
 
 /** A table that never existed is invisible to `IF NOT EXISTS`; detect absence explicitly. */

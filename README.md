@@ -114,6 +114,8 @@ npm start -- discover --dry-run --area src,docs
 
 Machine-specific settings live in `~/.config/diakosys/config.json` (`endpoint`, `port`). Precedence: `DIAKOSYS_ENDPOINT` environment variable → config file → documented safe default (`http://localhost:8082/v1`). Point the model server at localhost on the machine that runs the CLI; no machine address is stored in this repository's sources.
 
+Model management — registering OpenAI-compatible providers (including IP-based LAN endpoints), model discovery, health monitoring, and per-agent model assignments that reach real executions — is documented in [docs/guides/model-management.md](docs/guides/model-management.md). The global OpenCode configuration file is never modified by it.
+
 ### Environment variables
 
 | Variable | Purpose / default |
@@ -128,6 +130,8 @@ Machine-specific settings live in `~/.config/diakosys/config.json` (`endpoint`, 
 | `DIAKOSYS_ORCHESTRATOR_RETRY_MAX_ATTEMPTS` / `_BASE_MS` / `_MAX_MS` | Retry policy: attempt cap, base backoff, backoff cap |
 | `DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START` | Boolean (default `true`); when `false`, `cycle` skips its startup recovery pass |
 | `DIAKOSYS_ENDPOINT` | Highest-precedence model endpoint override |
+| `DIAKOSYS_MODEL_HEALTH_INTERVAL_MS` | Provider connectivity sweep interval. Default `60000` |
+| `DIAKOSYS_MODEL_PROBE_INTERVAL_MS` | Model inference probe interval. Default `300000` |
 
 Numeric values are parsed strictly; invalid values fail explicitly instead of falling back silently.
 
