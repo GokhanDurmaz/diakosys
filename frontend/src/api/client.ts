@@ -19,6 +19,11 @@ import type {
   NotificationList,
   NotificationMarkReadResult,
   QueryParams,
+  ModelProvider,
+  RegisteredModel,
+  ModelAssignment,
+  HealthHistoryEntry,
+  ModelCheckOutcome,
 } from './types';
 import type { EventSortColumn, SortDirection } from '../utils/events-query';
 import {
@@ -300,6 +305,120 @@ export const api = {
     list: async (): Promise<Agent[]> => {
       const response = await request<Agent[]>('/agents');
       return response;
+    },
+  },
+
+  models: {
+    providers: {
+      list: async (): Promise<ModelProvider[]> => {
+        const response = await request<{ providers: ModelProvider[] }>('/model-providers');
+        return response.providers;
+      },
+
+      create: async (data: {
+        name: string;
+        displayName?: string;
+        baseUrl: string;
+        apiKey?: string | null;
+      }): Promise<ModelProvider> => {
+        const response = await request<{ provider: ModelProvider }>('/model-providers', {
+          method: 'POST',
+          body: JSON.stringify(data),
+        });
+        return response.provider;
+      },
+
+      update: async (
+        id: string,
+        data: {
+          name?: string;
+          displayName?: string | null;
+          baseUrl?: string;
+          /** undefined keeps the stored key; null clears it; a string replaces. */
+          apiKey?: string | null;
+          enabled?: boolean;
+        },
+      ): Promise<ModelProvider> => {
+        const response = await request<{ provider: ModelProvider }>(
+          `/model-providers/${encodeURIComponent(id)}`,
+          { method: 'PATCH', body: JSON.stringify(data) },
+        );
+        return response.provider;
+      },
+
+      remove: async (id: string): Promise<void> => {
+        await request<void>(`/model-providers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      },
+
+      check: async (id: string): Promise<ModelCheckOutcome> => {
+        const response = await request<{ outcome: ModelCheckOutcome }>(
+          `/model-providers/${encodeURIComponent(id)}/check`,
+          { method: 'POST' },
+        );
+        return response.outcome;
+      },
+
+      discover: async (id: string): Promise<{ discovered: number; disappeared: { id: string; providerModelId: string }[]; models: RegisteredModel[] }> => {
+        return request(`/model-providers/${encodeURIComponent(id)}/discover`, { method: 'POST' });
+      },
+
+      history: async (id: string, limit = 20): Promise<HealthHistoryEntry[]> => {
+        const response = await request<{ history: HealthHistoryEntry[] }>(
+          `/model-providers/${encodeURIComponent(id)}/history`,
+          { params: { limit } },
+        );
+        return response.history;
+      },
+    },
+
+    list: async (providerId?: string): Promise<RegisteredModel[]> => {
+      const response = await request<{ models: RegisteredModel[] }>('/models', {
+        params: providerId === undefined ? undefined : { providerId },
+      });
+      return response.models;
+    },
+
+    setEnabled: async (id: string, enabled: boolean): Promise<RegisteredModel> => {
+      const response = await request<{ model: RegisteredModel }>(`/models/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      });
+      return response.model;
+    },
+
+    check: async (id: string): Promise<ModelCheckOutcome> => {
+      const response = await request<{ outcome: ModelCheckOutcome }>(
+        `/models/${encodeURIComponent(id)}/check`,
+        { method: 'POST' },
+      );
+      return response.outcome;
+    },
+
+    history: async (id: string, limit = 20): Promise<HealthHistoryEntry[]> => {
+      const response = await request<{ history: HealthHistoryEntry[] }>(
+        `/models/${encodeURIComponent(id)}/history`,
+        { params: { limit } },
+      );
+      return response.history;
+    },
+
+    assignments: {
+      list: async (): Promise<ModelAssignment[]> => {
+        const response = await request<{ assignments: ModelAssignment[] }>('/agents/assignments');
+        return response.assignments;
+      },
+
+      set: async (agentId: string, providerId: string, modelId: string): Promise<ModelAssignment> => {
+        const response = await request<{ assignment: ModelAssignment }>(
+          `/agents/${encodeURIComponent(agentId)}/assignment`,
+          { method: 'PUT', body: JSON.stringify({ providerId, modelId }) },
+        );
+        return response.assignment;
+      },
+
+      clear: async (agentId: string): Promise<void> => {
+        await request<void>(`/agents/${encodeURIComponent(agentId)}/assignment`, { method: 'DELETE' });
+      },
     },
   },
 

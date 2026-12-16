@@ -206,6 +206,11 @@ function ExecutionDetail({
                     ? ` · Retry history: ${stage.retryHistory.length}`
                     : ''}
                 </div>
+                {stage.modelSnapshot && (
+                  <div className="text-xs text-muted-foreground" data-testid="execution-stage-model">
+                    Model: {stage.modelSnapshot.providerName}/{stage.modelSnapshot.providerModelId}
+                  </div>
+                )}
                 {stage.error && (
                   <div className="text-xs text-destructive mt-1">{stage.error}</div>
                 )}

@@ -162,6 +162,95 @@ export interface Agent {
   hidden?: boolean;
 }
 
+/** Deterministic health states shared with the backend model registry. */
+export type HealthStatus = 'healthy' | 'degraded' | 'offline' | 'unknown' | 'checking' | 'disabled';
+export type HealthCheckKind = 'connectivity' | 'availability' | 'inference';
+
+export interface ModelProvider {
+  id: string;
+  name: string;
+  displayName: string | null;
+  baseUrl: string;
+  /** True when a credential is stored; the credential itself is never sent. */
+  hasApiKey: boolean;
+  enabled: boolean;
+  status: HealthStatus;
+  lastCheckedAt: number | null;
+  lastSuccessAt: number | null;
+  lastFailureAt: number | null;
+  lastError: string | null;
+  lastErrorCategory: string | null;
+  latencyMs: number | null;
+  createdAt: number;
+  updatedAt: number;
+  modelCount?: number;
+  assignmentCount?: number;
+}
+
+export interface RegisteredModel {
+  id: string;
+  providerId: string;
+  providerName: string;
+  providerModelId: string;
+  displayName: string | null;
+  enabled: boolean;
+  status: HealthStatus;
+  discoveredAt: number;
+  lastSeenAt: number | null;
+  /** Set when a provider refresh no longer listed this model. */
+  disappearedAt: number | null;
+  contextWindow: number | null;
+  capabilities: string[] | null;
+  metadata: Record<string, unknown> | null;
+  latencyMs: number | null;
+  ttftMs: number | null;
+  tokensPerSec: number | null;
+  lastCheckedAt: number | null;
+  lastSuccessAt: number | null;
+  lastFailureAt: number | null;
+  lastError: string | null;
+  lastErrorCategory: string | null;
+}
+
+/** One agent's model assignment, enriched with provider/model detail views. */
+export interface ModelAssignment {
+  agentId: string;
+  providerId: string;
+  modelId: string;
+  updatedAt: number;
+  providerName: string;
+  providerStatus: HealthStatus;
+  providerBaseUrl: string;
+  providerModelId: string;
+  modelDisplayName: string | null;
+  modelStatus: HealthStatus;
+  modelEnabled: boolean;
+  modelDisappearedAt: number | null;
+}
+
+export interface HealthHistoryEntry {
+  id: number;
+  entity: 'provider' | 'model';
+  entityId: string;
+  kind: HealthCheckKind;
+  status: HealthStatus;
+  latencyMs: number | null;
+  ttftMs: number | null;
+  tokensPerSec: number | null;
+  error: string | null;
+  errorCategory: string | null;
+  checkedAt: number;
+}
+
+/** Result of a manual connectivity/inference check, safe to render. */
+export interface ModelCheckOutcome {
+  status: HealthStatus;
+  latencyMs: number | null;
+  error?: string;
+  errorCategory?: string;
+  modelIds?: string[];
+}
+
 export interface WorkflowExecutionStage {
   stageIndex: number;
   status: 'pending' | 'running' | 'success' | 'failed';
@@ -171,6 +260,16 @@ export interface WorkflowExecutionStage {
   output?: string;
   error?: string;
   retryHistory?: { attempt: number; error: string; started_at: number }[];
+  /**
+   * Provider/model identity the stage actually ran with, snapshotted at stage
+   * start by the backend. Absent on stages recorded before model management.
+   */
+  modelSnapshot?: {
+    providerId: string | null;
+    providerName: string;
+    providerModelId: string;
+    modelId: string | null;
+  } | null;
 }
 
 export interface WorkflowExecution {

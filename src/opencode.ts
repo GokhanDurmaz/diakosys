@@ -165,6 +165,20 @@ export interface OpenCodeAdapter {
   abort(sessionId?: string): Promise<void>;
   activeSessionId(): string | undefined;
   close(): Promise<void>;
+  /**
+   * Report the model identity this adapter would use for `agentId`, so the
+   * executor can snapshot the real provider/model per stage. Must never
+   * include credentials. Absent on adapters without routing.
+   */
+  describeModel?(agentId?: string): {
+    snapshot: {
+      providerId: string | null;
+      providerName: string;
+      providerModelId: string;
+      modelId: string | null;
+    };
+    source: "assignment" | "default";
+  } | undefined;
 }
 
 /**
@@ -626,6 +640,16 @@ export class LiveOpenCodeAdapter implements OpenCodeAdapter {
     return this.currentSessionId ?? undefined;
   }
 
+  describeModel(): {
+    snapshot: { providerId: string | null; providerName: string; providerModelId: string; modelId: string | null };
+    source: "assignment" | "default";
+  } {
+    return {
+      snapshot: { providerId: null, providerName: this.modelProvider, providerModelId: this.modelId, modelId: null },
+      source: "default",
+    };
+  }
+
   async close(): Promise<void> {
     const pending = this.starting;
     if (pending !== null) {
@@ -808,6 +832,20 @@ export class MockOpenCodeAdapter implements OpenCodeAdapter {
 
   activeSessionId(): string | undefined {
     return this.currentSessionId;
+  }
+
+  describeModel():
+    | { snapshot: { providerId: string | null; providerName: string; providerModelId: string; modelId: string | null }; source: "default" }
+    | undefined {
+    try {
+      const parsed = parseModelString(this.options.model);
+      return {
+        snapshot: { providerId: null, providerName: parsed.providerID, providerModelId: parsed.modelID, modelId: null },
+        source: "default",
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   close(): Promise<void> {

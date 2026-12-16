@@ -519,6 +519,23 @@ export interface WorkflowExecutionStage {
   output?: string;
   error?: string;
   retryHistory?: { attempt: number; error: string; started_at: number }[];
+  /**
+   * Provider/model identity actually used by this stage, captured at stage
+   * start as plain JSON so history stays truthful after providers change.
+   */
+  modelSnapshot?: ModelSnapshot | null;
+}
+
+/**
+ * Identity snapshot of the model configuration a stage ran with. For default
+ * (globally configured) models there is no registry row, so `providerId` and
+ * `modelId` are null and only the wire identity is recorded.
+ */
+export interface ModelSnapshot {
+  providerId: string | null;
+  providerName: string;
+  providerModelId: string;
+  modelId: string | null;
 }
 
 export interface WorkflowExecution {
@@ -597,6 +614,7 @@ export function createExecutionTables(db: DatabaseSync): void {
   ensureExecutionColumn(db, "execution_stages", "error", "error TEXT");
   ensureExecutionColumn(db, "workflow_executions", "retry_attempts", "retry_attempts INTEGER NOT NULL DEFAULT 0");
   ensureExecutionColumn(db, "execution_stages", "retry_history", "retry_history TEXT DEFAULT '[]'");
+  ensureExecutionColumn(db, "execution_stages", "model_snapshot", "model_snapshot TEXT");
 
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_workflow ON workflow_executions(workflow_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_executions_status ON workflow_executions(status)`);
@@ -627,7 +645,7 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
   const rows = db
     .prepare(
       `SELECT stage_index, status, agent_assignments, started_at, completed_at,
-              output, error, id, retry_history
+              output, error, id, retry_history, model_snapshot
        FROM execution_stages WHERE execution_id = ? ORDER BY stage_index, rowid`,
     )
     .all(executionId) as SqlRow[];
@@ -653,7 +671,22 @@ export function getExecutionStages(db: DatabaseSync, executionId: string): Workf
       output: row.output === null || row.output === undefined ? undefined : String(row.output),
       error: row.error === null || row.error === undefined ? undefined : String(row.error),
       retryHistory: parseRetryHistoryColumn(row.retry_history),
+      modelSnapshot: parseModelSnapshotColumn(row.model_snapshot),
     }));
+}
+
+/** Parse the persisted stage model snapshot; absent or malformed reads as none. */
+export function parseModelSnapshotColumn(value: unknown): ModelSnapshot | null {
+  const record = parseJsonRecordColumn(value as SqlValue | undefined);
+  const providerName = typeof record.providerName === "string" ? record.providerName : "";
+  const providerModelId = typeof record.providerModelId === "string" ? record.providerModelId : "";
+  if (providerName === "" || providerModelId === "") return null;
+  return {
+    providerId: typeof record.providerId === "string" ? record.providerId : null,
+    providerName,
+    providerModelId,
+    modelId: typeof record.modelId === "string" ? record.modelId : null,
+  };
 }
 
 function executionFromRow(db: DatabaseSync, row: SqlRow): WorkflowExecution {

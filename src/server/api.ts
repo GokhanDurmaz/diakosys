@@ -90,6 +90,15 @@ import {
 } from "./directory-picker.ts";
 import type { DirectoryPicker } from "./directory-picker.ts";
 import { validateProjectDirectory } from "./project-directory.ts";
+import { ModelRegistry } from "../model-registry.ts";
+import {
+  ModelHealthMonitor,
+  DEFAULT_CONNECTIVITY_INTERVAL_MS,
+  DEFAULT_INFERENCE_INTERVAL_MS,
+} from "../model-health-monitor.ts";
+import type { ProbeTransport } from "../provider-probes.ts";
+import { registerModelRoutes } from "./model-routes.ts";
+import { ModelRoutedAdapter } from "./model-routed-adapter.ts";
 
 // Helper function for default database path (uses same logic as CLI)
 function defaultDbPath(): string {
@@ -185,6 +194,17 @@ export interface ApiServerOptions {
    * never opens a real operating-system dialog.
    */
   directoryPicker?: DirectoryPicker;
+  /**
+   * Model health monitoring. `disabled: true` (or intervals <= 0) stops the
+   * periodic scheduler while leaving the registry routes and manual checks
+   * fully available — deterministic tests use this.
+   */
+  modelHealth?: {
+    disabled?: boolean;
+    connectivityIntervalMs?: number;
+    inferenceIntervalMs?: number;
+    transport?: ProbeTransport;
+  };
 }
 
 /**
@@ -226,6 +246,29 @@ export async function createApiServer(
     throw err;
   }
 
+  // Model management: registry store, bounded health monitor, and the HTTP
+  // surface. The monitor's timers are unref'd and stopped on server close.
+  const modelRegistry = new ModelRegistry(db);
+  const envInt = (name: string, fallback: number): number => {
+    const raw = process.env[name];
+    if (raw === undefined || raw.trim() === "") return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  const connectivityIntervalMs =
+    options.modelHealth?.connectivityIntervalMs ?? envInt("DIAKOSYS_MODEL_HEALTH_INTERVAL_MS", DEFAULT_CONNECTIVITY_INTERVAL_MS);
+  const inferenceIntervalMs =
+    options.modelHealth?.inferenceIntervalMs ?? envInt("DIAKOSYS_MODEL_PROBE_INTERVAL_MS", DEFAULT_INFERENCE_INTERVAL_MS);
+  const modelHealthMonitor = new ModelHealthMonitor({
+    registry: modelRegistry,
+    transport: options.modelHealth?.transport,
+    connectivityIntervalMs,
+    inferenceIntervalMs,
+  });
+  if (options.modelHealth?.disabled !== true) {
+    modelHealthMonitor.start();
+  }
+
   const directoryPicker = new DirectoryPickerService(
     options.directoryPicker ?? createDirectoryPicker(),
   );
@@ -237,13 +280,16 @@ export async function createApiServer(
     const adapterFactory =
       options.adapterFactory ??
       (() =>
-        new LiveOpenCodeAdapter({
-          projectDirectory: config!.projectDirectory,
-          model: config!.model,
-          agent: config!.agent,
-          port: config!.port,
-          startupTimeoutMs: config!.startupTimeoutMs,
-          endpoint: config!.endpoint,
+        new ModelRoutedAdapter({
+          registry: modelRegistry,
+          defaults: {
+            projectDirectory: config!.projectDirectory,
+            model: config!.model,
+            agent: config!.agent,
+            port: config!.port,
+            startupTimeoutMs: config!.startupTimeoutMs,
+            endpoint: config!.endpoint,
+          },
         }));
     
     recoveryService = new WorkflowRecoveryService({
@@ -277,13 +323,16 @@ export async function createApiServer(
       const adapterFactory =
         options.adapterFactory ??
         (() =>
-          new LiveOpenCodeAdapter({
-            projectDirectory: config!.projectDirectory,
-            model: config!.model,
-            agent: config!.agent,
-            port: config!.port,
-            startupTimeoutMs: config!.startupTimeoutMs,
-            endpoint: config!.endpoint,
+          new ModelRoutedAdapter({
+            registry: modelRegistry,
+            defaults: {
+              projectDirectory: config!.projectDirectory,
+              model: config!.model,
+              agent: config!.agent,
+              port: config!.port,
+              startupTimeoutMs: config!.startupTimeoutMs,
+              endpoint: config!.endpoint,
+            },
           }));
       return new WorkflowExecutionLauncher({
         db,
@@ -384,7 +433,14 @@ export async function createApiServer(
   await server.register(fastifySensible);
   await server.register(fastifyCors, {
     origin: true,
-    methods: ["GET", "POST", "PATCH", "DELETE"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+  });
+
+  // Model management HTTP surface. Registered right after the core plugins so
+  // its errors flow through the same error handler as the rest of /api.
+  registerModelRoutes(server, { registry: modelRegistry, monitor: modelHealthMonitor, transport: options.modelHealth?.transport });
+  server.addHook("onClose", () => {
+    modelHealthMonitor.stop();
   });
 
   // Configure OpenAPI schema. @fastify/swagger 9 exposes a callback plugin whose

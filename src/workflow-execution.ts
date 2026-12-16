@@ -273,21 +273,31 @@ export async function executeWorkflowStage(
     // Persist the stage as running BEFORE any task exists or any adapter call
     // happens, so a process stop is observable as an interrupted stage.
     const startedAt = Date.now();
+    // Snapshot the provider/model this stage will actually run with. Identity
+    // provenance must never block execution, so a missing/odd describeModel
+    // falls back to no snapshot rather than throwing.
+    let modelSnapshotJson: string | null = null;
+    try {
+      const described = adapter.describeModel?.(selectedAgentId);
+      if (described !== undefined) modelSnapshotJson = JSON.stringify(described.snapshot);
+    } catch {
+      modelSnapshotJson = null;
+    }
     const marked = db
       .prepare(
         `UPDATE execution_stages
-         SET status = 'running', started_at = ?, completed_at = NULL, agent_assignments = ?
+         SET status = 'running', started_at = ?, completed_at = NULL, agent_assignments = ?, model_snapshot = COALESCE(?, model_snapshot)
          WHERE execution_id = ? AND stage_index = ? AND status = 'pending'`,
       )
-      .run(startedAt, JSON.stringify(stage.agentAssignments), executionId, stageIndex);
+      .run(startedAt, JSON.stringify(stage.agentAssignments), modelSnapshotJson, executionId, stageIndex);
     if (Number(marked.changes) === 0) {
       // No pending row was updated. Insert one only when no row exists for the
       // stage; a concurrent caller that already marked it running must win.
       const inserted = db
         .prepare(
           `INSERT INTO execution_stages
-             (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at, output, error)
-           SELECT ?, ?, ?, 'running', ?, ?, NULL, NULL, NULL
+             (id, execution_id, stage_index, status, agent_assignments, started_at, completed_at, output, error, model_snapshot)
+           SELECT ?, ?, ?, 'running', ?, ?, NULL, NULL, NULL, ?
            WHERE NOT EXISTS (
              SELECT 1 FROM execution_stages WHERE execution_id = ? AND stage_index = ?
            )`,
@@ -298,6 +308,7 @@ export async function executeWorkflowStage(
           stageIndex,
           JSON.stringify(stage.agentAssignments),
           startedAt,
+          modelSnapshotJson,
           executionId,
           stageIndex,
         );
