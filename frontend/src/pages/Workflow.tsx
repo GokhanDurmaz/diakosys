@@ -8,7 +8,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
 import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, Eye } from 'lucide-react';
 import { api, ApiError } from '../api/client';
-import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project } from '../api/types';
+import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project, ModelAssignment } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
 import { WorkflowMonitorDialog } from './WorkflowMonitorDialog';
 import { nonEmpty } from '../utils/display';
@@ -44,6 +44,20 @@ function formatSaveError(err: unknown): string {
   return err instanceof Error ? err.message : 'Failed to update workflow';
 }
 
+/**
+ * Availability of an agent's assigned model, derived from the registry view
+ * with the same rules workflow execution routing applies: a disabled
+ * provider or model fails the stage explicitly instead of silently falling
+ * back to another model.
+ */
+function assignmentAvailability(assignment: ModelAssignment): { label: string; unavailable: boolean } {
+  if (assignment.providerStatus === 'disabled') return { label: 'provider disabled', unavailable: true };
+  if (!assignment.modelEnabled || assignment.modelStatus === 'disabled') return { label: 'model disabled', unavailable: true };
+  if (assignment.modelDisappearedAt !== null) return { label: 'no longer listed by the provider', unavailable: true };
+  if (assignment.providerStatus === 'offline') return { label: 'provider offline', unavailable: true };
+  return { label: `model ${assignment.modelStatus}`, unavailable: false };
+}
+
 export function WorkflowPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -72,6 +86,12 @@ export function WorkflowPage() {
   // Per-stage agent assignment state: stage.id -> agent id or empty string
   const [stageAgents, setStageAgents] = useState<Record<string, string>>({});
 
+  // Read-only view of each agent's saved Model Management assignment. The
+  // registry is the single source of truth; the editor shows it but never
+  // overrides it (no second model selector here).
+  const [modelAssignments, setModelAssignments] = useState<ModelAssignment[]>([]);
+  const [assignmentsError, setAssignmentsError] = useState<string | null>(null);
+
   // Execution state, keyed by workflow id
   const [executionStates, setExecutionStates] = useState<Record<string, WorkflowExecution>>({});
   const [startingWorkflows, setStartingWorkflows] = useState<Set<string>>(new Set());
@@ -90,6 +110,7 @@ export function WorkflowPage() {
     void loadWorkflows();
     void loadAgents();
     void loadProjects();
+    void loadModelAssignments();
   }, []);
 
   const loadWorkflows = async () => {
@@ -120,6 +141,17 @@ export function WorkflowPage() {
       setError('Could not connect to agent service');
     } finally {
       setAgentsLoading(false);
+    }
+  };
+
+  const loadModelAssignments = async () => {
+    try {
+      setAssignmentsError(null);
+      const data = await api.models.assignments.list();
+      setModelAssignments(data);
+    } catch (err) {
+      console.error('Could not load model assignments from API:', err);
+      setAssignmentsError('Model assignments could not be loaded');
     }
   };
 
@@ -333,6 +365,9 @@ export function WorkflowPage() {
   const handleEditWorkflow = (workflow: Workflow) => {
     setEditingWorkflow(workflow);
     setSaveError(null);
+    // Refresh assignment data so the read-only model metadata reflects the
+    // registry as it is right now, not a stale load from page mount.
+    void loadModelAssignments();
     // Set default values for creating a new stage
     if (workflow.stages.length > 0) {
       setNewStageName(workflow.stages[0].name || 'Initial Stage');
@@ -942,6 +977,7 @@ export function WorkflowPage() {
                             <Label>Agent Assignment</Label>
                             <select
                               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                              data-testid={`stage-agent-select-${stage.id}`}
                               value={stageAgents[stage.id] || ''}
                               onChange={(e) => {
                                 const newAgent = e.target.value;
@@ -964,6 +1000,58 @@ export function WorkflowPage() {
                             <p className="text-xs text-muted-foreground">
                               Only primary agents can run workflow stages.
                             </p>
+                            {(() => {
+                              const selectedAgentId = stageAgents[stage.id] || '';
+                              if (!selectedAgentId) return null;
+                              const agentName = agents.find(agent => agent.id === selectedAgentId)?.name ?? selectedAgentId;
+                              const assignment = modelAssignments.find(item => item.agentId === selectedAgentId);
+                              const availability = assignment !== undefined ? assignmentAvailability(assignment) : null;
+                              return (
+                                <div
+                                  data-testid={`stage-model-info-${stage.id}`}
+                                  className="rounded-md border bg-muted/40 px-3 py-2 text-xs space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="font-medium">{agentName}</span>
+                                    {assignment === undefined ? (
+                                      <span className="text-muted-foreground">
+                                        no agent model assignment — runs on the default orchestrator model
+                                      </span>
+                                    ) : (
+                                      <span className="text-muted-foreground">
+                                        provider <span className="font-mono">{assignment.providerName}</span>
+                                        {' · '}model{' '}
+                                        <span className="font-mono" data-testid={`stage-model-id-${stage.id}`}>
+                                          {assignment.providerModelId}
+                                        </span>
+                                        {assignment.modelDisplayName !== null &&
+                                          assignment.modelDisplayName !== assignment.providerModelId && (
+                                            <span> ({assignment.modelDisplayName})</span>
+                                          )}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="text-muted-foreground">
+                                      Source: {assignment !== undefined ? 'Agent model assignment' : 'default orchestrator config'}
+                                    </span>
+                                    {availability !== null && (
+                                      <span
+                                        data-testid={`stage-model-status-${stage.id}`}
+                                        className={availability.unavailable ? 'text-destructive' : 'text-muted-foreground'}
+                                      >
+                                        {availability.label}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {assignmentsError !== null && (
+                                    <div className="text-destructive" data-testid="stage-model-assignments-error">
+                                      {assignmentsError}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           {editingWorkflow.stages.length > 1 && (

@@ -143,6 +143,39 @@ Every stage snapshots the provider/model identity it actually ran with
 registry ids). Execution history and the UI therefore preserve the true
 model even after a provider is deleted or a model is disabled.
 
+## Workflow execution integration
+
+Agent model assignments drive workflow execution end-to-end:
+
+- **Single source of truth.** The Agents screen owns provider/model
+  assignments. The Workflow Designer assigns agents to stages only — it has
+  no model selector and no override. The stage editor shows the selected
+  agent's resolved assignment read-only (agent name, provider, model,
+  source "Agent model assignment", availability status) from
+  `GET /api/agents/assignments`, refreshed when the editor opens.
+- **Resolution at the stage boundary.** Each assigned agent resolves through
+  the Model Management registry when its stage starts; the existing
+  `ModelRoutedAdapter` is reused (no parallel routing). Unassigned agents
+  keep the existing default-orchestrator behaviour.
+- **Snapshot semantics.** The stage snapshot records the provider/model
+  actually used. A running stage keeps the configuration it started with;
+  later stages use the assignments applicable at their start. Assignment
+  changes therefore take effect at the next stage start or retry, never
+  mid-stage.
+- **Explicit failures.** A disabled assigned provider or model fails the
+  stage with `AssignedModelUnavailableError` and sends no provider request —
+  there is no silent fallback to the default model or another assignment.
+- **Credentials.** API keys stay in the registry (SQLite); they never appear
+  in workflow definitions, API responses, execution history, logs, or
+  frontend state.
+
+### Multi-agent stage limitation
+
+Workflow stages currently execute with their first assigned agent only
+(`agentAssignments[0]`); the stage editor writes exactly one agent. This
+limitation is unchanged by the integration — each additional assigned agent
+is preserved in the definition but not executed.
+
 ## Migrations
 
 Schema head is v15:

@@ -6,6 +6,7 @@ import kanbanFixtureSetup from './kanban-fixture-server';
 import modelManagementFixtureSetup from './model-management-fixture-server';
 import navigationFixtureSetup from './navigation-fixture-server';
 import phase2fFixtureSetup from './phase2f-fixture-server';
+import workflowModelFixtureSetup from './workflow-model-fixture-server';
 
 /**
  * Single Playwright global setup for the deterministic E2E fixtures.
@@ -27,6 +28,10 @@ import phase2fFixtureSetup from './phase2f-fixture-server';
  *   - events-pagination.spec.ts    -> .events-pagination-e2e.db on 3113
  *   - model-management.spec.ts     -> .model-management-e2e.db  on 3115
  *                                      (fake OpenAI provider on 3116/3117)
+ *   - workflow-model-integration.spec.ts -> .workflow-model-e2e.db
+ *                                      on 3119 (fake OpenAI provider on
+ *                                      3120/3121), a separate instance of the
+ *                                      model-management fixture script
  */
 export default async function globalSetup(): Promise<() => void> {
   const stopAnalytics = await analyticsFixtureSetup();
@@ -37,6 +42,7 @@ export default async function globalSetup(): Promise<() => void> {
   const stopCompletion = await completionFixtureSetup();
   const stopEventsPagination = await eventsPaginationFixtureSetup();
   const stopModelManagement = await modelManagementFixtureSetup();
+  const stopWorkflowModel = await workflowModelFixtureSetup();
 
   return () => {
     stopAnalytics();
@@ -47,5 +53,6 @@ export default async function globalSetup(): Promise<() => void> {
     stopCompletion();
     stopEventsPagination();
     stopModelManagement();
+    stopWorkflowModel();
   };
 }
