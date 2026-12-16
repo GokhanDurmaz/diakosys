@@ -18,6 +18,14 @@
  * No silent substitution: when an assigned model's provider or model row is
  * disabled, routing throws `AssignedModelUnavailableError` and the stage fails
  * with that explicit message instead of running on another model.
+ *
+ * Model pinning: the executor snapshots a stage's model with `describeModel()`
+ * BEFORE the task runs, while the live adapter's server spawn takes seconds.
+ * To keep the snapshot truthful and a running stage on the config it started
+ * with, `describeModel()` records the resolution as pending, `beginSession()`
+ * consumes it and pins the result for the session, and `prompt()` reuses the
+ * pin. Assignment changes therefore only take effect at the NEXT stage start
+ * (or retry), never mid-stage.
  */
 
 import fs from "node:fs";
@@ -114,6 +122,13 @@ export function buildProviderConfigOverrides(
 
 const DEFAULT_KEY = "\u0000default";
 
+/** A resolved routing target: pool key, sub-adapter, and snapshot identity. */
+interface RoutedTarget {
+  key: string;
+  adapter: OpenCodeAdapter;
+  info: StageModelInfo;
+}
+
 export interface ModelRoutedAdapterDeps {
   registry: ModelRegistry;
   defaults: OpenCodeAdapterOptions;
@@ -140,6 +155,19 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
   private readonly adapters = new Map<string, OpenCodeAdapter>();
   /** Agent used by the most recent routed call; abort()/activeSessionId() fall back to it. */
   private lastAdapter: OpenCodeAdapter | null = null;
+  /**
+   * Resolution recorded by describeModel() at stage start, consumed by the
+   * next beginSession() for the same agent (keyed like the adapter pool).
+   * Keeps a running stage on the model its snapshot recorded, even when the
+   * assignment changes while the OpenCode server is spawning.
+   */
+  private readonly pending = new Map<string, RoutedTarget>();
+  /**
+   * Resolution pinned by beginSession() for the agent's session lifetime;
+   * prompt() reuses it so a prompt can never run on a different model than
+   * the session that was spawned for it.
+   */
+  private readonly pins = new Map<string, RoutedTarget>();
 
   constructor(deps: ModelRoutedAdapterDeps) {
     this.registry = deps.registry;
@@ -153,7 +181,7 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
    * Resolve which sub-adapter serves `agentId`. Throws when an assignment
    * exists but its target is disabled — the explicit, no-fallback behaviour.
    */
-  private resolve(agentId: string | undefined): { key: string; adapter: OpenCodeAdapter; info: StageModelInfo } {
+  private resolve(agentId: string | undefined): RoutedTarget {
     const resolved = this.registry.resolveAgentModel(agentId);
     if (resolved === undefined) {
       return { key: DEFAULT_KEY, adapter: this.ensureDefault(), info: this.defaultInfo() };
@@ -230,9 +258,19 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
     };
   }
 
-  /** Identity the next prompt for `agentId` will use; never exposes credentials. */
+  /**
+   * Identity the stage starting now for `agentId` will run with. Records the
+   * resolution as pending so the next beginSession() for the same agent runs
+   * on exactly this model even if the assignment changes meanwhile; an older
+   * pin for the agent is stale (a new stage execution is starting) and is
+   * dropped. Never exposes credentials.
+   */
   describeModel(agentId?: string): StageModelInfo {
-    return this.resolve(agentId).info;
+    const key = agentId ?? DEFAULT_KEY;
+    this.pins.delete(key);
+    const target = this.resolve(agentId);
+    this.pending.set(key, target);
+    return target.info;
   }
 
   async probe(): Promise<string> {
@@ -244,7 +282,11 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
   }
 
   async beginSession(agent?: string, directory?: string): Promise<string> {
-    const target = this.resolve(agent);
+    const key = agent ?? DEFAULT_KEY;
+    const recorded = this.pending.get(key);
+    this.pending.delete(key);
+    const target = recorded ?? this.resolve(agent);
+    this.pins.set(key, target);
     this.lastAdapter = target.adapter;
     return target.adapter.beginSession?.(agent, directory) ?? "";
   }
@@ -257,7 +299,9 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
     tools?: Record<string, boolean>;
     onActivity?: (activity: import("../opencode.ts").OpenCodeActivity) => void;
   }): Promise<OpenCodePromptResult> {
-    const target = this.resolve(input.agent);
+    const key = input.agent ?? DEFAULT_KEY;
+    const pinned = this.pins.get(key);
+    const target = pinned ?? this.resolve(input.agent);
     this.lastAdapter = target.adapter;
     return target.adapter.prompt(input);
   }
@@ -274,6 +318,8 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
   async close(): Promise<void> {
     const adapters = [...this.adapters.values()];
     this.adapters.clear();
+    this.pending.clear();
+    this.pins.clear();
     this.lastAdapter = null;
     await Promise.allSettled(adapters.map((adapter) => adapter.close()));
   }

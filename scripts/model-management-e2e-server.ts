@@ -215,7 +215,9 @@ class FakeProviderAdapter implements OpenCodeAdapter {
 
 async function main(): Promise<void> {
   const root = process.cwd();
-  const dbPath = path.join(root, ".model-management-e2e.db");
+  // Each suite owns its own database file; the env override lets a second
+  // suite instance (own ports, own seed consumption) share this script.
+  const dbPath = process.env.E2E_FIXTURE_DB ?? path.join(root, ".model-management-e2e.db");
   // createApiServer resolves its database from this env var; pin it to the
   // fixture file so a stray shell environment can never point it elsewhere.
   process.env.DIAKOSYS_ORCHESTRATOR_DB = dbPath;
