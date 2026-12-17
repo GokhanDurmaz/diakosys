@@ -1,86 +1,59 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
-import { Loader2, Terminal, AlertCircle } from 'lucide-react';
-import type {
-  WorkflowActivity,
-  WorkflowActivityKind,
-  WorkflowActivityPayload,
-} from '../api/types';
+import { Button } from '../components/ui/button';
+import { Loader2, Terminal, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import type { WorkflowActivity } from '../api/types';
 import { api } from '../api/client';
 import { parseLiveEvent } from '../api/live-events';
-import { isRecord, readNumber, readString } from '../utils/json';
-import { displayText } from '../utils/display';
+import {
+  buildFeedEntries,
+  isExecutionRunning,
+  mergeActivities,
+  parseLiveActivity,
+  parsePersistedActivity,
+  formatTimestamp,
+  MAX_RENDERED_ENTRIES,
+  type ActivityTone,
+} from './activity-feed';
 
-type ActivityKind = WorkflowActivityKind;
+type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
-const ACTIVITY_KINDS = new Set<string>([
-  'stage.started',
-  'stage.completed',
-  'stage.failed',
-  'step.started',
-  'step.completed',
-  'text.delta',
-  'text.completed',
-  'tool.started',
-  'tool.completed',
-  'tool.failed',
-  'status',
-]);
+const RECONNECT_DELAY_MS = 2_000;
+const HISTORY_LIMIT = 500;
 
-function isActivityKind(value: unknown): value is ActivityKind {
-  return typeof value === 'string' && ACTIVITY_KINDS.has(value);
-}
-
-function parseTokens(value: unknown): WorkflowActivityPayload['tokens'] {
-  if (!isRecord(value)) return undefined;
-  const tokens: NonNullable<WorkflowActivityPayload['tokens']> = {};
-  for (const key of ['input', 'output', 'reasoning', 'cacheRead', 'cacheWrite'] as const) {
-    const amount = readNumber(value, key);
-    if (amount !== undefined) tokens[key] = amount;
-  }
-  return Object.keys(tokens).length > 0 ? tokens : undefined;
-}
-
-function parseActivityPayload(value: unknown): WorkflowActivityPayload {
-  if (!isRecord(value)) return {};
-  return {
-    stageName: readString(value, 'stageName'),
-    agentId: readString(value, 'agentId'),
-    taskId: readString(value, 'taskId'),
-    step: readNumber(value, 'step'),
-    finish: readString(value, 'finish'),
-    tokens: parseTokens(value.tokens),
-    text: readString(value, 'text'),
-    tool: readString(value, 'tool'),
-    toolCallId: readString(value, 'toolCallId'),
-    durationMs: readNumber(value, 'durationMs'),
-    status: readString(value, 'status'),
-    attempt: readNumber(value, 'attempt'),
-    error: readString(value, 'error'),
-  };
-}
-
-function formatTimestamp(ts: number): string {
-  return new Date(ts).toLocaleTimeString();
-}
-
-function activityKindBadgeVariant(kind: ActivityKind, _p?: WorkflowActivity['payload']): 'default' | 'destructive' | 'outline' | 'secondary' | 'success' | 'warning' | 'info' | null {
-  switch (kind) {
-    case 'stage.started':
-    case 'stage.completed':
+function toneVariant(tone: ActivityTone): 'default' | 'secondary' | 'destructive' | 'info' | 'success' | 'warning' {
+  switch (tone) {
+    case 'info':
       return 'info';
-    case 'stage.failed':
-    case 'tool.failed':
+    case 'success':
+      return 'success';
+    case 'warning':
+      return 'warning';
+    case 'destructive':
       return 'destructive';
-    case 'tool.started':
-    case 'tool.completed':
+    case 'secondary':
       return 'secondary';
-    default:
+    case 'neutral':
       return 'default';
   }
 }
 
+const CONNECTION_LABEL: Record<ConnectionState, string> = {
+  connecting: 'Connecting…',
+  connected: 'Live updates active',
+  reconnecting: 'Reconnecting…',
+  disconnected: 'Connection lost — retrying',
+};
+
+/**
+ * The Workflow Monitor activity timeline.
+ *
+ * History comes from the persisted activity endpoint; live rows stream over
+ * the shared `/api/events` SSE transport filtered to this execution. Both are
+ * merged by activity id, so reconnect replay and reopening the dialog never
+ * duplicate a row. Malformed events and rows are ignored, never rendered.
+ */
 export function ActivityMonitor({
   executionId,
   workflowId,
@@ -91,174 +64,233 @@ export function ActivityMonitor({
   const [activities, setActivities] = useState<WorkflowActivity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sseConnection, setSseConnection] = useState<'connected' | 'disconnected'>('disconnected');
-  const sseRef = useRef<EventSource | null>(null);
-  
-  const lastActivityRef = useRef<number>(0);
+  const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [historyReloadKey, setHistoryReloadKey] = useState(0);
 
+  // Entries are derived once per activities change; grouping is pure.
+  const entries = useMemo(() => buildFeedEntries(activities), [activities]);
+  const running = useMemo(() => isExecutionRunning(activities), [activities]);
+
+  // One effect owns both the history load and the SSE subscription so the
+  // initial fetch happens exactly once per execution.
   useEffect(() => {
-    if (!executionId) {
+    if (!executionId || !workflowId) {
       setLoading(false);
       return;
     }
 
-    // Initial load from API
-    void loadActivities();
+    let disposed = false;
+    let source: EventSource | null = null;
+    let reconnectTimer: number | null = null;
 
-    // Subscribe to live SSE events for this execution
-    const sse = new EventSource(
-      `/api/events?live=1&executionId=${encodeURIComponent(executionId)}`
-    );
-
-    sseRef.current = sse;
-
-    sse.onmessage = (event: MessageEvent<string>) => {
+    const loadHistory = async () => {
+      setLoading(true);
+      setError(null);
       try {
-        const data = parseLiveEvent(JSON.parse(event.data));
-        if (data === null) return;
-        if (data.aggregateId === executionId && data.eventType === 'workflow.activity') {
-          const activityId = data.payload.activityId;
-          const stageIndex = data.payload.stageIndex;
-          const kind = data.payload.kind;
-          if (
-            (typeof activityId !== 'string' && typeof activityId !== 'number') ||
-            typeof stageIndex !== 'number' ||
-            !isActivityKind(kind)
-          ) {
-            return;
-          }
-
-          const activity: WorkflowActivity = {
-            id: String(activityId),
-            executionId,
-            stageIndex,
-            kind,
-            timestamp: data.timestamp,
-            payload: parseActivityPayload(data.payload.payload),
-          };
-          
-          const now = Date.now();
-          if (now - lastActivityRef.current >= 1000) {
-            setActivities((prev) => [...prev, activity]);
-            lastActivityRef.current = now;
-          }
+        const data = await api.workflowExecutions.activity(workflowId, executionId, {
+          limit: HISTORY_LIMIT,
+        });
+        if (disposed) return;
+        const rows: WorkflowActivity[] = [];
+        for (const item of data) {
+          const parsed = parsePersistedActivity(item);
+          if (parsed !== null) rows.push(parsed);
         }
-      } catch {
-        // Ignore malformed events
+        // Incoming persisted rows win over any live rows already rendered for
+        // the same id; live-only rows survive the merge.
+        setActivities((prev) => mergeActivities(prev, rows));
+      } catch (err) {
+        if (disposed) return;
+        setError(err instanceof Error ? err.message : 'Failed to load activity history');
+      } finally {
+        if (!disposed) setLoading(false);
       }
     };
 
-    sse.onerror = () => {
-      setSseConnection('disconnected');
-      setLoading(false);
+    void loadHistory();
+
+    const connect = () => {
+      if (disposed) return;
+      const sse = new EventSource(
+        `/api/events?live=1&executionId=${encodeURIComponent(executionId)}`,
+      );
+      source = sse;
+
+      sse.onopen = () => {
+        if (!disposed) setConnection('connected');
+      };
+
+      sse.onmessage = (event: MessageEvent<string>) => {
+        if (disposed) return;
+        try {
+          const data = parseLiveEvent(JSON.parse(event.data));
+          // Malformed frames are ignored; only this execution's activity rows
+          // are rendered, and each payload is validated field by field.
+          if (data === null) return;
+          if (data.eventType !== 'workflow.activity' || data.aggregateId !== executionId) return;
+          const activity = parseLiveActivity(data.payload, data.timestamp, executionId);
+          if (activity === null) return;
+          setActivities((prev) => mergeActivities(prev, [activity]));
+        } catch {
+          // Ignore malformed events instead of crashing the feed.
+        }
+      };
+
+      sse.onerror = () => {
+        if (disposed) return;
+        // While the source is CONNECTING the browser retries by itself and
+        // keeps the Last-Event-ID replay position. Once it is CLOSED the
+        // browser stops retrying, so we must rebuild the source or the feed
+        // stays dead forever. Replay dedup happens in mergeActivities.
+        if (sse.readyState === EventSource.CLOSED) {
+          setConnection('disconnected');
+          sse.close();
+          if (source === sse) source = null;
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, RECONNECT_DELAY_MS);
+        } else {
+          setConnection('reconnecting');
+        }
+      };
     };
+
+    connect();
 
     return () => {
-      sse.close();
+      disposed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (source !== null) source.close();
     };
-  }, [executionId]);
+  }, [executionId, workflowId, historyReloadKey]);
 
-  useEffect(() => {
-    void loadActivities();
-  }, [workflowId]);
-
-  async function loadActivities() {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await api.workflowExecutions.activity(workflowId, executionId, { limit: 200 });
-      setActivities(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load activity history');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const isRunning = activities.length > 0 && 
-    activities[activities.length - 1].kind === 'stage.started' &&
-    !activities.some(a => a.kind === 'stage.completed' || a.kind === 'stage.failed');
-
-  const getHumanKind = (kind: ActivityKind, p: WorkflowActivity['payload']): string => {
-    switch (kind) {
-      case 'stage.started': return 'Stage Started';
-      case 'stage.completed': return 'Stage Completed';
-      case 'stage.failed': return 'Stage Failed';
-      case 'step.started': return 'Step Started';
-      case 'step.completed': return 'Step Completed';
-      case 'text.delta': return 'Text Updated';
-      case 'text.completed': return 'Text Complete';
-      case 'tool.started': return `${displayText(p.tool, 'Tool')} Started`;
-      case 'tool.completed': return `${displayText(p.tool, 'Tool')} Completed`;
-      case 'tool.failed': return `${displayText(p.tool, 'Tool')} Failed`;
-      case 'status': return `Status: ${p.status}`;
-      default: return kind;
-    }
+  const toggleExpanded = (entryId: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(entryId)) next.delete(entryId);
+      else next.add(entryId);
+      return next;
+    });
   };
+
+  const renderedEntries =
+    entries.length > MAX_RENDERED_ENTRIES ? entries.slice(entries.length - MAX_RENDERED_ENTRIES) : entries;
+  const hiddenCount = entries.length - renderedEntries.length;
 
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
           <CardTitle className="flex items-center gap-2">
-            {isRunning ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Live Activity
-              </>
-            ) : (
-              'Activity History'
-            )}
+            {running && <Loader2 className="h-4 w-4 animate-spin" data-testid="activity-running" />}
+            Activity Timeline
           </CardTitle>
-          <CardDescription>
-            Execution {executionId.slice(0, 8)}... • 
-            {sseConnection === 'connected' && ' SSE connected'}
+          <CardDescription data-testid="activity-connection">
+            Execution {executionId.slice(0, 8)}… • {CONNECTION_LABEL[connection]}
           </CardDescription>
         </div>
-        <Badge variant={isRunning ? 'info' : 'secondary'}>
+        <Badge variant={running ? 'info' : 'secondary'} data-testid="activity-count">
           {activities.length} events
         </Badge>
       </CardHeader>
       <CardContent>
-        {loading && !error && activities.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
+        {loading && activities.length === 0 ? (
+          <div className="text-center py-8 text-muted-foreground" data-testid="activity-loading">
             <Loader2 className="h-6 w-6 mx-auto mb-2 animate-spin" />
             Loading activity history...
           </div>
-        ) : error ? (
-          <div className="text-center py-8 text-destructive">
+        ) : error !== null && entries.length === 0 ? (
+          <div className="text-center py-8 text-destructive" data-testid="activity-error">
             <AlertCircle className="h-6 w-6 mx-auto mb-2" />
-            {error}
+            <p className="mb-3">{error}</p>
+            <Button variant="outline" size="sm" onClick={() => setHistoryReloadKey((key) => key + 1)}>
+              Retry
+            </Button>
           </div>
         ) : (
-          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
-            {[...activities].reverse().map((activity) => (
-              <div key={activity.id} className="flex items-start gap-3 p-2 rounded-lg bg-muted/50 text-sm">
-                <Badge 
-                  variant={activityKindBadgeVariant(activity.kind, activity.payload)} 
-                  className="mt-0.5 flex-none shrink-0"
-                >
-                  {getHumanKind(activity.kind, activity.payload)}
-                </Badge>
-                <div className="flex-1 min-w-0">
-                  <span className="font-mono text-xs text-muted-foreground mr-2">
-                    {formatTimestamp(activity.timestamp)}
-                  </span>
-                  <span className="truncate">
-                    {activity.kind === 'tool.started' || activity.kind === 'tool.completed' || activity.kind === 'tool.failed'
-                      ? displayText(activity.payload.tool, 'Tool')
-                      : activity.kind === 'text.delta'
-                        ? displayText(activity.payload.text, 'Text updated...').slice(0, 60)
-                        : activity.kind === 'status'
-                          ? `Status: ${(activity.payload.status!)}`
-                          : getHumanKind(activity.kind, activity.payload)
-                    }
-                  </span>
-                </div>
+          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2" data-testid="activity-feed">
+            {hiddenCount > 0 && (
+              <div className="text-center text-xs text-muted-foreground py-1" data-testid="activity-truncated">
+                Showing the latest {renderedEntries.length} of {entries.length} entries
               </div>
-            ))}
-            {activities.length === 0 && !loading && (
-              <div className="text-center py-8 text-muted-foreground">
+            )}
+            {renderedEntries.map((entry) => {
+              const expanded = expandedIds.has(entry.id);
+              return (
+                <div
+                  key={entry.id}
+                  className="rounded-lg bg-muted/50 p-2 text-sm"
+                  data-testid="activity-entry"
+                  data-category={entry.category}
+                  data-stage-index={entry.stageIndex}
+                  data-timestamp={entry.timestamp}
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="font-mono text-xs text-muted-foreground pt-0.5 flex-none">
+                      {formatTimestamp(entry.timestamp)}
+                    </span>
+                    {/* Badge, toggle and content share one flexible column. The
+                        badge must never squeeze the content column: on narrow
+                        viewports a long badge previously collapsed the text to
+                        zero width. The column wraps internally instead. */}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          variant={toneVariant(entry.tone)}
+                          className="max-w-full shrink-0"
+                          data-testid="activity-entry-badge"
+                        >
+                          {entry.title}
+                        </Badge>
+                        <button
+                          type="button"
+                          className="flex-none text-muted-foreground hover:text-foreground"
+                          aria-expanded={expanded}
+                          aria-label={expanded ? 'Hide raw details' : 'Show raw details'}
+                          onClick={() => toggleExpanded(entry.id)}
+                          data-testid="activity-entry-toggle"
+                        >
+                          {expanded ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                      {entry.text !== undefined && (
+                        <p
+                          className={
+                            expanded
+                              ? 'whitespace-pre-wrap break-words'
+                              : 'line-clamp-2 break-words text-muted-foreground'
+                          }
+                          data-testid="activity-entry-text"
+                        >
+                          {entry.text}
+                        </p>
+                      )}
+                      {entry.detail !== undefined && (
+                        <p className="text-xs text-muted-foreground break-words" data-testid="activity-entry-detail">
+                          {entry.detail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {expanded && (
+                    <pre
+                      className="mt-2 max-h-40 overflow-auto rounded bg-muted p-2 text-xs"
+                      data-testid="activity-entry-raw"
+                    >
+                      {JSON.stringify(entry.sourceRows, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              );
+            })}
+            {entries.length === 0 && !loading && error === null && (
+              <div className="text-center py-8 text-muted-foreground" data-testid="activity-empty">
                 <Terminal className="h-6 w-6 mx-auto mb-2 opacity-50" />
                 Waiting for agent activity...
               </div>

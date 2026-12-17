@@ -1,3 +1,4 @@
+import activityFixtureSetup from './activity-fixture-server';
 import analyticsFixtureSetup from './analytics-fixture-server';
 import completionFixtureSetup from './completion-fixture-server';
 import executionsFixtureSetup from './executions-fixture-server';
@@ -32,6 +33,9 @@ import workflowModelFixtureSetup from './workflow-model-fixture-server';
  *                                      on 3119 (fake OpenAI provider on
  *                                      3120/3121), a separate instance of the
  *                                      model-management fixture script
+ *   - activity.spec.ts             -> .activity-e2e.db   on 3125
+ *                                      (malformed-event control endpoint
+ *                                      on 3126)
  */
 export default async function globalSetup(): Promise<() => void> {
   const stopAnalytics = await analyticsFixtureSetup();
@@ -43,6 +47,7 @@ export default async function globalSetup(): Promise<() => void> {
   const stopEventsPagination = await eventsPaginationFixtureSetup();
   const stopModelManagement = await modelManagementFixtureSetup();
   const stopWorkflowModel = await workflowModelFixtureSetup();
+  const stopActivity = await activityFixtureSetup();
 
   return () => {
     stopAnalytics();
@@ -54,5 +59,6 @@ export default async function globalSetup(): Promise<() => void> {
     stopEventsPagination();
     stopModelManagement();
     stopWorkflowModel();
+    stopActivity();
   };
 }
