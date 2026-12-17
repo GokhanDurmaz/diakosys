@@ -33,6 +33,7 @@ export type SupportedEventType =
   | { id: string; timestamp: number; eventType: "workflow.stage.started"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.stage.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.stage.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
+  | { id: string; timestamp: number; eventType: "workflow.decomposition"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.completed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.failed"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION }
   | { id: string; timestamp: number; eventType: "workflow.activity"; aggregateType: string; aggregateId: string; payload: Record<string, unknown>; schemaVersion: typeof EVENT_SCHEMA_VERSION };

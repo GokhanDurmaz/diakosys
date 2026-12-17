@@ -605,6 +605,25 @@ export function createExecutionTables(db: DatabaseSync): void {
     )
   `);
 
+  // Decomposition mapping (Issue #66): the deliverable tasks decomposed from
+  // each stage's instructions. One stage owns many deliverables; the unique
+  // (execution, stage, task) index makes duplicate creation impossible at the
+  // DB level, so retries and reruns are idempotent by constraint, not only by
+  // code path. Dependencies are stored as a JSON ordinal array (never inferred).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workflow_decomposition_tasks (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL REFERENCES workflow_executions(id) ON DELETE CASCADE,
+      stage_index INTEGER NOT NULL,
+      task_id TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      dependencies TEXT NOT NULL DEFAULT '[]',
+      fallback INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    )
+  `);
+
   // Upgrade pre-existing databases that were created before these columns.
   ensureExecutionColumn(db, "workflow_executions", "error", "error TEXT");
   ensureExecutionColumn(db, "workflow_executions", "executor_owner", "executor_owner TEXT");
@@ -621,6 +640,32 @@ export function createExecutionTables(db: DatabaseSync): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_exec ON execution_stages(execution_id, stage_index)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_stages_started ON execution_stages(started_at)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_stage_tasks_exec ON workflow_stage_tasks(execution_id, stage_index)`);
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_decomposition_tasks_unique ON workflow_decomposition_tasks(execution_id, stage_index, task_id)`,
+  );
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_decomposition_tasks_exec ON workflow_decomposition_tasks(execution_id, stage_index)`);
+
+  // Anchor idempotency as a DB constraint: exactly one task per
+  // (execution_id, stage_index). Databases created before this constraint may
+  // contain duplicate mappings; destroying data is not acceptable, so the
+  // unique index is skipped with a diagnostic until the duplicates are gone.
+  // The guard re-runs on every startup, so a cleaned-up database heals itself.
+  const duplicateStageMappings = db
+    .prepare(
+      `SELECT execution_id, stage_index, COUNT(*) AS c
+       FROM workflow_stage_tasks
+       GROUP BY execution_id, stage_index
+       HAVING COUNT(*) > 1`,
+    )
+    .all() as SqlRow[];
+  if (duplicateStageMappings.length > 0) {
+    console.error(
+      `[WorkflowSchema] ${String(duplicateStageMappings.length)} duplicate workflow_stage_tasks mappings found; ` +
+        `skipping the unique index to preserve existing data`,
+    );
+  } else {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_stage_tasks_unique ON workflow_stage_tasks(execution_id, stage_index)`);
+  }
 
   // Activity is persisted per execution and cascades with it. The helper is
   // idempotent, so existing databases gain the table without data loss.

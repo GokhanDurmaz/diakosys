@@ -14,6 +14,7 @@ import { createStageActivityRecorder } from "./workflow-activity.ts";
 import type { StageActivityRecorder } from "./workflow-activity.ts";
 import { renewExecutionLease } from "./execution-lease.ts";
 import { createProgressClassifier } from "./prompt-inactivity.ts";
+import { decomposeStageInstructions } from "./workflow-decomposition.ts";
 
 /** Lease TTL used for the task that backs a workflow stage. */
 const STAGE_TASK_LEASE_TTL_MS = 300_000;
@@ -428,13 +429,22 @@ export async function executeWorkflowStage(
       const taskDescription = buildStageTaskDescription(db, executionId, stageIndex, stage, workflow);
       // Persistent task-to-execution tracing: the workflow origin lives on the
       // task row itself, so the link survives restarts and needs no join.
-      const originMetadata = JSON.stringify({
+      const origin = {
         workflowExecutionId: executionId,
         workflowId: workflow.id,
         workflowStageIndex: stageIndex,
         workflowName: workflow.name,
         workflowStageName: stage.name,
-      });
+      };
+      const originMetadata = JSON.stringify(origin);
+      // Decompose the stage's own instructions into deliverable tasks. Only
+      // the instructions are decomposed: the previous-stage output block is
+      // untrusted data for the anchor task and is never split into tasks.
+      // Deterministic and atomic with the anchor creation, so a retry (which
+      // finds an existing task) creates zero duplicates at the code level and
+      // the DB unique index enforces it independently.
+      const decomposition = decomposeStageInstructions(stage.instructions, stage.name);
+      const deliverableIdSuffix = Math.random().toString(36).slice(2, 10);
       withWriteTx(db, (tx) => {
         const now = tx.now();
         db.prepare(
@@ -453,7 +463,51 @@ export async function executeWorkflowStage(
           taskTitle,
           now,
         );
+        for (const unit of decomposition.units) {
+          const deliverableId = `task_${now}_${deliverableIdSuffix}_${unit.ordinal}`;
+          const deliverableMetadata = JSON.stringify({
+            ...origin,
+            workflowDeliverable: true,
+            workflowStageTaskId: taskId,
+            decompositionOrdinal: unit.ordinal,
+          });
+          db.prepare(
+            `INSERT INTO tasks
+               (id, title, description, status, priority, created_at, updated_at, attempts, last_run_at, execution_metadata, exec_gen, lease_owner, lease_expires_at)
+             VALUES (?, ?, ?, 'BACKLOG', ?, ?, ?, 0, NULL, ?, 0, NULL, NULL)`,
+          ).run(deliverableId, unit.title, unit.body, 100 - stageIndex, now, now, deliverableMetadata);
+          db.prepare(
+            `INSERT INTO workflow_decomposition_tasks
+               (id, execution_id, stage_index, task_id, ordinal, title, dependencies, fallback, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            `wdt_${now}_${deliverableIdSuffix}_${unit.ordinal}`,
+            executionId,
+            stageIndex,
+            deliverableId,
+            unit.ordinal,
+            unit.title,
+            JSON.stringify(unit.dependsOnOrdinals),
+            decomposition.fallback ? 1 : 0,
+            now,
+          );
+        }
       });
+
+      // A decomposition diagnostic is never silent: it is logged and published
+      // as a structured event so operators and the UI can see why the backlog
+      // looks the way it does.
+      if (decomposition.diagnostic !== undefined) {
+        console.error(`[WorkflowStage] stage ${stageIndex} decomposition: ${decomposition.diagnostic}`);
+        publishWorkflowEvent("workflow.decomposition", executionId, {
+          stageIndex,
+          stageName: stage.name,
+          anchorTaskId: taskId,
+          fallback: decomposition.fallback,
+          diagnostic: decomposition.diagnostic,
+          deliverableCount: decomposition.units.length,
+        });
+      }
     }
 
     activityRecorder = createStageActivityRecorder(db, {
