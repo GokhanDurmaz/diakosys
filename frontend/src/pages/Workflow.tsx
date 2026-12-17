@@ -632,7 +632,7 @@ export function WorkflowPage() {
             const orderedStages = [...workflow.stages].sort((a, b) => a.order - b.order);
 
             return (
-              <Card key={workflow.id}>
+              <Card key={workflow.id} data-workflow-id={workflow.id}>
                 <CardHeader>
                   <div className="flex items-start justify-between">
                     <div>
