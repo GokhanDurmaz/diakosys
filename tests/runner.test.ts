@@ -111,7 +111,7 @@ void test("failing execution transitions to FAILED with persisted error metadata
   }
 });
 
-void test("prompt timeout returns FAILED in-band instead of throwing from the timer", async () => {
+void test("prompt inactivity timeout returns FAILED in-band instead of throwing from the timer", async () => {
   const s = setup();
   try {
     const t = s.store.addTask({ title: "hangs forever" });
@@ -124,12 +124,15 @@ void test("prompt timeout returns FAILED in-band instead of throwing from the ti
       coordinator: coordinatorAuth(s.db),
       taskLeaseTtlMs: 120_000,
       noHeartbeat: true,
-      promptTimeoutMs: 25,
+      inactivityTimeoutMs: 25,
     });
 
     assert.ok(outcome);
     assert.equal(outcome.state, "FAILED");
-    assert.match(outcome.output, /prompt timed out after 25ms \(no completion within the stage prompt deadline\)/);
+    assert.match(
+      outcome.output,
+      /prompt inactivity timeout: no meaningful progress for 25ms \(no meaningful progress observed since the prompt started\)/,
+    );
 
     // The abort is attempted after the timeout rejection; let its microtasks run.
     await new Promise((resolve) => setImmediate(resolve));
