@@ -2,7 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
-import { Loader2, Terminal, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  Loader2,
+  Terminal,
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  MessageSquare,
+  Wrench,
+  Layers,
+  Footprints,
+  Activity as ActivityIcon,
+} from 'lucide-react';
 import type { WorkflowActivity } from '../api/types';
 import { api } from '../api/client';
 import { parseLiveEvent } from '../api/live-events';
@@ -14,6 +25,7 @@ import {
   parsePersistedActivity,
   formatTimestamp,
   MAX_RENDERED_ENTRIES,
+  type ActivityEntryCategory,
   type ActivityTone,
 } from './activity-feed';
 
@@ -36,6 +48,27 @@ function toneVariant(tone: ActivityTone): 'default' | 'secondary' | 'destructive
       return 'secondary';
     case 'neutral':
       return 'default';
+  }
+}
+
+/**
+ * One icon per entry class so agent messages, tool operations, stage/step
+ * transitions and status events are distinguishable at a glance, independent
+ * of the badge text. Decorative only (aria-hidden); the badge carries the
+ * accessible label.
+ */
+function categoryIcon(category: ActivityEntryCategory) {
+  switch (category) {
+    case 'message':
+      return <MessageSquare className="h-4 w-4" />;
+    case 'tool':
+      return <Wrench className="h-4 w-4" />;
+    case 'stage':
+      return <Layers className="h-4 w-4" />;
+    case 'step':
+      return <Footprints className="h-4 w-4" />;
+    case 'status':
+      return <ActivityIcon className="h-4 w-4" />;
   }
 }
 
@@ -237,6 +270,13 @@ export function ActivityMonitor({
                         zero width. The column wraps internally instead. */}
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="flex-none text-muted-foreground"
+                          aria-hidden="true"
+                          data-testid="activity-entry-icon"
+                        >
+                          {categoryIcon(entry.category)}
+                        </span>
                         <Badge
                           variant={toneVariant(entry.tone)}
                           className="max-w-full shrink-0"

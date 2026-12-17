@@ -20,6 +20,10 @@
  * Seeded fixtures (idempotent — the database file is recreated on startup):
  *   - wf_activity_history    completed 2-stage execution with a rich persisted
  *                            feed (every event kind, grouped text deltas)
+ *   - wf_activity_messages   completed 1-stage execution whose feed holds three
+ *                            logical agent messages (separated by
+ *                            text.completed) around independent tool events
+ *                            (Issue #63)
  *   - wf_activity_running    running execution with a valid executor lease;
  *                            stage 0 completed, stage 1 in flight
  *   - wf_activity_noactivity completed execution with zero activity rows
@@ -27,6 +31,9 @@
  *                            triggers one to observe live updates
  *   - wf_activity_fail       1 stage (agent-fail), no executions; the spec
  *                            triggers one to observe failure descriptions
+ *   - wf_activity_messages_live 1 stage (agent-messages), no executions; the
+ *                            spec triggers one to observe multiple logical
+ *                            messages streaming around tool events (Issue #63)
  *   - wf_activity_malformed  completed 1-stage execution with a single row;
  *                            the control endpoint's malformed envelopes and
  *                            valid probe target exactly this execution id, so
@@ -55,10 +62,12 @@ const dbPath = process.env.E2E_FIXTURE_DB ?? path.join(process.cwd(), ".activity
 
 const AGENT_LIVE = "agent-live";
 const AGENT_FAIL = "agent-fail";
+const AGENT_MESSAGES = "agent-messages";
 
 const CATALOG_AGENTS: AgentDescriptor[] = [
   { id: AGENT_LIVE, name: "Live Activity Agent", description: "Streams a scripted activity timeline", mode: "all", hidden: false },
   { id: AGENT_FAIL, name: "Failing Activity Agent", description: "Fails with a provider error", mode: "all", hidden: false },
+  { id: AGENT_MESSAGES, name: "Multi-Message Activity Agent", description: "Streams multiple logical messages around tool executions", mode: "all", hidden: false },
 ];
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -98,6 +107,64 @@ class ActivityFixtureAdapter implements OpenCodeAdapter {
       emit?.({ type: "status", status: "error" });
       emit?.({ type: "tool.failed", tool: "bash", toolCallId: "call_fail" });
       throw new Error("fixture provider failure: model unavailable");
+    }
+
+    // Multi-message timeline (~7s, Issue #63): message 2 streams as three
+    // chunks AFTER the dialog has subscribed, so the suite observes live
+    // accumulation into ONE "Agent Message" entry. `text.completed` closes
+    // each logical message; tool events stay independent entries between
+    // messages, including a visible tool failure. 16 scripted events + the
+    // executor's stage.started/stage.completed = 18 rows -> 12 entries.
+    if (input.agent === AGENT_MESSAGES) {
+      emit?.({ type: "step.started", step: 1 });
+      await delay(300);
+      emit?.({ type: "text.delta", text: "First message opens the turn." });
+      await delay(400);
+      emit?.({ type: "text.completed" });
+      await delay(300);
+      emit?.({ type: "tool.started", tool: "read", toolCallId: "call_live_r" });
+      await delay(500);
+      emit?.({ type: "text.delta", text: "Second message accumulates " });
+      await delay(400);
+      emit?.({ type: "text.delta", text: "across chunks " });
+      await delay(400);
+      emit?.({ type: "text.delta", text: "while streaming." });
+      await delay(300);
+      emit?.({ type: "text.completed" });
+      await delay(400);
+      emit?.({ type: "tool.completed", tool: "read", toolCallId: "call_live_r", durationMs: 850 });
+      await delay(400);
+      emit?.({ type: "text.delta", text: "Third message follows the tool." });
+      await delay(300);
+      emit?.({ type: "text.completed" });
+      await delay(300);
+      emit?.({ type: "tool.started", tool: "bash", toolCallId: "call_live_b" });
+      await delay(400);
+      emit?.({ type: "tool.failed", tool: "bash", toolCallId: "call_live_b" });
+      await delay(400);
+      emit?.({ type: "text.delta", text: "Fourth message after the failure." });
+      await delay(300);
+      emit?.({ type: "text.completed" });
+      await delay(300);
+      emit?.({
+        type: "step.completed",
+        step: 1,
+        finish: "stop",
+        tokens: { input: 200, output: 80 },
+      });
+      await delay(1500);
+
+      return {
+        sessionId: "ses_fixture",
+        finish: "stop",
+        role: "assistant",
+        text:
+          "First message opens the turn." +
+          "Second message accumulates across chunks while streaming." +
+          "Third message follows the tool." +
+          "Fourth message after the failure.",
+        raw: { info: { finish: "stop", role: "assistant" }, parts: [] },
+      };
     }
 
     // Streaming success timeline (~7s) so live updates are observable while
@@ -235,6 +302,35 @@ function seed(): void {
   addActivity("exec_activity_history", 1, "stage.started", t0 + 46_000, { stageName: "Implement", agentId: AGENT_LIVE, taskId: "task_hist_1" });
   addActivity("exec_activity_history", 1, "stage.completed", t0 + 106_000, { stageName: "Implement", agentId: AGENT_LIVE, taskId: "task_hist_1", durationMs: 60_000 });
 
+  // 1b. Multi-message history (Issue #63): three logical agent messages, each
+  //     closed by `text.completed`, around independent tool entries. The two
+  //     deltas of message 1 collapse into ONE entry; the three
+  //     `text.completed` markers never render. 15 rows -> 11 entries.
+  insWorkflow.run("wf_activity_messages", "Message Boundary Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_msg_main", "wf_activity_messages", "Messages Stage", `["${AGENT_MESSAGES}"]`, 0);
+  insExec.run(
+    "exec_activity_messages", "wf_activity_messages", "completed", 1, 1,
+    NOW - 15 * MINUTE, NOW - 15 * MINUTE + 45_000, NOW - 15 * MINUTE + 45_000, null,
+  );
+  insExecStage.run("es_msg_0", "exec_activity_messages", 0, "success", `["${AGENT_MESSAGES}"]`, NOW - 15 * MINUTE, NOW - 15 * MINUTE + 45_000, null);
+
+  const tm = NOW - 15 * MINUTE;
+  addActivity("exec_activity_messages", 0, "stage.started", tm, { stageName: "Messages Stage", agentId: AGENT_MESSAGES, taskId: "task_msg_0" });
+  addActivity("exec_activity_messages", 0, "step.started", tm + 1_000, { step: 1 });
+  addActivity("exec_activity_messages", 0, "text.delta", tm + 2_000, { text: "First logical message: analyzing " });
+  addActivity("exec_activity_messages", 0, "text.delta", tm + 2_400, { text: "the repository layout." });
+  addActivity("exec_activity_messages", 0, "text.completed", tm + 2_600, {});
+  addActivity("exec_activity_messages", 0, "tool.started", tm + 3_000, { tool: "read", toolCallId: "call_read_m" });
+  addActivity("exec_activity_messages", 0, "tool.completed", tm + 4_200, { tool: "read", toolCallId: "call_read_m", durationMs: 1200 });
+  addActivity("exec_activity_messages", 0, "text.delta", tm + 5_000, { text: "Second message after the read tool." });
+  addActivity("exec_activity_messages", 0, "text.completed", tm + 5_200, {});
+  addActivity("exec_activity_messages", 0, "tool.started", tm + 6_000, { tool: "bash", toolCallId: "call_bash_m" });
+  addActivity("exec_activity_messages", 0, "tool.failed", tm + 7_000, { tool: "bash", toolCallId: "call_bash_m" });
+  addActivity("exec_activity_messages", 0, "text.delta", tm + 8_000, { text: "Third message after the failed tool." });
+  addActivity("exec_activity_messages", 0, "text.completed", tm + 8_200, {});
+  addActivity("exec_activity_messages", 0, "status", tm + 9_000, { status: "retry", attempt: 1 });
+  addActivity("exec_activity_messages", 0, "stage.completed", tm + 45_000, { stageName: "Messages Stage", agentId: AGENT_MESSAGES, taskId: "task_msg_0", durationMs: 45_000 });
+
   // 2. Running execution with a valid executor lease: stage 0 completed,
   //    stage 1 started without a terminal outcome. A per-stage running
   //    heuristic must keep the feed marked as running here.
@@ -281,11 +377,15 @@ function seed(): void {
   insExecStage.run("es_malformed_0", "exec_activity_malformed", 0, "success", `["${AGENT_LIVE}"]`, NOW - 5 * MINUTE, NOW - 4 * MINUTE, null);
   addActivity("exec_activity_malformed", 0, "stage.started", NOW - 5 * MINUTE, { stageName: "Probe Stage", agentId: AGENT_LIVE, taskId: "task_malformed_0" });
 
-  // 5./6. Spec-triggered workflows (no executions until the suite runs them).
+  // 5./6./7. Spec-triggered workflows (no executions until the suite runs them).
   insWorkflow.run("wf_activity_live", "Live Activity Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
   insStage.run("stg_live", "wf_activity_live", "Live Stage", `["${AGENT_LIVE}"]`, 0);
   insWorkflow.run("wf_activity_fail", "Failing Activity Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
   insStage.run("stg_fail", "wf_activity_fail", "Failing Stage", `["${AGENT_FAIL}"]`, 0);
+  // Multi-message streaming: agent-messages emits four logical messages
+  // around independent tool events (see the AGENT_MESSAGES prompt timeline).
+  insWorkflow.run("wf_activity_messages_live", "Message Boundary Live Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_msg_live", "wf_activity_messages_live", "Streaming Stage", `["${AGENT_MESSAGES}"]`, 0);
 
   closeDatabase(db);
 }

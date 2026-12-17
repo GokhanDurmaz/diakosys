@@ -1,11 +1,21 @@
 /**
  * Display logic for the Workflow Monitor activity timeline.
  *
- * Pure functions only, so the rendering rules are testable without a browser:
- * parsing and merging of persisted and live activity rows, human-readable
- * descriptions per event class, and grouping of token-stream text deltas into
- * one agent-message entry. Malformed input is rejected (null) instead of
- * rendered, so a bad event can never crash the feed.
+ * Pure functions only, so the rendering rules are testable without a browser
+ * (the backend `node --test` suite imports this module directly, which is why
+ * the relative imports carry explicit `.ts` extensions — the same convention
+ * as `frontend/src/utils/events-query.ts`).
+ *
+ * Semantic separation: agent-generated text and execution events are two
+ * distinct entry classes in one chronological timeline. Consecutive
+ * `text.delta` rows of one logical message accumulate into a single
+ * "Agent Message" entry (no per-token rows). The message ends at a real
+ * lifecycle boundary — `text.completed` (the adapter's per-message end
+ * marker) or any execution event (step/tool/stage/status) — and later deltas
+ * open a NEW entry. Messages are never merged across those boundaries and
+ * execution events are never merged into agent text. Malformed input is
+ * rejected (null) instead of rendered, so a bad event can never crash the
+ * feed.
  *
  * Transport contract (src/workflow-activity.ts `publishActivity`): the live
  * `workflow.activity` SSE payload is FLAT — the whitelisted activity payload
@@ -17,8 +27,8 @@ import type {
   WorkflowActivity,
   WorkflowActivityKind,
   WorkflowActivityPayload,
-} from '../api/types';
-import { isRecord, readNumber, readString } from '../utils/json';
+} from '../api/types.ts';
+import { isRecord, readNumber, readString } from '../utils/json.ts';
 
 const ACTIVITY_KINDS = new Set<string>([
   'stage.started',
@@ -280,10 +290,11 @@ export function describeActivity(
       return { title: `Status: ${status}`, tone: 'secondary' };
     }
     // text.delta / text.completed are grouped into message entries by
-    // buildFeedEntries and never described as standalone rows.
+    // buildFeedEntries and never described as standalone rows; text.completed
+    // is the per-message lifecycle boundary that closes the open entry.
     case 'text.delta':
     case 'text.completed':
-      return { title: 'Agent message', tone: 'neutral' };
+      return { title: 'Agent Message', tone: 'neutral' };
   }
 }
 
@@ -309,50 +320,67 @@ function categoryFor(kind: WorkflowActivityKind): ActivityEntryCategory {
 }
 
 /**
- * Turn chronological activity rows into render entries. Consecutive text
- * deltas of the same stage collapse into ONE agent-message entry (the backend
- * already coalesces the token stream; this keeps the UI a timeline, not a
- * transcript). A `text.completed` finalizes the open message instead of
- * adding a row. Everything else renders as its own described entry.
+ * Turn chronological activity rows into render entries.
+ *
+ * Agent messages: consecutive `text.delta` rows of one logical message
+ * collapse into ONE "Agent Message" entry (the backend already coalesces the
+ * token stream; this keeps the UI a timeline, not a transcript). The open
+ * message is closed by a real lifecycle boundary — `text.completed` (the
+ * adapter's per-message end marker) or any execution event — so later deltas
+ * open a NEW entry instead of merging into an older message. This is what
+ * keeps one logical message per entry and prevents indefinite merging.
+ *
+ * Execution events: step, tool, stage and status rows each render as their
+ * own described entry, never merged into agent text. Entry order always
+ * follows the chronological row order, so an event between two messages
+ * stays between them.
  */
 export function buildFeedEntries(activities: WorkflowActivity[]): ActivityFeedEntry[] {
   const entries: ActivityFeedEntry[] = [];
+  // The message the latest text rows still belong to, if any. null means the
+  // previous message was finalized (or none was open), so the next delta
+  // starts a fresh entry.
+  let openMessage: ActivityFeedEntry | null = null;
+
   for (const activity of activities) {
     const { kind, payload, stageIndex } = activity;
 
     if (kind === 'text.delta') {
       const text = payload.text;
       if (text === undefined || text.length === 0) continue;
-      const last = entries[entries.length - 1];
-      if (
-        last?.category === 'message' &&
-        last.stageIndex === stageIndex &&
-        last.text !== undefined
-      ) {
-        last.text += text;
-        last.lastTimestamp = activity.timestamp;
-        last.sourceRows.push(activity);
+      if (openMessage !== null && openMessage.stageIndex === stageIndex) {
+        // Message entries always carry text (set when the entry was opened);
+        // ?? '' only satisfies the optional field type.
+        openMessage.text = (openMessage.text ?? '') + text;
+        openMessage.lastTimestamp = activity.timestamp;
+        openMessage.sourceRows.push(activity);
         continue;
       }
-      entries.push({
+      openMessage = {
         id: activity.id,
         stageIndex,
         timestamp: activity.timestamp,
         lastTimestamp: activity.timestamp,
         category: 'message',
-        title: 'Agent message',
+        title: 'Agent Message',
         tone: 'neutral',
         text,
         sourceRows: [activity],
-      });
+      };
+      entries.push(openMessage);
       continue;
     }
 
     if (kind === 'text.completed') {
-      // Finalizes the open message; never a standalone row.
+      // Message lifecycle boundary: finalize the open message. Never a
+      // standalone row; later deltas open a new entry.
+      openMessage = null;
       continue;
     }
 
+    // Any execution event (step/tool/stage/status) closes the open message:
+    // agent text is never grouped across it.
+    openMessage = null;
     const description = describeActivity(kind, payload);
     entries.push({
       id: activity.id,

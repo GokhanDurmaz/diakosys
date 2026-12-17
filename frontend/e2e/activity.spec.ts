@@ -19,6 +19,12 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
  *   8. raw-detail access              -> "expands raw details..."
  *   9. empty/malformed handling       -> empty + malformed + error tests
  *  10. existing Monitor preserved     -> "preserves the monitor dialog..."
+ *
+ * Issue #63 additions (semantic message/event separation):
+ *   - "renders separate agent messages..."  -> multi-message history: one
+ *     entry per logical message, tool entries between them, exact DOM order
+ *   - "streams multiple messages..."        -> live interleaving of four
+ *     messages around tool events, reopen dedup, raw message source rows
  */
 
 const FIXTURE_API = 'http://127.0.0.1:3125';
@@ -160,6 +166,78 @@ test('renders the persisted history as a human-readable chronological timeline',
   expect([...timestamps].sort((a, b) => a - b)).toEqual(timestamps);
 });
 
+test('renders separate agent messages and execution events as distinct entries (Issue #63)', async ({ page }) => {
+  await routeToFixture(page);
+  await openActivityTab(page, 'wf_activity_messages');
+
+  await expect(page.getByTestId('activity-feed')).toBeVisible();
+  // 15 persisted rows: three logical messages (each closed by text.completed)
+  // around independent tool and lifecycle entries -> 11 entries.
+  await expect(page.getByTestId('activity-entry')).toHaveCount(11);
+  await expect(page.getByTestId('activity-count')).toHaveText('15 events');
+
+  // Exact DOM order: messages and execution events interleave without
+  // reordering; tool entries stay between the messages they surround.
+  const badges = await page
+    .locator('[data-testid="activity-entry-badge"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
+  expect(badges).toEqual([
+    'Stage started — Messages Stage',
+    'Step 1 started',
+    'Agent Message',
+    'Running tool: read',
+    'Tool completed: read',
+    'Agent Message',
+    'Running tool: bash',
+    'Tool failed: bash',
+    'Agent Message',
+    'Provider retrying',
+    'Stage completed — Messages Stage',
+  ]);
+
+  const categories = await page
+    .locator('[data-testid="activity-entry"]')
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.category));
+  expect(categories).toEqual([
+    'stage', 'step', 'message', 'tool', 'tool', 'message', 'tool', 'tool', 'message', 'status', 'stage',
+  ]);
+
+  // One logical message = one entry; the two deltas of message 1 merged.
+  const messageEntries = page
+    .getByTestId('activity-entry')
+    .filter({ has: page.getByTestId('activity-entry-text') });
+  await expect(messageEntries).toHaveCount(3);
+  await expect(messageEntries.nth(0)).toContainText('First logical message: analyzing the repository layout.');
+  await expect(messageEntries.nth(1)).toContainText('Second message after the read tool.');
+  await expect(messageEntries.nth(2)).toContainText('Third message after the failed tool.');
+
+  // Regression pin for the old merging bug: no single entry may contain two
+  // logical messages (the boundary markers must close the open entry).
+  await expect(
+    page
+      .getByTestId('activity-entry')
+      .filter({ hasText: 'First logical message' })
+      .filter({ hasText: 'Second message after the read tool.' }),
+  ).toHaveCount(0);
+
+  // Distinct tools are identifiable by name; the failure is visible.
+  await expect(page.getByTestId('activity-entry-badge').filter({ hasText: 'Running tool: read' })).toHaveCount(1);
+  await expect(page.getByTestId('activity-entry-badge').filter({ hasText: 'Tool completed: read' })).toHaveCount(1);
+  await expect(page.getByTestId('activity-entry-badge').filter({ hasText: 'Running tool: bash' })).toHaveCount(1);
+  await expect(page.getByTestId('activity-entry-badge').filter({ hasText: 'Tool failed: bash' })).toHaveCount(1);
+  await expect(page.getByText('Took 1.2s')).toBeVisible();
+  await expect(page.getByText('Attempt 1')).toBeVisible();
+
+  // Chronological order preserved.
+  const timestamps = await page
+    .locator('[data-testid="activity-entry"]')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => Number((node as HTMLElement).dataset.timestamp)),
+    );
+  expect(timestamps).toHaveLength(11);
+  expect([...timestamps].sort((a, b) => a - b)).toEqual(timestamps);
+});
+
 test('keeps the running indicator for an execution with a stage in flight', async ({ page }) => {
   await routeToFixture(page);
   await openActivityTab(page, 'wf_activity_running');
@@ -296,6 +374,68 @@ test('streams live updates and does not duplicate rows on reopen', async ({ page
   await expect(page.getByTestId('activity-feed')).toBeVisible();
   await expect(page.getByTestId('activity-count')).toHaveText('10 events');
   await expect(page.getByTestId('activity-entry')).toHaveCount(8);
+  expect(executionId).toMatch(/^exec_/);
+});
+
+test('streams multiple messages around tool events without duplicates on reopen (Issue #63)', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+
+  const executionId = await startExecution('wf_activity_messages_live');
+  // Persist the first events (stage.started, step.started, message 1, tool
+  // started) before the dialog subscribes; message 2 streams in live.
+  await page.waitForTimeout(1_500);
+  await openActivityTab(page, 'wf_activity_messages_live');
+
+  await expect(page.getByTestId('activity-feed')).toBeVisible();
+  await expect(page.getByTestId('activity-running')).toBeVisible();
+  // The pre-subscription message rendered from history.
+  await expect(
+    page.getByTestId('activity-entry-text').filter({ hasText: 'First message opens the turn.' }),
+  ).toBeVisible();
+
+  // Message 2 streams as three chunks after subscription and accumulates
+  // into ONE entry; the read tool completion arrives as its own entry.
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Tool completed: read' }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  const secondMessage = page.getByTestId('activity-entry').filter({ hasText: 'Second message' });
+  await expect(secondMessage).toHaveCount(1);
+  await expect(secondMessage).toContainText('Second message accumulates across chunks while streaming.');
+
+  // Messages 3 and 4 follow the tools as separate entries; the failed bash
+  // tool is its own visible entry between them.
+  await expect(
+    page.getByTestId('activity-entry-text').filter({ hasText: 'Third message follows the tool.' }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Tool failed: bash' }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByTestId('activity-entry-text').filter({ hasText: 'Fourth message after the failure.' }),
+  ).toBeVisible({ timeout: 15_000 });
+
+  // The execution finalizes: 18 rows -> 12 entries, four agent messages.
+  await waitForExecutionStatus('wf_activity_messages_live', executionId, 'completed', 20_000);
+  await expect(page.getByTestId('activity-running')).toHaveCount(0);
+  await expect(page.getByTestId('activity-count')).toHaveText('18 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(12);
+  await expect(
+    page.getByTestId('activity-entry').filter({ has: page.getByTestId('activity-entry-text') }),
+  ).toHaveCount(4);
+
+  // Raw details: the second message entry exposes its three source delta rows.
+  await secondMessage.getByTestId('activity-entry-toggle').click();
+  await expect(secondMessage.getByTestId('activity-entry-raw')).toContainText('"text": "Second message accumulates ');
+
+  // Reopen: refetched history overlaps the live rows; ids must dedup.
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await openActivityTab(page, 'wf_activity_messages_live');
+  await expect(page.getByTestId('activity-feed')).toBeVisible();
+  await expect(page.getByTestId('activity-count')).toHaveText('18 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(12);
   expect(executionId).toMatch(/^exec_/);
 });
 
