@@ -203,6 +203,58 @@ function markExecutionFailed(db: DatabaseSync, executionId: string, error: strin
   return Number(result.changes) === 1;
 }
 
+/** Bounded excerpt of the stage output carried in the completion evidence note. */
+const COMPLETION_EXCERPT_CHARS = 400;
+
+/**
+ * Complete the task backing a successfully executed stage: VERIFYING → DONE
+ * under the lease the runner still holds, with the stage completion as the
+ * persisted result note (the completion history reads it without extra
+ * queries). Idempotent: an already-completed task is left alone.
+ *
+ * A completion problem never fails the stage — the stage itself succeeded.
+ * It is surfaced as a diagnostic and the task stays in its current state, so
+ * no successful execution can hide a stranded task behind a success report.
+ */
+export function completeStageTask(
+  store: TaskStore,
+  taskId: string,
+  lease: { owner: string; execGen: number; ttlMs: number },
+  workflow: Workflow,
+  stage: WorkflowStage,
+  output: string,
+): void {
+  const task = store.getTask(taskId);
+  if (task === undefined) {
+    console.error(`[WorkflowStage] stage task ${taskId} disappeared before completion`);
+    return;
+  }
+  if (task.status === "DONE") return;
+  const excerpt = output.trim().slice(0, COMPLETION_EXCERPT_CHARS);
+  const note =
+    `Workflow stage "${stage.name}" of "${workflow.name}" completed successfully.` +
+    (excerpt === "" ? "" : ` Result: ${excerpt}`);
+  try {
+    const completed = store.recordVerdictHeld(
+      taskId,
+      { owner: lease.owner, execGen: lease.execGen },
+      { completionNote: note.slice(0, 2000), workflowCompletedAt: Date.now() },
+      "DONE",
+      note.slice(0, 2000),
+    );
+    if (completed === undefined) {
+      console.error(
+        `[WorkflowStage] stage task ${taskId} completion skipped: lease no longer held; the recovery path owns the row`,
+      );
+    }
+  } catch (err) {
+    console.error(
+      `[WorkflowStage] stage task ${taskId} completion failed:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
 /**
  * Execute a single workflow stage through the existing task execution engine.
  *
@@ -374,13 +426,22 @@ export async function executeWorkflowStage(
     const taskId = existingTaskId ?? `task_${startedAt}_${Math.random().toString(36).slice(2, 12)}`;
     if (existingTaskId === null) {
       const taskDescription = buildStageTaskDescription(db, executionId, stageIndex, stage, workflow);
+      // Persistent task-to-execution tracing: the workflow origin lives on the
+      // task row itself, so the link survives restarts and needs no join.
+      const originMetadata = JSON.stringify({
+        workflowExecutionId: executionId,
+        workflowId: workflow.id,
+        workflowStageIndex: stageIndex,
+        workflowName: workflow.name,
+        workflowStageName: stage.name,
+      });
       withWriteTx(db, (tx) => {
         const now = tx.now();
         db.prepare(
           `INSERT INTO tasks
              (id, title, description, status, priority, created_at, updated_at, attempts, last_run_at, execution_metadata, exec_gen, lease_owner, lease_expires_at)
            VALUES (?, ?, ?, 'BACKLOG', ?, ?, ?, 0, NULL, ?, 0, NULL, NULL)`,
-        ).run(taskId, taskTitle, taskDescription, 100 - stageIndex, now, now, JSON.stringify({}));
+        ).run(taskId, taskTitle, taskDescription, 100 - stageIndex, now, now, originMetadata);
         db.prepare(
           `INSERT INTO workflow_stage_tasks (id, execution_id, stage_index, task_id, title, created_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -510,6 +571,11 @@ export async function executeWorkflowStage(
     });
 
     activityRecorder.finish("completed");
+
+    // The stage succeeded: complete its task under the lease the runner still
+    // holds so a successful execution never leaves the task stranded in an
+    // active state. A completion problem is a diagnostic, not a stage failure.
+    completeStageTask(store, taskId, outcome.lease, workflow, stage, output);
 
     return { success: true, output, taskId };
   } catch (err) {
