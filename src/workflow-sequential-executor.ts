@@ -8,9 +8,7 @@ import type { SupportedEventType } from "./events.ts";
 import { eventBus } from "./events.ts";
 import { withWriteTx } from "./tx.ts";
 import { executeWorkflowStage } from "./workflow-execution.ts";
-
-/** How long a claimed execution stays owned before another executor may take over. */
-const EXECUTION_LEASE_TTL_MS = 10 * 60_000;
+import { EXECUTION_LEASE_TTL_MS, renewExecutionLease } from "./execution-lease.ts";
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
@@ -110,24 +108,6 @@ function claimExecutionForRetry(
     };
     return { claimed: true, generation: Number(row.exec_gen) };
   });
-}
-
-function renewExecutionLease(
-  db: DatabaseSync,
-  executionId: string,
-  owner: string,
-  generation: number,
-  ttlMs: number,
-): boolean {
-  const now = Date.now();
-  const result = db
-    .prepare(
-      `UPDATE workflow_executions
-       SET executor_lease_expires_at = ?, updated_at = ?
-       WHERE id = ? AND executor_owner = ? AND exec_gen = ? AND status = 'running'`,
-    )
-    .run(now + ttlMs, now, executionId, owner, generation);
-  return Number(result.changes) === 1;
 }
 
 function releaseExecutionLease(
@@ -369,6 +349,10 @@ export async function executeWorkflowSequentially(
         workflow,
         coordinatorAuthority,
         workflow.projectDirectory,
+        // Hand the execution lease to the stage so it can renew it while the
+        // stage keeps making meaningful progress; a stage that runs longer
+        // than the lease TTL is not reclaimed while it is still alive.
+        { owner, generation: claim.generation, ttlMs: EXECUTION_LEASE_TTL_MS },
       );
 
       if (!result.success) {

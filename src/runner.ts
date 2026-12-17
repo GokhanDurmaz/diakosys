@@ -5,6 +5,15 @@ import type { OpenCodeAdapter, OpenCodeActivity } from "./opencode.ts";
 import type { LifecycleLogger } from "./lifecycle.ts";
 import { claimTask, claimTaskById } from "./queue.ts";
 import type { CoordinatorAuthority } from "./locks.ts";
+import { createInactivityWatchdog, PromptInactivityError } from "./prompt-inactivity.ts";
+import type { InactivityWatchdog } from "./prompt-inactivity.ts";
+
+/**
+ * Default inactivity window for prompts when the caller configures none (ms).
+ * The prompt fails only when no meaningful progress is observed for this long;
+ * elapsed total duration alone never fails it.
+ */
+export const DEFAULT_INACTIVITY_TIMEOUT_MS = 60_000;
 
 export type ExecutionState = "VERIFYING" | "FAILED";
 
@@ -50,12 +59,14 @@ export interface ExecutionOptions {
    */
   freshSession?: boolean;
   /**
-   * Prompt timeout in milliseconds. If the adapter.prompt() does not complete
-   * within this time, the operation is aborted and the task is marked failed.
-   * Set to 0 or undefined to disable timeout (not recommended for production).
-   * Default: 60000ms (1 minute).
+   * Inactivity timeout in milliseconds: the prompt fails only when no
+   * meaningful progress (streaming output, step advancement, tool
+   * start/completion, retry progression) is observed for this long. Elapsed
+   * total duration alone never fails a prompt that keeps making progress.
+   * Set to 0 to disable inactivity enforcement (not recommended for
+   * production). Default: 60000ms (1 minute).
    */
-  promptTimeoutMs?: number;
+  inactivityTimeoutMs?: number;
 }
 
 /**
@@ -157,10 +168,11 @@ async function executeClaimedTask(
         }, heartbeatMs)
       : null;
 
-  // Prompt timeout configuration
-  const promptTimeoutMs = options.promptTimeoutMs ?? 60_000; // Default 60 seconds
-  let timeoutTimer: NodeJS.Timeout | null = null;
-  let timeoutFired = false;
+  // Progress-aware inactivity configuration: elapsed duration alone never
+  // fails the prompt; only a window without meaningful progress does.
+  const inactivityTimeoutMs = options.inactivityTimeoutMs ?? DEFAULT_INACTIVITY_TIMEOUT_MS;
+  let watchdog: InactivityWatchdog | undefined;
+  let inactivityFired = false;
 
   try {
     options.lifecycle?.beginHeartbeat("execute", "prompt");
@@ -179,54 +191,64 @@ async function executeClaimedTask(
       await beginSession(options.agent, options.directory);
     }
 
-    // Execute prompt with timeout
+    // Inactivity watchdog: reject through the awaited chain, never throw from
+    // the timer callback (an async throw there becomes an uncaught exception
+    // and terminates the process). Abort the underlying operation if supported.
+    if (inactivityTimeoutMs > 0) {
+      watchdog = createInactivityWatchdog({
+        inactivityTimeoutMs,
+        onExpire: () => {
+          inactivityFired = true;
+          options.lifecycle?.error(
+            "execute",
+            "prompt",
+            `prompt inactivity timeout: no meaningful progress for ${inactivityTimeoutMs}ms`,
+          );
+          void (async () => {
+            try {
+              const sessionId = adapter.activeSessionId();
+              if (sessionId) {
+                await adapter.abort(sessionId);
+              }
+            } catch {
+              // Ignore abort errors - we're already timing out
+            }
+          })();
+        },
+      });
+    }
+
+    // Execute prompt; the watchdog consumes the same activity stream, so every
+    // meaningful progress event re-arms the inactivity window.
     const promptPromise = adapter.prompt({
       title: task.title,
       description: task.description,
       directory: options.directory,
       agent: options.agent,
-      onActivity: options.onActivity,
+      onActivity:
+        watchdog === undefined
+          ? options.onActivity
+          : (activity: OpenCodeActivity) => {
+              watchdog?.note(activity);
+              options.onActivity?.(activity);
+            },
     });
 
-    // Set up timeout - reject through the awaited chain, never throw from the
-    // timer callback (an async throw there becomes an uncaught exception and
-    // terminates the process). Abort the underlying operation if supported.
-    const timeoutPromise =
-      promptTimeoutMs > 0
-        ? new Promise<never>((_, reject) => {
-            timeoutTimer = setTimeout(() => {
-              timeoutFired = true;
-              options.lifecycle?.error("execute", "prompt", `prompt timed out after ${promptTimeoutMs}ms`);
-              reject(new Error(`prompt timed out after ${promptTimeoutMs}ms (no completion within the stage prompt deadline)`));
+    const inactivityPromise = watchdog === undefined ? null : watchdog.expiry();
+    const result = await (
+      inactivityPromise === null ? promptPromise : Promise.race([promptPromise, inactivityPromise])
+    );
 
-              void (async () => {
-                try {
-                  const sessionId = adapter.activeSessionId();
-                  if (sessionId) {
-                    await adapter.abort(sessionId);
-                  }
-                } catch {
-                  // Ignore abort errors - we're already timing out
-                }
-              })();
-            }, promptTimeoutMs);
-          })
-        : null;
-
-    const result = await (timeoutPromise === null ? promptPromise : Promise.race([promptPromise, timeoutPromise]));
-
-    // Clear timeout timer if prompt completed successfully
-    if (timeoutTimer) {
-      clearTimeout(timeoutTimer);
-      timeoutTimer = null;
-    }
+    // Stop the watchdog if the prompt completed: a late expiry must never
+    // mark a completed prompt as failed.
+    watchdog?.stop();
 
     options.lifecycle?.complete("execute", "prompt", { taskId: task.id });
 
-    if (leaseLost || timeoutFired) {
-      // If timed out, we still have a result but mark it as failed
-      // If lease lost, return coordinator-disowned as before
-      if (timeoutFired) {
+    if (leaseLost || inactivityFired) {
+      // If the inactivity window expired, we still have a result but mark it
+      // as failed; if lease lost, return coordinator-disowned as before.
+      if (inactivityFired) {
         return { task, output: result.text, state: "FAILED", lease };
       } else {
         return { task, output: result.text, state: "coordinator-disowned" };
@@ -264,16 +286,21 @@ async function executeClaimedTask(
     const message = err instanceof Error ? err.message : String(err);
     options.lifecycle?.error("execute", "prompt", `prompt failed: ${message}`);
 
-    // Clear timeout timer if it was set
-    if (timeoutTimer) {
-      clearTimeout(timeoutTimer);
-      timeoutTimer = null;
-    }
-
-    if (leaseLost || timeoutFired) {
-      // If timed out, we still have a result but mark it as failed
-      if (timeoutFired) {
-        return { task, output: message, state: "FAILED", lease };
+    if (leaseLost || inactivityFired) {
+      // If the inactivity window expired, we still have a result but mark it
+      // as failed; if lease lost, return coordinator-disowned as before.
+      // Inactivity does NOT record a verdict (the task row stays leased and
+      // the supervisor's recovery pass owns it); provider failures below do.
+      if (inactivityFired) {
+        // Adapters that reject in-flight prompts when aborted surface their own
+        // message through the race (the abort rejection lands before the
+        // watchdog rejects); report the inactivity reason deterministically so
+        // it stays distinguishable from provider failures.
+        const reason =
+          err instanceof PromptInactivityError
+            ? err.message
+            : `prompt inactivity timeout: no meaningful progress for ${inactivityTimeoutMs}ms`;
+        return { task, output: reason, state: "FAILED", lease };
       } else {
         return { task, output: message, state: "coordinator-disowned" };
       }
@@ -286,11 +313,9 @@ async function executeClaimedTask(
     options.lifecycle?.transition("execute", task.id, "IN_PROGRESS", "FAILED", "execution error");
     return { task: failure, output: message, state: "FAILED", lease };
   } finally {
-    // Clean up timeout timer
-    if (timeoutTimer) {
-      clearTimeout(timeoutTimer);
-      timeoutTimer = null;
-    }
+    // Stop the inactivity watchdog (idempotent): no late expiry may fire after
+    // the prompt has completed or failed.
+    watchdog?.stop();
 
     if (heartbeat !== null) clearInterval(heartbeat);
     options.lifecycle?.stopHeartbeat("execute", "prompt");

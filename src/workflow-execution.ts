@@ -12,17 +12,52 @@ import { executeTask } from "./runner.ts";
 import { withWriteTx } from "./tx.ts";
 import { createStageActivityRecorder } from "./workflow-activity.ts";
 import type { StageActivityRecorder } from "./workflow-activity.ts";
+import { renewExecutionLease } from "./execution-lease.ts";
+import { createProgressClassifier } from "./prompt-inactivity.ts";
 
 /** Lease TTL used for the task that backs a workflow stage. */
 const STAGE_TASK_LEASE_TTL_MS = 300_000;
 
+/** How often a running stage renews the execution lease while it progresses. */
+const STAGE_LEASE_RENEWAL_INTERVAL_MS = 60_000;
+
 /**
- * A stage may run a real local reasoning model that can spend several minutes
- * on hidden reasoning before returning text. Keep the prompt timeout below the
- * 10-minute execution lease so the executor still owns the execution when the
- * stage completes.
+ * Default inactivity window for a stage prompt (ms).
+ *
+ * A stage fails only when no meaningful progress (streaming output, step
+ * advancement, tool start/completion, retry progression) is observed for this
+ * long. Elapsed total duration alone no longer terminates a stage: a stage
+ * that keeps making progress may run as long as it needs, and its execution
+ * lease is renewed while it progresses so recovery cannot reclaim it.
  */
-const STAGE_PROMPT_TIMEOUT_MS = 8 * 60_000;
+export const DEFAULT_STAGE_INACTIVITY_TIMEOUT_MS = 8 * 60_000;
+
+/** Environment variable configuring the stage inactivity window (ms). */
+export const STAGE_INACTIVITY_TIMEOUT_ENV = "DIAKOSYS_STAGE_INACTIVITY_TIMEOUT_MS";
+
+/**
+ * Resolve the stage inactivity window at call time:
+ * - `DIAKOSYS_STAGE_INACTIVITY_TIMEOUT_MS` set to a non-negative number is used
+ *   as-is (`0` disables inactivity enforcement entirely)
+ * - unset or invalid values fall back to the 8-minute default
+ */
+export function resolveStageInactivityTimeoutMs(): number {
+  const raw = process.env[STAGE_INACTIVITY_TIMEOUT_ENV];
+  if (raw === undefined || raw.trim() === "") return DEFAULT_STAGE_INACTIVITY_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_STAGE_INACTIVITY_TIMEOUT_MS;
+  return parsed;
+}
+
+/** Execution lease context handed to a stage by the sequential executor. */
+export interface StageLeaseContext {
+  /** Executor owner that holds the execution lease. */
+  owner: string;
+  /** Execution generation the lease was claimed under. */
+  generation: number;
+  /** Lease TTL (ms) to renew with. */
+  ttlMs: number;
+}
 
 export interface WorkflowStageResult {
   success: boolean;
@@ -174,6 +209,11 @@ function markExecutionFailed(db: DatabaseSync, executionId: string, error: strin
  * The stage is persisted as `running` before the adapter is invoked, and the
  * recorded task is executed through the targeted runner path, so the task that
  * runs is provably the task created for this stage — never another READY task.
+ *
+ * `leaseContext` is optional: when the sequential executor hands its execution
+ * lease to the stage, the stage renews the lease while it keeps making
+ * meaningful progress, so a stage that runs past the lease TTL is not reclaimed
+ * while it is still alive.
  */
 export async function executeWorkflowStage(
   db: DatabaseSync,
@@ -184,8 +224,16 @@ export async function executeWorkflowStage(
   workflow: Workflow,
   coordinatorAuthority: CoordinatorAuthority,
   projectDirectory?: string,
+  leaseContext?: StageLeaseContext,
 ): Promise<WorkflowStageResult> {
   let activityRecorder: StageActivityRecorder | undefined;
+  let leaseRenewalTimer: NodeJS.Timeout | null = null;
+  const stopLeaseRenewal = (): void => {
+    if (leaseRenewalTimer !== null) {
+      clearInterval(leaseRenewalTimer);
+      leaseRenewalTimer = null;
+    }
+  };
   try {
     // Readiness is a public adapter contract: probe the server/catalog before
     // any stage work starts. The previous internal-field check both leaked
@@ -363,16 +411,48 @@ export async function executeWorkflowStage(
       taskId,
     });
 
+    // Progress-aware inactivity window, resolved at call time so operators and
+    // tests can configure it without a restart. Elapsed duration alone never
+    // fails the stage; only a window without meaningful progress does.
+    const inactivityTimeoutMs = resolveStageInactivityTimeoutMs();
+    const classifier = createProgressClassifier();
+
+    // Renew the execution lease while the stage keeps making meaningful
+    // progress (or a tool is in flight), so recovery cannot reclaim a live,
+    // progressing execution that runs past the lease TTL. A stalled stage stops
+    // renewing: cancellation and recovery remain the safety net. A failed
+    // renewal means ownership was lost (cancelled, reclaimed, or completed) —
+    // stop renewing instead of fighting it.
+    if (leaseContext !== undefined) {
+      leaseRenewalTimer = setInterval(() => {
+        if (!classifier.isAlive(inactivityTimeoutMs)) return;
+        if (
+          !renewExecutionLease(
+            db,
+            executionId,
+            leaseContext.owner,
+            leaseContext.generation,
+            leaseContext.ttlMs,
+          )
+        ) {
+          stopLeaseRenewal();
+        }
+      }, STAGE_LEASE_RENEWAL_INTERVAL_MS);
+      leaseRenewalTimer.unref();
+    }
+
     const executionOptions: ExecutionOptions = {
       directory: projectDirectory ?? process.cwd(),
       coordinator: coordinatorAuthority,
       taskLeaseTtlMs: STAGE_TASK_LEASE_TTL_MS,
       agent: selectedAgentId,
       freshSession: true,
-      // Allow local reasoning models enough time while staying under the
-      // execution lease.
-      promptTimeoutMs: STAGE_PROMPT_TIMEOUT_MS,
-      onActivity: (activity) => activityRecorder?.observe(activity),
+      // Fail only on inactivity, never on elapsed duration alone.
+      inactivityTimeoutMs,
+      onActivity: (activity) => {
+        classifier.observe(activity);
+        activityRecorder?.observe(activity);
+      },
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);
@@ -457,5 +537,7 @@ export async function executeWorkflowStage(
       success: false,
       error: message,
     };
+  } finally {
+    stopLeaseRenewal();
   }
 }
