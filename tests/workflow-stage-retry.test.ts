@@ -160,7 +160,9 @@ void test("retry: a failed stage is re-run from that stage and predecessors are 
     const task = h.db.prepare("SELECT status, attempts FROM tasks WHERE id = ?").get(retriedTaskId) as
       | { status: string; attempts: number }
       | undefined;
-    assert.equal(task?.status, "VERIFYING", "the retried task is re-run, not recreated");
+    // A successful retried stage completes its task (DONE), proving it was
+    // re-run through the engine — not recreated, not stranded in VERIFYING.
+    assert.equal(task?.status, "DONE", "the retried task is re-run and completed, not recreated");
     assert.ok(Number(task?.attempts) >= 1, "the retry is recorded as an extra attempt");
   } finally {
     h.close();

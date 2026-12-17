@@ -17,7 +17,7 @@ import {
   getStageResults,
   getNextStageIndex,
 } from "../src/workflow-sequential-executor.ts";
-import { executeWorkflowStage, getWorkflowStageTaskId } from "../src/workflow-execution.ts";
+import { executeWorkflowStage, getWorkflowStageTaskId, completeStageTask } from "../src/workflow-execution.ts";
 import { TaskStore } from "../src/store.ts";
 import { claimTask, claimTaskById } from "../src/queue.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
@@ -151,8 +151,18 @@ void test("sequential executor: single-stage success persists actual output", as
     const taskId = getWorkflowStageTaskId(h.db, execution.id, 0);
     assert.ok(taskId);
     const task = taskRow(h.db, taskId);
-    assert.equal(task.status, "VERIFYING");
+    // A successful stage completes its task: DONE with evidence note, lease
+    // released, and persistent workflow-origin tracing on the task row.
+    assert.equal(task.status, "DONE");
     assert.equal(task.execution_metadata.output, "built ok");
+    assert.equal(task.lease_owner, null);
+    assert.equal(typeof task.execution_metadata.completionNote, "string");
+    assert.ok(String(task.execution_metadata.completionNote).includes("Build"));
+    assert.equal(task.execution_metadata.workflowExecutionId, execution.id);
+    assert.equal(task.execution_metadata.workflowId, "wf_single");
+    assert.equal(task.execution_metadata.workflowStageIndex, 0);
+    assert.equal(task.execution_metadata.workflowName, "Deploy Workflow");
+    assert.equal(task.execution_metadata.workflowStageName, "Build");
   } finally {
     h.close();
   }
@@ -342,7 +352,7 @@ void test("sequential executor: unrelated higher-priority READY task is never ex
     assert.ok(workflowTaskId);
     const workflowTask = taskRow(h.db, workflowTaskId);
     assert.equal(workflowTask.title, "Identity Workflow: Only");
-    assert.equal(workflowTask.status, "VERIFYING");
+    assert.equal(workflowTask.status, "DONE");
     assert.equal(workflowTask.execution_metadata.output, "workflow output");
 
     const untouched = taskRow(h.db, unrelated.id);
@@ -1186,6 +1196,150 @@ void test("sequential executor: an unavailable adapter fails before any stage wo
     assert.equal(stages.length, 1);
     assert.equal(stages[0]?.status, "pending", "stage must not be marked running");
     assert.equal(getWorkflowStageTaskId(h.db, execution.id, 0), null, "no stage task may be created");
+  } finally {
+    h.close();
+  }
+});
+
+// ——— stage task completion (Issue #65) ————————————————————————————————
+
+/** Insert a task row directly, with an arbitrary status and lease for edge cases. */
+function insertTaskRow(
+  db: DatabaseSync,
+  opts: { id: string; status: string; leaseOwner: string | null; leaseExpiresAt: number | null; execGen: number },
+): void {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO tasks
+       (id, title, description, status, priority, created_at, updated_at, attempts, last_run_at, execution_metadata, exec_gen, lease_owner, lease_expires_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, 0, NULL, '{}', ?, ?, ?)`,
+  ).run(opts.id, `task ${opts.id}`, "", opts.status, now, now, opts.execGen, opts.leaseOwner, opts.leaseExpiresAt);
+}
+
+void test("stage task completion: a VERIFYING task under the held lease completes to DONE with evidence", () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_complete",
+      name: "Complete Workflow",
+      stages: [{ id: "st_c", name: "Deliver" }],
+    });
+    const stage = workflow.stages[0];
+    assert.ok(stage);
+    insertTaskRow(h.db, {
+      id: "task_complete_me",
+      status: "VERIFYING",
+      leaseOwner: "me",
+      leaseExpiresAt: Date.now() + 60_000,
+      execGen: 3,
+    });
+
+    completeStageTask(
+      h.store,
+      "task_complete_me",
+      { owner: "me", execGen: 3, ttlMs: 60_000 },
+      workflow,
+      stage,
+      "shipped result",
+    );
+
+    const task = taskRow(h.db, "task_complete_me");
+    assert.equal(task.status, "DONE");
+    assert.equal(task.lease_owner, null);
+    assert.ok(String(task.execution_metadata.completionNote).includes("Deliver"));
+    assert.ok(String(task.execution_metadata.completionNote).includes("shipped result"));
+    assert.equal(typeof task.execution_metadata.workflowCompletedAt, "number");
+  } finally {
+    h.close();
+  }
+});
+
+void test("stage task completion: an already-completed task is left alone (idempotent)", () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_idem",
+      name: "Idempotent Workflow",
+      stages: [{ id: "st_i", name: "Done Stage" }],
+    });
+    const stage = workflow.stages[0];
+    assert.ok(stage);
+    insertTaskRow(h.db, { id: "task_idem", status: "DONE", leaseOwner: null, leaseExpiresAt: null, execGen: 0 });
+
+    // Must not throw and must not rewrite the task.
+    completeStageTask(
+      h.store,
+      "task_idem",
+      { owner: "me", execGen: 0, ttlMs: 60_000 },
+      workflow,
+      stage,
+      "again",
+    );
+
+    const task = taskRow(h.db, "task_idem");
+    assert.equal(task.status, "DONE");
+    assert.equal(task.execution_metadata.completionNote, undefined);
+  } finally {
+    h.close();
+  }
+});
+
+void test("stage task completion: a lost lease skips completion without failing the stage", () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_lease",
+      name: "Lease Workflow",
+      stages: [{ id: "st_l", name: "Held Elsewhere" }],
+    });
+    const stage = workflow.stages[0];
+    assert.ok(stage);
+    insertTaskRow(h.db, {
+      id: "task_lease_lost",
+      status: "VERIFYING",
+      leaseOwner: "other-owner",
+      leaseExpiresAt: Date.now() + 60_000,
+      execGen: 1,
+    });
+
+    // The lease belongs to another owner: recordVerdictHeld must not write.
+    completeStageTask(
+      h.store,
+      "task_lease_lost",
+      { owner: "me", execGen: 1, ttlMs: 60_000 },
+      workflow,
+      stage,
+      "output",
+    );
+
+    const task = taskRow(h.db, "task_lease_lost");
+    assert.equal(task.status, "VERIFYING", "task stays observable for the recovery path");
+    assert.equal(task.lease_owner, "other-owner");
+  } finally {
+    h.close();
+  }
+});
+
+void test("stage task completion: a missing task is a diagnostic, never a throw", () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_missing",
+      name: "Missing Workflow",
+      stages: [{ id: "st_m", name: "Gone" }],
+    });
+    const stage = workflow.stages[0];
+    assert.ok(stage);
+
+    // Must not throw; the diagnostic is logged for operators.
+    completeStageTask(
+      h.store,
+      "task_does_not_exist",
+      { owner: "me", execGen: 0, ttlMs: 60_000 },
+      workflow,
+      stage,
+      "output",
+    );
   } finally {
     h.close();
   }
