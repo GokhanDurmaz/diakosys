@@ -1,12 +1,26 @@
 /**
  * Lifecycle-driven status synchronization for workflow deliverable tasks
- * (Issue #67).
+ * (Issue #67, wiring corrected by Issue #75).
  *
- * The deliverable tasks decomposed from a stage's instructions (#66) track
- * their stage through the existing eight-status contract. Every sync step is
- * driven by a structured execution lifecycle moment — stage started, stage
- * task claimed, stage completed, stage failed, retry rewind — and never by
- * agent message text.
+ * The deliverable tasks decomposed from a stage's instructions (#66) are
+ * tracked work items with their own lifecycle — they are NOT the stage's own
+ * work units. Since Issue #75 the executor no longer drives them from the
+ * forward stage moments (stage started, stage task claimed, stage completed):
+ * a successfully completed analysis stage does not mean its proposed
+ * follow-up deliverables were implemented, so deliverables keep their initial
+ * state until something actually executes them through the established task
+ * lifecycle (the runner's corridor plus the store completion API).
+ *
+ * What remains wired into the executor:
+ * - stage failed  -> deliverables move to BLOCKED with the reason, so a
+ *   failed stage never leaves deliverables ready or active;
+ * - retry rewind  -> deliverables return to BACKLOG with the rewound stage.
+ * Both preserve manual-move conflicts and idempotency.
+ *
+ * The forward steps (started/claimed/completed) remain exported: they are
+ * covered by unit tests and usable programmatically, and the completion
+ * corridor (IN_PROGRESS → REVIEW → VERIFYING → DONE) is the established path
+ * an actually executed deliverable travels.
  *
  * Guarantees:
  * - Transitions go through TaskStore, so `task.transitioned` publishes on the

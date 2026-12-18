@@ -8,6 +8,7 @@ import { openDatabase, closeDatabase } from "../src/db.ts";
 import { createWorkflowsTable, createExecutionTables, createWorkflow, createExecution } from "../src/workflow.ts";
 import type { Workflow } from "../src/workflow.ts";
 import { executeWorkflowSequentially, retryStage } from "../src/workflow-sequential-executor.ts";
+import { getWorkflowStageTaskId } from "../src/workflow-execution.ts";
 import { TaskStore } from "../src/store.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import { eventBus } from "../src/events.ts";
@@ -447,7 +448,7 @@ void test("sync: every function is total — empty executions and unknown stages
 
 // ——— integration: real workflow execution ————————————————————————————
 
-void test("integration: a successful run drives every deliverable to DONE with evidence", async () => {
+void test("integration: a successful run completes the anchor while deliverables stay BACKLOG (#75)", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -472,21 +473,31 @@ void test("integration: a successful run drives every deliverable to DONE with e
 
     const ids = deliverableIds(h.db, execution.id, 0);
     assert.equal(ids.length, 2, "one deliverable per heading");
+    // Issue #75: completing the stage does NOT complete its deliverables —
+    // they are tracked follow-up work and stay in their initial state until
+    // something actually executes them.
     for (const id of ids) {
-      assert.equal(taskStatus(h.db, id), "DONE", `deliverable ${id} must reach DONE`);
-      const note = completionNote(h.db, id);
-      assert.ok(note !== undefined && String(note).includes("shipped cleanly"), "the evidence note carries the output");
+      assert.equal(taskStatus(h.db, id), "BACKLOG", `deliverable ${id} must stay BACKLOG`);
     }
 
-    // The Backlog board updates live: every deliverable published a transition to DONE.
+    // The stage anchor itself completes through the established completion
+    // API, with the run output as delivery evidence.
+    const anchorId = getWorkflowStageTaskId(h.db, execution.id, 0);
+    assert.ok(anchorId);
+    assert.equal(taskStatus(h.db, anchorId), "DONE", "the stage anchor completes");
+    const note = completionNote(h.db, anchorId);
+    assert.ok(note !== undefined && String(note).includes("shipped cleanly"), "the evidence note carries the output");
+
+    // No deliverable published a transition to DONE: the board must not show
+    // proposed follow-up work as completed.
     const doneEvents = captured.events.filter((e) => {
       const payload = asJsonObject(e.payload ?? {}, "transition payload");
       return payload.toState === "DONE";
     });
     for (const id of ids) {
       assert.ok(
-        doneEvents.some((e) => String(e.aggregateId) === id),
-        `deliverable ${id} must publish a task.transitioned to DONE`,
+        !doneEvents.some((e) => String(e.aggregateId) === id),
+        `deliverable ${id} must not publish a task.transitioned to DONE`,
       );
     }
   } finally {
@@ -522,7 +533,7 @@ void test("integration: a failed stage blocks its deliverables with the reason",
   }
 });
 
-void test("integration: retrying a failed stage re-delivers with zero duplicate deliverables", async () => {
+void test("integration: retrying a failed stage rewinds its deliverables with zero duplicates (#75)", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -557,13 +568,21 @@ void test("integration: retrying a failed stage re-delivers with zero duplicate 
 
     assert.equal(count(), before, "a retried stage must not duplicate deliverables");
 
-    // Every deliverable of both stages reaches DONE: stage 1's were rewound to
-    // BACKLOG and re-delivered, stage 0's completed on the first run.
+    // Issue #75: deliverables are never completed merely because a stage
+    // completed. Stage 1's deliverables were blocked by the failure and
+    // rewound to BACKLOG by the retry; stage 0's never left BACKLOG. All
+    // deliverables of both stages stay BACKLOG after the retry.
     for (const stageIndex of [0, 1]) {
       for (const id of deliverableIds(h.db, execution.id, stageIndex)) {
-        assert.equal(taskStatus(h.db, id), "DONE", `deliverable ${id} (stage ${stageIndex}) must reach DONE`);
+        assert.equal(taskStatus(h.db, id), "BACKLOG", `deliverable ${id} (stage ${stageIndex}) must stay BACKLOG`);
       }
     }
+    // The rewind is recorded in the audit trail: stage 1's deliverables show
+    // a BLOCKED → BACKLOG transition.
+    const rewound = deliverableIds(h.db, execution.id, 1).some((id) =>
+      taskEventRows(h.db, id).some((r) => r.from === "BLOCKED" && r.to === "BACKLOG"),
+    );
+    assert.ok(rewound, "the retry rewind must be recorded in the event history");
   } finally {
     h.close();
   }

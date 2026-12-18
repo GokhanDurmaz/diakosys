@@ -158,9 +158,138 @@ void test("decomposition: overflow beyond the cap is consolidated with a diagnos
   assert.deepEqual(result.units.map((u) => u.ordinal), Array.from({ length: 20 }, (_, i) => i));
 });
 
+// ——— hierarchical decomposition: numbered deliverables (#75) ————————————
+
+void test("hierarchical: intro prose, numbered deliverables, and requirement bullets produce one task per deliverable", () => {
+  const instructions = [
+    "Analyze the current project and perform a focused initial assessment.",
+    "",
+    "Break your findings into exactly three independent, actionable deliverables:",
+    "",
+    "1. **Project Structure Analysis:** Identify the main modules, entry points, responsibilities, and important dependencies.",
+    "2. **Quality Baseline:** Inspect the existing test, lint, and typecheck setup. Run relevant checks and report their actual results.",
+    "3. **Architecture Assessment:** Summarize the architecture, identify concrete technical risks, and explain their potential impact.",
+    "",
+    "Requirements:",
+    "- Each deliverable must be independently actionable and suitable for tracking as a separate Backlog task.",
+    "- Use clear, concise task titles and detailed descriptions.",
+    "- Do not modify application source code.",
+    "",
+    "Conclude with a summary of verified facts.",
+  ].join("\n");
+  const result = decomposeStageInstructions(instructions, "analysis");
+  assert.equal(result.fallback, false);
+  // One task per top-level numbered deliverable — the prose paragraphs, the
+  // requirement bullets, and the concluding line never become tasks.
+  assert.equal(result.units.length, 3, "exactly three tasks for three top-level deliverables");
+  assert.deepEqual(result.units.map((u) => u.ordinal), [0, 1, 2]);
+  assert.deepEqual(result.units.map((u) => u.title), [
+    "Project Structure Analysis",
+    "Quality Baseline",
+    "Architecture Assessment",
+  ]);
+  // The original Markdown structure stays inside each task body.
+  assert.ok(String(result.units[0]?.body).startsWith("1. **Project Structure Analysis:**"));
+  assert.ok(String(result.units[2]?.body).startsWith("3. **Architecture Assessment:**"));
+  // Surrounding content is preserved (in the stage task description), never
+  // silently discarded — and the diagnostic says so.
+  assert.ok(
+    result.diagnostic?.includes("preserved in the stage task description"),
+    "the diagnostic must record where the surrounding content lives",
+  );
+});
+
+void test("hierarchical: variable deliverable counts produce matching unit counts", () => {
+  // The count always follows the actual top-level deliverable count — never a
+  // hardcoded limit.
+  for (const count of [1, 2, 3, 5]) {
+    const lines = ["Prepare the following deliverables:"];
+    for (let i = 0; i < count; i += 1) {
+      lines.push(`${i + 1}. Deliverable number ${i + 1} with enough detail to matter`);
+    }
+    const result = decomposeStageInstructions(lines.join("\n"), "Varied");
+    assert.equal(result.fallback, false);
+    assert.equal(result.units.length, count, `${count} deliverables must produce ${count} tasks`);
+    assert.deepEqual(result.units.map((u) => u.ordinal), Array.from({ length: count }, (_, i) => i));
+    for (const [index, unit] of result.units.entries()) {
+      assert.equal(unit.title, `Deliverable number ${index + 1} with enough detail to matter`);
+    }
+  }
+});
+
+void test("hierarchical: nested markdown stays inside its deliverable — no splitting, no content loss", () => {
+  const instructions = [
+    "Produce one comprehensive deliverable:",
+    "",
+    "1. **Comprehensive Assessment**",
+    "   Summarize the findings across the codebase.",
+    "",
+    "   ## Evidence",
+    "   - The test suite covers 80% of modules.",
+    "   - Lint reports 3 warnings.",
+    "",
+    "   1. First acceptance step",
+    "   2. Second acceptance step",
+    "",
+    "   ```text",
+    "   acceptance criteria: all checks green",
+    "   ```",
+    "",
+    "   yaml-like metadata follows:",
+    "   risk: coupling between modules",
+  ].join("\n");
+  const result = decomposeStageInstructions(instructions, "Assess");
+  assert.equal(result.fallback, false);
+  // Nested bullets, nested numbered lists, headings, code blocks, acceptance
+  // criteria, and metadata all remain inside the one deliverable.
+  assert.equal(result.units.length, 1, "nested content never creates additional tasks");
+  assert.equal(result.units[0]?.title, "Comprehensive Assessment");
+  const body = String(result.units[0]?.body);
+  assert.ok(body.includes("Summarize the findings across the codebase"));
+  assert.ok(body.includes("## Evidence"));
+  assert.ok(body.includes("The test suite covers 80% of modules"));
+  assert.ok(body.includes("1. First acceptance step"));
+  assert.ok(body.includes("acceptance criteria: all checks green"));
+  assert.ok(body.includes("risk: coupling between modules"));
+});
+
+void test("hierarchical: legacy task lists without top-level numbered items keep flat decomposition", () => {
+  // Backward compatibility (#66): with no column-0 numbered item, the legacy
+  // parser applies — bullet task lists still decompose per item.
+  const result = decomposeStageInstructions(
+    "- Validate the input format\n- Reject oversized payloads\n- Return a structured error",
+    "Harden",
+  );
+  assert.equal(result.fallback, false);
+  assert.equal(result.units.length, 3);
+  assert.deepEqual(result.units.map((u) => u.title), [
+    "Validate the input format",
+    "Reject oversized payloads",
+    "Return a structured error",
+  ]);
+});
+
+void test("hierarchical: only column-0 numbered items trigger hierarchical mode", () => {
+  // Indented numbered items never trigger hierarchical mode: flat (legacy)
+  // behavior applies, so nested lists inside a section stay list units.
+  const result = decomposeStageInstructions("## Checklist\n   1. First sub-step\n   2. Second sub-step", "Check");
+  assert.equal(result.fallback, false);
+  assert.equal(result.units.length, 3, "legacy flat decomposition unchanged for indented items");
+  assert.equal(result.units[0]?.title, "Checklist");
+});
+
+void test("hierarchical: overflow beyond the cap is consolidated with a diagnostic", () => {
+  const lines = Array.from({ length: 25 }, (_, i) => `${i + 1}. Item number ${i} with enough text to matter`);
+  const result = decomposeStageInstructions(lines.join("\n"), "Many");
+  assert.equal(result.fallback, false);
+  assert.equal(result.units.length, 20, "the cap applies to hierarchical mode too");
+  assert.ok(result.diagnostic?.includes("consolidated"), "the consolidation must be diagnosed");
+  assert.ok(String(result.units[19]?.body).includes("Item number 24"), "overflow content is preserved");
+});
+
 // ——— integration: deliverables created with the stage —————————————————
 
-void test("integration: a structured stage decomposes into ordered deliverables linked to execution and stage, reaching DONE on a successful run", async () => {
+void test("integration: a structured stage decomposes into ordered deliverables linked to execution and stage, remaining in BACKLOG on a successful run", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -190,7 +319,9 @@ void test("integration: a structured stage decomposes into ordered deliverables 
         | { status: string; title: string; description: string }
         | undefined;
       assert.ok(task);
-      assert.equal(task.status, "DONE", "a successful run drives deliverables to DONE (#67 lifecycle sync)");
+      // Issue #75: completing the stage does not complete its deliverables —
+      // they are tracked follow-up work and stay in their initial state.
+      assert.equal(task.status, "BACKLOG", "deliverables stay BACKLOG after the stage completes (#75)");
       assert.equal(String(row.title), task.title);
       assert.ok(String(row.dependencies).startsWith("["), "dependencies stored as a JSON array");
       assert.equal(Number(row.fallback), 0);
