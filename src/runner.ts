@@ -67,6 +67,14 @@ export interface ExecutionOptions {
    * production). Default: 60000ms (1 minute).
    */
   inactivityTimeoutMs?: number;
+  /**
+   * Optional observer invoked immediately after the targeted claim transition
+   * (READY → IN_PROGRESS) has succeeded. Workflow execution uses it to move
+   * the stage's Backlog deliverables into IN_PROGRESS at the same structured
+   * lifecycle moment. It never affects execution behaviour, and the
+   * scheduler path (executeNext) never sets it.
+   */
+  onClaimed?: (taskId: string) => void;
 }
 
 /**
@@ -147,6 +155,17 @@ async function executeClaimedTask(
   const authority = { owner: lease.owner, execGen: lease.execGen };
   // The claim itself is a real state transition: READY → IN_PROGRESS.
   options.lifecycle?.transition("execute", task.id, "READY", "IN_PROGRESS", "queue claim");
+  // Structured lifecycle moment: the workflow path observes the claim here to
+  // sync deliverable statuses. The observer contract is "never throw"; if an
+  // observer ever breaks it, the execution must survive — surface, never
+  // propagate.
+  if (options.onClaimed !== undefined) {
+    try {
+      options.onClaimed(task.id);
+    } catch (err) {
+      console.error("[Runner] onClaimed observer failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
   options.lifecycle?.start("execute", "claim", { taskId: task.id, attempts: task.attempts, leaseMs: lease.ttlMs });
   options.lifecycle?.complete("execute", "claim", { taskId: task.id, attempts: task.attempts });
 

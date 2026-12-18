@@ -160,7 +160,7 @@ void test("decomposition: overflow beyond the cap is consolidated with a diagnos
 
 // ——— integration: deliverables created with the stage —————————————————
 
-void test("integration: a structured stage decomposes into ordered BACKLOG deliverables linked to execution and stage", async () => {
+void test("integration: a structured stage decomposes into ordered deliverables linked to execution and stage, reaching DONE on a successful run", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, [
@@ -190,7 +190,7 @@ void test("integration: a structured stage decomposes into ordered BACKLOG deliv
         | { status: string; title: string; description: string }
         | undefined;
       assert.ok(task);
-      assert.equal(task.status, "BACKLOG", "deliverables start in BACKLOG");
+      assert.equal(task.status, "DONE", "a successful run drives deliverables to DONE (#67 lifecycle sync)");
       assert.equal(String(row.title), task.title);
       assert.ok(String(row.dependencies).startsWith("["), "dependencies stored as a JSON array");
       assert.equal(Number(row.fallback), 0);

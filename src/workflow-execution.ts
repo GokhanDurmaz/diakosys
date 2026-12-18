@@ -10,11 +10,18 @@ import type { ExecutionOptions } from "./runner.ts";
 import { eventBus } from "./events.ts";
 import { executeTask } from "./runner.ts";
 import { withWriteTx } from "./tx.ts";
-import { createStageActivityRecorder } from "./workflow-activity.ts";
+import { createStageActivityRecorder, recordWorkflowActivity } from "./workflow-activity.ts";
 import type { StageActivityRecorder } from "./workflow-activity.ts";
 import { renewExecutionLease } from "./execution-lease.ts";
 import { createProgressClassifier } from "./prompt-inactivity.ts";
 import { decomposeStageInstructions } from "./workflow-decomposition.ts";
+import {
+  syncDeliverablesStageStarted,
+  syncDeliverablesStageClaimed,
+  syncDeliverablesStageCompleted,
+  syncDeliverablesStageFailed,
+  syncDeliverablesRetryRewound,
+} from "./workflow-lifecycle-sync.ts";
 
 /** Lease TTL used for the task that backs a workflow stage. */
 const STAGE_TASK_LEASE_TTL_MS = 300_000;
@@ -363,6 +370,9 @@ export async function executeWorkflowStage(
           `INSERT INTO task_events (task_id, event_type, from_state, to_state, detail, created_at)
            VALUES (?, 'transition', ?, 'BACKLOG', 'workflow stage retry', ?)`
         ).run(existingTaskId, previous.status, rewoundAt);
+        // Lifecycle-driven sync (#67): the stage will run again, so its
+        // deliverables rewind to BACKLOG with it. Structured lifecycle moment.
+        syncDeliverablesRetryRewound(db, executionId, stageIndex);
       }
     }
 
@@ -491,6 +501,20 @@ export async function executeWorkflowStage(
             decomposition.fallback ? 1 : 0,
             now,
           );
+          // Task lifecycle activity (#68): every created deliverable becomes a
+          // distinct Workflow Monitor entry. Best-effort, inside the same write
+          // transaction, so it is atomic with the task creation and can never
+          // break the stage.
+          recordWorkflowActivity(db, {
+            executionId,
+            stageIndex,
+            kind: "task.created",
+            payload: {
+              taskId: deliverableId,
+              title: unit.title,
+              stageName: stage.name,
+            },
+          });
         }
       });
 
@@ -525,6 +549,11 @@ export async function executeWorkflowStage(
       agentId: selectedAgentId,
       taskId,
     });
+
+    // Lifecycle-driven sync (#67): the stage is running, so its deliverables
+    // are genuinely ready and move BACKLOG → READY. Structured lifecycle
+    // moment only — never agent message text.
+    syncDeliverablesStageStarted(db, executionId, stageIndex);
 
     // Progress-aware inactivity window, resolved at call time so operators and
     // tests can configure it without a restart. Elapsed duration alone never
@@ -568,6 +597,13 @@ export async function executeWorkflowStage(
         classifier.observe(activity);
         activityRecorder?.observe(activity);
       },
+      // Lifecycle-driven sync (#67): the stage task was claimed (READY →
+      // IN_PROGRESS), so its deliverables move with it at the same structured
+      // lifecycle moment. The observer contract is never-throw; the runner
+      // also guards it, so execution survives any sync problem.
+      onClaimed: () => {
+        syncDeliverablesStageClaimed(db, executionId, stageIndex);
+      },
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);
@@ -577,6 +613,10 @@ export async function executeWorkflowStage(
       finalizeStageRow(db, executionId, stageIndex, "failed", null, error);
       markExecutionFailed(db, executionId, error);
       publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, stageName: stage.name, error, taskId });
+      // Lifecycle-driven sync (#67): the stage failed terminally, so its
+      // deliverables move to BLOCKED with the reason — never left ready or
+      // active. Structured lifecycle moment only.
+      syncDeliverablesStageFailed(db, executionId, stageIndex, stage.name, error);
       activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
@@ -586,6 +626,9 @@ export async function executeWorkflowStage(
       finalizeStageRow(db, executionId, stageIndex, "failed", null, error);
       markExecutionFailed(db, executionId, error);
       publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, stageName: stage.name, error, taskId });
+      // Lifecycle-driven sync (#67): the stage failed terminally, so its
+      // deliverables move to BLOCKED with the reason — never left active.
+      syncDeliverablesStageFailed(db, executionId, stageIndex, stage.name, error);
       activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
@@ -601,6 +644,9 @@ export async function executeWorkflowStage(
         taskId,
         error,
       });
+      // Lifecycle-driven sync (#67): the stage failed terminally, so its
+      // deliverables move to BLOCKED with the reason — never left active.
+      syncDeliverablesStageFailed(db, executionId, stageIndex, stage.name, error);
       activityRecorder.finish("failed", { error });
       return { success: false, error, taskId };
     }
@@ -623,6 +669,12 @@ export async function executeWorkflowStage(
       taskId,
       output,
     });
+
+    // Lifecycle-driven sync (#67): the stage completed successfully, so its
+    // deliverables travel the delivery corridor IN_PROGRESS → REVIEW →
+    // VERIFYING → DONE through the store completion API, with this output as
+    // delivery evidence. Structured lifecycle moment only — never message text.
+    syncDeliverablesStageCompleted(db, executionId, stageIndex, stage.name, workflow.name, output);
 
     activityRecorder.finish("completed");
 
@@ -650,6 +702,14 @@ export async function executeWorkflowStage(
       if (Number(failed.changes) > 0) {
         publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, error: message });
       }
+      // Lifecycle-driven sync (#67): a terminal exception must not leave
+      // deliverables stuck active either. Sync is idempotent and never
+      // throws, so it is safe on every exception path. `stage` is resolved
+      // inside the try block, so the name is re-derived defensively from the
+      // workflow parameter: the exception may predate the stage row read.
+      const failedStageName =
+        [...workflow.stages].sort((a, b) => a.order - b.order)[stageIndex]?.name ?? `stage ${stageIndex}`;
+      syncDeliverablesStageFailed(db, executionId, stageIndex, failedStageName, message);
     } catch (persistErr) {
       console.error("Failed to persist workflow stage failure:", persistErr);
     }

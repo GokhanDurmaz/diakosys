@@ -38,11 +38,26 @@
  *                            the control endpoint's malformed envelopes and
  *                            valid probe target exactly this execution id, so
  *                            parallel suites never observe the probe elsewhere
+ *   - wf_activity_tasks      completed 1-stage execution whose persisted feed
+ *                            interleaves task.created / task.transition rows
+ *                            with agent messages (Issue #68 task lifecycle)
+ *   - wf_activity_tasks_live 1 stage (agent-live) with markdown instructions
+ *                            that decompose into deliverables; the spec
+ *                            triggers one to observe task.created rows
+ *                            streaming live (Issue #68)
+ *   - wf_activity_origin     completed 1-stage execution; the Backlog task
+ *                            drawer deep-links its Workflow Monitor here and
+ *                            seeded origin tasks carry its metadata
+ *                            (Issue #68)
+ *   - wf_activity_origin_live completed 1-stage execution dedicated to the
+ *                            live task.transition test; its seeded task is
+ *                            moved through the real task API while the
+ *                            Monitor is subscribed (Issue #68)
  *   - wf_activity_sync       2 sequential stages (agent-live) carrying real
  *                            Markdown instructions; no executions; the Issue
  *                            #69 spec triggers one to observe decomposition
- *                            into ordered BACKLOG deliverables and the strict
- *                            stage ordering in the activity feed
+ *                            into ordered deliverables and the strict stage
+ *                            ordering in the activity feed
  *   - wf_activity_sync_seq   dedicated second sync workflow (different stage
  *                            names, so its deliverable titles are unique)
  *                            used by the sequential-ordering scenario test;
@@ -261,11 +276,10 @@ function seed(): void {
     `INSERT INTO workflow_stages (id, workflow_id, name, description, instructions, agent_assignments, conditions, order_index)
      VALUES (?, ?, ?, '', '', ?, '{}', ?)`,
   );
-  // Issue #69: instructions-aware stage insertion. The existing insStage
-  // hardcodes empty instructions (every seeded stage falls back to a single
-  // stage-name deliverable); the sync fixture needs real Markdown so its
-  // stages decompose into deterministic, uniquely titled deliverables.
-  // Additive only — existing seed rows keep using insStage unchanged.
+  // Same shape but with real stage instructions, for fixtures whose
+  // decomposition output the tests assert (Issue #68). The Issue #69 sync
+  // fixtures reuse it so their stages decompose into deterministic, uniquely
+  // titled deliverables.
   const insStageWithInstructions = db.prepare(
     `INSERT INTO workflow_stages (id, workflow_id, name, description, instructions, agent_assignments, conditions, order_index)
      VALUES (?, ?, ?, '', ?, ?, '{}', ?)`,
@@ -408,7 +422,137 @@ function seed(): void {
   insWorkflow.run("wf_activity_messages_live", "Message Boundary Live Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
   insStage.run("stg_msg_live", "wf_activity_messages_live", "Streaming Stage", `["${AGENT_MESSAGES}"]`, 0);
 
-  // 8. Issue #69 sync fixture: a 2-stage agent-live workflow whose stages
+  // 8. Task lifecycle history (Issue #68): a completed execution whose
+  //    persisted feed interleaves task.created / task.transition rows with
+  //    agent messages. The task event at +4s closes the open message, so the
+  //    two deltas render as two distinct agent messages. 12 rows -> 11
+  //    entries (the text.completed marker never renders).
+  insWorkflow.run("wf_activity_tasks", "Task Lifecycle Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_tasks_main", "wf_activity_tasks", "Task Stage", `["${AGENT_LIVE}"]`, 0);
+  insExec.run(
+    "exec_activity_tasks", "wf_activity_tasks", "completed", 1, 1,
+    NOW - 12 * MINUTE, NOW - 12 * MINUTE + 60_000, NOW - 12 * MINUTE + 60_000, null,
+  );
+  insExecStage.run("es_tasks_0", "exec_activity_tasks", 0, "success", `["${AGENT_LIVE}"]`, NOW - 12 * MINUTE, NOW - 12 * MINUTE + 60_000, null);
+
+  const tl = NOW - 12 * MINUTE;
+  addActivity("exec_activity_tasks", 0, "stage.started", tl, { stageName: "Task Stage", agentId: AGENT_LIVE, taskId: "task_lc_anchor" });
+  addActivity("exec_activity_tasks", 0, "task.created", tl + 1_000, { taskId: "task_lc_1", title: "Draft the design document", stageName: "Task Stage" });
+  addActivity("exec_activity_tasks", 0, "task.created", tl + 1_500, { taskId: "task_lc_2", title: "Write the migration script", stageName: "Task Stage" });
+  addActivity("exec_activity_tasks", 0, "task.transition", tl + 2_000, { taskId: "task_lc_1", fromState: "BACKLOG", toState: "READY", stageName: "Task Stage" });
+  addActivity("exec_activity_tasks", 0, "text.delta", tl + 3_000, { text: "Reviewing the repository layout before drafting. " });
+  addActivity("exec_activity_tasks", 0, "task.transition", tl + 4_000, { taskId: "task_lc_1", fromState: "READY", toState: "IN_PROGRESS", stageName: "Task Stage" });
+  addActivity("exec_activity_tasks", 0, "text.delta", tl + 5_000, { text: "Continuing after the task event closed the previous message." });
+  addActivity("exec_activity_tasks", 0, "text.completed", tl + 5_500, {});
+  addActivity("exec_activity_tasks", 0, "tool.started", tl + 6_000, { tool: "read", toolCallId: "call_read_tasks" });
+  addActivity("exec_activity_tasks", 0, "tool.completed", tl + 7_000, { tool: "read", toolCallId: "call_read_tasks", durationMs: 1000 });
+  addActivity("exec_activity_tasks", 0, "task.transition", tl + 8_000, { taskId: "task_lc_2", fromState: "BACKLOG", toState: "READY", stageName: "Task Stage" });
+  addActivity("exec_activity_tasks", 0, "stage.completed", tl + 60_000, { stageName: "Task Stage", agentId: AGENT_LIVE, taskId: "task_lc_anchor", durationMs: 60_000 });
+
+  // 9. Origin-linked workflow (Issue #68): the Backlog task drawer deep-links
+  //    its Workflow Monitor here, and the seeded origin tasks below carry
+  //    this execution's metadata (the issue #65 origin shape).
+  insWorkflow.run("wf_activity_origin", "Origin Link Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_origin_main", "wf_activity_origin", "Origin Stage", `["${AGENT_LIVE}"]`, 0);
+  insExec.run(
+    "exec_activity_origin", "wf_activity_origin", "completed", 1, 1,
+    NOW - 11 * MINUTE, NOW - 11 * MINUTE + 30_000, NOW - 11 * MINUTE + 30_000, null,
+  );
+  insExecStage.run("es_origin_0", "exec_activity_origin", 0, "success", `["${AGENT_LIVE}"]`, NOW - 11 * MINUTE, NOW - 11 * MINUTE + 30_000, null);
+  addActivity("exec_activity_origin", 0, "stage.started", NOW - 11 * MINUTE, { stageName: "Origin Stage", agentId: AGENT_LIVE, taskId: "task_origin_anchor" });
+  addActivity("exec_activity_origin", 0, "stage.completed", NOW - 11 * MINUTE + 30_000, { stageName: "Origin Stage", agentId: AGENT_LIVE, taskId: "task_origin_anchor", durationMs: 30_000 });
+
+  // 10. Spec-triggered task lifecycle workflow (Issue #68): the real executor
+  //     decomposes these markdown instructions into two deliverables and
+  //     records the task.created rows over the activity channel.
+  insWorkflow.run("wf_activity_tasks_live", "Task Lifecycle Live Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_tasks_live",
+    "wf_activity_tasks_live",
+    "Task Live Stage",
+    "# Draft the plan\nOutline the steps and checkpoints.\n\n## Review the plan\nCheck the outline against the requirements.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+
+  // 11. Live task.created probe target (Issue #68): dedicated completed
+  //     execution with a single persisted row, so the control endpoint's live
+  //     task.created delivery is deterministic and no other test counts it.
+  insWorkflow.run("wf_activity_tasks_probe", "Task Probe Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_tasks_probe", "wf_activity_tasks_probe", "Probe Stage", `["${AGENT_LIVE}"]`, 0);
+  insExec.run(
+    "exec_activity_tasks_probe", "wf_activity_tasks_probe", "completed", 1, 1,
+    NOW - 9 * MINUTE, NOW - 9 * MINUTE + 10_000, NOW - 9 * MINUTE + 10_000, null,
+  );
+  insExecStage.run("es_tasks_probe_0", "exec_activity_tasks_probe", 0, "success", `["${AGENT_LIVE}"]`, NOW - 9 * MINUTE, NOW - 9 * MINUTE + 10_000, null);
+  addActivity("exec_activity_tasks_probe", 0, "stage.started", NOW - 9 * MINUTE, { stageName: "Probe Stage", agentId: AGENT_LIVE, taskId: "task_probe_anchor" });
+
+  // 12. Live transition workflow (Issue #68): dedicated execution so the live
+  //     task.transition test mutates an activity feed no other test counts.
+  insWorkflow.run("wf_activity_origin_live", "Origin Live Transition Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStage.run("stg_origin_live", "wf_activity_origin_live", "Live Origin Stage", `["${AGENT_LIVE}"]`, 0);
+  insExec.run(
+    "exec_activity_origin_live", "wf_activity_origin_live", "completed", 1, 1,
+    NOW - 10 * MINUTE, NOW - 10 * MINUTE + 20_000, NOW - 10 * MINUTE + 20_000, null,
+  );
+  insExecStage.run("es_origin_live_0", "exec_activity_origin_live", 0, "success", `["${AGENT_LIVE}"]`, NOW - 10 * MINUTE, NOW - 10 * MINUTE + 20_000, null);
+  addActivity("exec_activity_origin_live", 0, "stage.started", NOW - 10 * MINUTE, { stageName: "Live Origin Stage", agentId: AGENT_LIVE, taskId: "task_origin_live_anchor" });
+
+  // Backlog origin tasks (Issue #68): three tasks with real workflow-origin
+  // metadata in two states, one manual task with empty metadata. The board
+  // and the task drawer render the origin from execution_metadata alone.
+  const insOriginTask = db.prepare(
+    `INSERT INTO tasks (id, title, description, status, priority, created_at, updated_at, attempts, execution_metadata)
+     VALUES (?, ?, '', ?, ?, ?, ?, 0, ?)`,
+  );
+  const originMetadata = (
+    workflowId: string,
+    workflowName: string,
+    executionId: string,
+    stageIndex: number,
+    stageName: string,
+  ): string =>
+    JSON.stringify({
+      workflowDeliverable: true,
+      workflowExecutionId: executionId,
+      workflowId,
+      workflowStageIndex: stageIndex,
+      workflowName,
+      workflowStageName: stageName,
+    });
+  insOriginTask.run(
+    "task_origin_backlog", "Origin task waiting in backlog", "BACKLOG", 100,
+    NOW - 9 * MINUTE, NOW - 9 * MINUTE,
+    originMetadata("wf_activity_origin", "Origin Link Workflow", "exec_activity_origin", 0, "Origin Stage"),
+  );
+  insOriginTask.run(
+    "task_origin_progress", "Origin task in progress", "IN_PROGRESS", 100,
+    NOW - 8 * MINUTE, NOW - 8 * MINUTE,
+    originMetadata("wf_activity_origin", "Origin Link Workflow", "exec_activity_origin", 0, "Origin Stage"),
+  );
+  insOriginTask.run(
+    "task_origin_manual", "Manual task without workflow origin", "BACKLOG", 10,
+    NOW - 7 * MINUTE, NOW - 7 * MINUTE,
+    "{}",
+  );
+  // Partial origin metadata: execution link and stage index only, no workflow
+  // identity. The origin UI must degrade to generic labels, never crash.
+  insOriginTask.run(
+    "task_origin_partial", "Origin task with partial metadata", "BACKLOG", 50,
+    NOW - 6 * MINUTE, NOW - 6 * MINUTE,
+    JSON.stringify({
+      workflowDeliverable: true,
+      workflowExecutionId: "exec_activity_origin",
+      workflowStageIndex: 0,
+    }),
+  );
+  insOriginTask.run(
+    "task_origin_live", "Origin task for the live transition", "BACKLOG", 100,
+    NOW - 6 * MINUTE, NOW - 6 * MINUTE,
+    originMetadata("wf_activity_origin_live", "Origin Live Transition Workflow", "exec_activity_origin_live", 0, "Live Origin Stage"),
+  );
+
+  // 13. Issue #69 sync fixture: a 2-stage agent-live workflow whose stages
   //    carry real Markdown instructions. The spec triggers one execution; each
   //    stage decomposes into two deterministic BACKLOG deliverables with
   //    unique heading titles, the stage anchors complete through the existing
@@ -432,7 +576,7 @@ function seed(): void {
     1,
   );
 
-  // 9. Issue #69 sequential-ordering fixture: a second sync workflow with its
+  // 14. Issue #69 sequential-ordering fixture: a second sync workflow with its
   //    own stage names so its deliverable titles never collide with the
   //    decomposition fixture above. The dedicated workflow guarantees the
   //    Monitor dialog (which shows the latest execution of the workflow) can
@@ -470,6 +614,10 @@ function seed(): void {
  *   3. a VALID activity event after the bad ones, proving the feed keeps
  *      processing events instead of stalling or crashing.
  * The frontend must ignore 1 and 2 and render 3.
+ *
+ * POST /__task-event?executionId=… publishes one valid `task.created`
+ * envelope (Issue #68) so the live task lifecycle delivery can be tested
+ * deterministically; it writes nothing to the database.
  */
 function startControlServer(): void {
   const server = http.createServer((req, res) => {
@@ -512,6 +660,36 @@ function startControlServer(): void {
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ published: 3, executionId }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__task-event") {
+      // Issue #68: one VALID task.created envelope on the real bus, shaped
+      // exactly like a persisted activity row. The suite subscribes first, so
+      // the live task.created delivery is deterministic without racing a real
+      // execution's decomposition. Nothing is written to the database.
+      const executionId = url.searchParams.get("executionId") ?? "";
+      const now = Date.now();
+      eventBus.publish({
+        id: `task_event_${now}`,
+        timestamp: now,
+        eventType: "workflow.activity",
+        aggregateType: "workflow_execution",
+        aggregateId: executionId,
+        schemaVersion: 1 as const,
+        payload: {
+          activityId: `act_task_event_${now}`,
+          executionId,
+          stageIndex: 0,
+          kind: "task.created",
+          at: now,
+          sequence: now,
+          taskId: "task_probe_live",
+          title: "Probe deliverable streamed live",
+          stageName: "Origin Stage",
+        },
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ published: 1, executionId }));
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });
