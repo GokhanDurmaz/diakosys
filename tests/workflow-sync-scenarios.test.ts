@@ -10,6 +10,12 @@ import { createWorkflowsTable, createExecutionTables, createWorkflow, createExec
 import { executeWorkflowSequentially, retryStage, recoverWorkflowExecutions } from "../src/workflow-sequential-executor.ts";
 import { EXECUTION_LEASE_TTL_MS } from "../src/execution-lease.ts";
 import { getWorkflowStageTaskId } from "../src/workflow-execution.ts";
+import {
+  syncDeliverablesStageStarted,
+  syncDeliverablesStageCompleted,
+  syncDeliverablesStageFailed,
+  syncDeliverablesRetryRewound,
+} from "../src/workflow-lifecycle-sync.ts";
 import { TaskStore } from "../src/store.ts";
 import { MockOpenCodeAdapter } from "../src/opencode.ts";
 import { eventBus } from "../src/events.ts";
@@ -21,15 +27,18 @@ import { coordinatorAuth, asJsonObject } from "./helpers.ts";
  * Issue #69 acceptance scenarios, exercised through the real executor, the
  * real TaskStore and a real SQLite file — not isolated helpers.
  *
- * Exercised on this main-based branch:
- *   A  decomposition → ordered BACKLOG deliverables linked to execution+stage
+ * All scenarios are exercisable on this branch now that PRs #72 (#67 lifecycle
+ * sync) and #73 (#68 task activity) are merged into main:
+ *   A  decomposition → ordered deliverables starting in Backlog
+ *   B  lifecycle-driven status sync through the delivery corridor to DONE
+ *   C  stage failure blocks deliverables; retry rewinds and re-completes
  *   E  retry/idempotency: zero duplicates, restart-stable, terminal no-op
  *   F  multi-stage sequential execution + honest engine limits
  *   H  persistence across restart + abandoned-execution recovery
- *
- * Dependency-blocked on main (reported in the PR, never faked here):
- *   B, C, D need PR #72 (#67 lifecycle sync); G, I need PR #73 (#68 task
- *   activity) — they become exercisable once those PRs merge.
+ *   I  manual-move conflicts are diagnosed (workflow.sync) and left alone
+ * Scenarios D (Backlog view of failed deliverables) and G (task activity in
+ * Monitor) are frontend scenarios covered in
+ * frontend/e2e/workflow-sync-scenarios.spec.ts.
  */
 
 interface Harness {
@@ -145,7 +154,7 @@ function captureState(db: DatabaseSync, executionId: string): Record<string, unk
 
 // ——— Scenario A: decomposition → Backlog ——————————————————————————————
 
-void test("A: every stage decomposes into ordered BACKLOG deliverables linked to execution and stage", async () => {
+void test("A: every stage decomposes into ordered deliverables linked to execution and stage, starting from Backlog", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, "wf_sync_a", "Sync A Workflow", [
@@ -178,7 +187,16 @@ void test("A: every stage decomposes into ordered BACKLOG deliverables linked to
       for (const [ordinal, row] of rows.entries()) {
         const taskId = String(row.task_id);
         assert.notEqual(taskId, anchorTaskId, "deliverables are tasks distinct from the anchor");
-        assert.equal(taskStatus(h.db, taskId), "BACKLOG", "deliverables start in BACKLOG");
+        // Decomposition places every deliverable in BACKLOG; the lifecycle
+        // sync (#67) then carries it with the stage to DONE. The Backlog
+        // origin is the first persisted transition event.
+        const firstEvent = h.db
+          .prepare(
+            "SELECT from_state FROM task_events WHERE task_id = ? AND event_type = 'transition' ORDER BY rowid LIMIT 1",
+          )
+          .get(taskId) as { from_state: string | null } | undefined;
+        assert.equal(firstEvent?.from_state, "BACKLOG", "deliverables start in BACKLOG");
+        assert.equal(taskStatus(h.db, taskId), "DONE", "the lifecycle sync completes them with the stage");
         assert.equal(String(row.title), String((h.db.prepare("SELECT title FROM tasks WHERE id = ?").get(taskId) as { title: string }).title));
 
         const meta = taskMeta(h.db, taskId);
@@ -196,7 +214,7 @@ void test("A: every stage decomposes into ordered BACKLOG deliverables linked to
   }
 });
 
-void test("A: after success the anchors are DONE while deliverables stay BACKLOG (engine never executes them)", async () => {
+void test("A: after success the anchors are DONE and deliverables complete through the lifecycle corridor", async () => {
   const h = setup();
   try {
     const workflow = makeWorkflow(h.db, "wf_sync_a2", "Sync A2 Workflow", [
@@ -211,10 +229,8 @@ void test("A: after success the anchors are DONE while deliverables stay BACKLOG
     const result = await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
     assert.equal(result.success, true);
 
-    // Engine limit (documented for Issue #69): on main the executor runs only
-    // the stage anchor tasks; deliverables are created as BACKLOG backlog work
-    // and are never leased or completed by the engine. Lifecycle movement of
-    // deliverables is PR #72's job once merged.
+    // Integrated lifecycle (PR #72): the executor runs the stage anchors, and
+    // the lifecycle sync carries every deliverable to DONE with its stage.
     const anchorTaskId = getWorkflowStageTaskId(h.db, execution.id, 0);
     assert.ok(anchorTaskId);
     assert.equal(taskStatus(h.db, anchorTaskId), "DONE");
@@ -222,7 +238,7 @@ void test("A: after success the anchors are DONE while deliverables stay BACKLOG
     const rows = decompositionRows(h.db, execution.id, 0);
     assert.ok(rows.length >= 1);
     for (const row of rows) {
-      assert.equal(taskStatus(h.db, String(row.task_id)), "BACKLOG");
+      assert.equal(taskStatus(h.db, String(row.task_id)), "DONE", "deliverables complete through the corridor");
     }
 
     const execRow = h.db.prepare("SELECT status FROM workflow_executions WHERE id = ?").get(execution.id) as
@@ -484,8 +500,8 @@ void test("H: a completed execution and its backlog state survive close and reop
 
     assert.deepEqual(captureState(h.db, execution.id), before, "execution, stage, task and decomposition rows must persist");
 
-    // Meaningful invariants after restart: anchor DONE, deliverables BACKLOG,
-    // links intact on the task rows themselves.
+    // Meaningful invariants after restart: anchor DONE, deliverables
+    // completed by the lifecycle sync, links intact on the task rows.
     const anchorTaskId = getWorkflowStageTaskId(h.db, execution.id, 0);
     assert.ok(anchorTaskId);
     assert.equal(taskStatus(h.db, anchorTaskId), "DONE");
@@ -493,7 +509,7 @@ void test("H: a completed execution and its backlog state survive close and reop
     assert.equal(rows.length, 2);
     for (const row of rows) {
       const taskId = String(row.task_id);
-      assert.equal(taskStatus(h.db, taskId), "BACKLOG");
+      assert.equal(taskStatus(h.db, taskId), "DONE", "lifecycle-completed deliverables persist");
       const meta = taskMeta(h.db, taskId);
       assert.equal(meta.workflowExecutionId, execution.id);
       assert.equal(meta.workflowDeliverable, true);
@@ -609,6 +625,390 @@ void test("H: a valid live lease and a fresh ownerless row are never recovered",
         | undefined;
       assert.equal(row?.status, "running", `${id} must stay running`);
     }
+  } finally {
+    h.dispose();
+  }
+});
+
+// ——— Scenario B: lifecycle-driven status synchronization —————————————
+
+interface TransitionRow {
+  from_state: string | null;
+  to_state: string | null;
+  detail: string | null;
+}
+
+function transitionRows(db: DatabaseSync, taskId: string): TransitionRow[] {
+  return db
+    .prepare(
+      "SELECT from_state, to_state, detail FROM task_events WHERE task_id = ? AND event_type = 'transition' AND to_state IS NOT NULL ORDER BY rowid",
+    )
+    .all(taskId) as unknown as TransitionRow[];
+}
+
+void test("B: deliverables advance through the lifecycle corridor to DONE on a real execution", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_b", "Sync B Workflow", [
+      {
+        id: "st_b1",
+        name: "Plan",
+        instructions: "# Define the schema\nDraft tables.\n\n## Write the migration\nAdd migration.",
+      },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const captured: EventEnvelope[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.eventType === "task.transitioned") captured.push(event);
+    });
+    let result: { success: boolean } | undefined;
+    try {
+      result = await executeWorkflowSequentially(
+        h.db,
+        h.store,
+        new MockOpenCodeAdapter(() => "stage output"),
+        execution.id,
+        workflow,
+        h.coordinator,
+      );
+    } finally {
+      unsubscribe();
+    }
+    assert.equal(result?.success, true);
+
+    const rows = decompositionRows(h.db, execution.id, 0);
+    assert.equal(rows.length, 2);
+    const deliverableIds = rows.map((row) => String(row.task_id));
+
+    for (const taskId of deliverableIds) {
+      assert.equal(taskStatus(h.db, taskId), "DONE", "the delivery corridor ends in DONE");
+      // The persisted event history is the full eight-status contract walk,
+      // driven by the structured lifecycle moments — never agent text.
+      assert.deepEqual(
+        transitionRows(h.db, taskId).map((row) => [row.from_state, row.to_state]),
+        [
+          ["BACKLOG", "READY"], // stage started: deliverable is genuinely ready
+          ["READY", "IN_PROGRESS"], // stage task claimed: deliverable in progress
+          ["IN_PROGRESS", "REVIEW"], // stage completed: delivery corridor
+          ["REVIEW", "VERIFYING"], // stage completed: delivery corridor
+          ["VERIFYING", "DONE"], // established completion mechanism
+        ],
+        "the deliverable tracks the stage through the lifecycle",
+      );
+      const events = transitionRows(h.db, taskId);
+      for (const row of events.slice(0, 4)) {
+        assert.match(String(row.detail), /^workflow lifecycle sync/, "automation transitions carry the sync detail prefix");
+      }
+      assert.match(String(events[4]?.detail), /completed successfully/, "completion evidence note on the DONE transition");
+    }
+
+    // Structured bus path: every applied transition published task.transitioned.
+    const deliverableTransitions = captured.filter((event) => {
+      const payload = asJsonObject(event.payload ?? {}, "transition event payload");
+      return deliverableIds.includes(String(payload.taskId));
+    });
+    assert.equal(deliverableTransitions.length, 10, "five structured transitions per deliverable");
+    const lastToState = asJsonObject(
+      deliverableTransitions[deliverableTransitions.length - 1]?.payload ?? {},
+      "last transition payload",
+    ).toState;
+    assert.equal(lastToState, "DONE", "the bus sees the corridor ending in DONE");
+  } finally {
+    h.dispose();
+  }
+});
+
+void test("B: duplicate and stale lifecycle events never regress newer state", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_b2", "Sync B2 Workflow", [
+      { id: "st_b21", name: "Only", instructions: "# Do it\nWrite the code.\n\n## Check it\nRun the tests." },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const result = await executeWorkflowSequentially(
+      h.db,
+      h.store,
+      new MockOpenCodeAdapter(() => "done"),
+      execution.id,
+      workflow,
+      h.coordinator,
+    );
+    assert.equal(result.success, true);
+
+    const rows = decompositionRows(h.db, execution.id, 0);
+    assert.ok(rows.length >= 1);
+    const deliverableIds = rows.map((row) => String(row.task_id));
+    const before = deliverableIds.map((taskId) => taskStatus(h.db, taskId));
+    const eventsBefore = deliverableIds.map((taskId) => transitionRows(h.db, taskId).length);
+
+    // A re-delivered completion event, a stale stage-start event, and a late
+    // failure event must all be no-ops on terminal deliverables.
+    const completed = syncDeliverablesStageCompleted(h.db, execution.id, 0, "Only", workflow.name, "done");
+    assert.equal(completed.applied, 0, "a duplicate completion applies nothing");
+    const started = syncDeliverablesStageStarted(h.db, execution.id, 0);
+    assert.equal(started.applied, 0, "a stale stage-start event applies nothing beyond DONE");
+    const failed = syncDeliverablesStageFailed(h.db, execution.id, 0, "Only", "late failure");
+    assert.equal(failed.applied, 0, "a late failure never regresses a completed deliverable");
+
+    assert.deepEqual(
+      deliverableIds.map((taskId) => taskStatus(h.db, taskId)),
+      before,
+      "no state regression from repeated or stale events",
+    );
+    assert.deepEqual(
+      deliverableIds.map((taskId) => transitionRows(h.db, taskId).length),
+      eventsBefore,
+      "no extra transition history from repeated or stale events",
+    );
+  } finally {
+    h.dispose();
+  }
+});
+
+// ——— Scenario C: failed deliverables, BLOCKED sync, retry rewind ——————
+
+function failingAdapter(failingStageName: string, message: string): MockOpenCodeAdapter {
+  return new MockOpenCodeAdapter((input) => {
+    const stageName = input.title.split(": ")[1];
+    if (stageName === failingStageName) throw new Error(message);
+    return `output-${stageName ?? "unknown"}`;
+  });
+}
+
+void test("C: a real stage failure blocks its deliverables with the reason in the event history", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_c", "Sync C Workflow", [
+      { id: "st_c1", name: "First", instructions: "# Prepare\nGather inputs.\n\n## Build\nCompile the artifact." },
+      { id: "st_c2", name: "Second", instructions: "# Deploy\nPublish the artifact.\n\n## Verify\nCheck the deployment." },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const first = await executeWorkflowSequentially(
+      h.db,
+      h.store,
+      failingAdapter("Second", "stage exploded on purpose"),
+      execution.id,
+      workflow,
+      h.coordinator,
+    );
+    assert.equal(first.success, false, "the seeded run must fail");
+
+    // The completed stage's deliverables are DONE; the failed stage's are not.
+    for (const row of decompositionRows(h.db, execution.id, 0)) {
+      assert.equal(taskStatus(h.db, String(row.task_id)), "DONE");
+    }
+    const blockedRows = decompositionRows(h.db, execution.id, 1);
+    assert.equal(blockedRows.length, 2, "the failed stage already owns its deliverables");
+    for (const row of blockedRows) {
+      const taskId = String(row.task_id);
+      assert.equal(taskStatus(h.db, taskId), "BLOCKED", "a failed stage blocks its deliverables");
+      const last = transitionRows(h.db, taskId).at(-1);
+      assert.equal(last?.from_state, "IN_PROGRESS");
+      assert.equal(last?.to_state, "BLOCKED");
+      assert.match(
+        String(last?.detail),
+        /stage "Second" failed — stage exploded on purpose/,
+        "the failure reason reaches the persisted event history",
+      );
+    }
+
+    const execRow = h.db.prepare("SELECT status FROM workflow_executions WHERE id = ?").get(execution.id) as
+      | { status: string }
+      | undefined;
+    assert.equal(execRow?.status, "failed", "the execution records the terminal failure");
+  } finally {
+    h.dispose();
+  }
+});
+
+void test("C: retry rewinds blocked deliverables to BACKLOG and re-completes them; repeat events are idempotent", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_c2", "Sync C2 Workflow", [
+      { id: "st_c21", name: "First", instructions: "# Prepare\nGather inputs.\n\n## Build\nCompile the artifact." },
+      { id: "st_c22", name: "Second", instructions: "# Deploy\nPublish the artifact.\n\n## Verify\nCheck the deployment." },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const first = await executeWorkflowSequentially(
+      h.db,
+      h.store,
+      failingAdapter("Second", "stage exploded on purpose"),
+      execution.id,
+      workflow,
+      h.coordinator,
+    );
+    assert.equal(first.success, false);
+
+    // The real retry path: rewind, then re-execute with a healthy adapter.
+    const retry = await retryStage(
+      h.db,
+      h.store,
+      new MockOpenCodeAdapter(() => "retry-output"),
+      execution.id,
+      1,
+      workflow,
+      h.coordinator,
+    );
+    assert.equal(retry.success, true, "the retry must succeed");
+    assert.equal(retry.started, true, "the retry must actually run");
+
+    const blockedRows = decompositionRows(h.db, execution.id, 1);
+    for (const row of blockedRows) {
+      const taskId = String(row.task_id);
+      const chain = transitionRows(h.db, taskId).map((event) => [event.from_state, event.to_state]);
+      assert.ok(
+        chain.some(([from, to]) => from === "IN_PROGRESS" && to === "BLOCKED"),
+        "the failure blocked the deliverable",
+      );
+      assert.ok(
+        chain.some(([from, to]) => from === "BLOCKED" && to === "BACKLOG"),
+        "the retry rewound the deliverable to BACKLOG",
+      );
+      assert.equal(chain.at(-1)?.[1], "DONE", "the retried stage re-completes the deliverable");
+      assert.equal(
+        chain.filter(([, to]) => to === "DONE").length,
+        1,
+        "DONE is reached exactly once — no duplicate completion",
+      );
+    }
+    assert.equal(decompositionCount(h.db, execution.id), 4, "retry creates zero duplicate deliverables");
+
+    // Idempotency: re-processing the same failure and rewind events on the
+    // terminal deliverables changes nothing.
+    const failed = syncDeliverablesStageFailed(h.db, execution.id, 1, "Second", "stage exploded on purpose");
+    assert.equal(failed.applied, 0, "a repeat failure event applies nothing");
+    const rewound = syncDeliverablesRetryRewound(h.db, execution.id, 1);
+    assert.equal(rewound.applied, 0, "a repeat rewind event applies nothing beyond DONE");
+    for (const row of blockedRows) {
+      assert.equal(taskStatus(h.db, String(row.task_id)), "DONE", "repeat events never regress DONE");
+    }
+  } finally {
+    h.dispose();
+  }
+});
+
+// ——— Scenario I: manual-move conflict diagnostics ——————————————————————
+
+void test("I: a manual move wins — completion sync diagnoses the conflict and leaves the task alone", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_i", "Sync I Workflow", [
+      {
+        id: "st_i1",
+        name: "Plan",
+        instructions: "# Define the schema\nDraft tables.\n\n## Write the migration\nAdd migration.",
+      },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const captured: EventEnvelope[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.eventType === "workflow.sync") captured.push(event);
+    });
+
+    let manualTaskId: string | undefined;
+    const adapter = new MockOpenCodeAdapter(() => {
+      // The adapter prompt runs after decomposition and after the stage-start
+      // and claim syncs, so the deliverables are IN_PROGRESS here: a manual
+      // move to BLOCKED is a legal user drag that automation did not place.
+      const rows = decompositionRows(h.db, execution.id, 0);
+      const first = rows[0];
+      if (first !== undefined && manualTaskId === undefined) {
+        manualTaskId = String(first.task_id);
+        h.store.transition(manualTaskId, "BLOCKED", "manual user move to Blocked");
+      }
+      return "stage output";
+    });
+    let result: { success: boolean } | undefined;
+    try {
+      result = await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+    } finally {
+      unsubscribe();
+    }
+    assert.equal(result?.success, true);
+    assert.ok(manualTaskId, "the manual move must have been applied mid-execution");
+
+    // The manually blocked deliverable keeps the user's state — automation
+    // never silently overwrites it.
+    assert.equal(taskStatus(h.db, manualTaskId), "BLOCKED", "the manual move wins");
+    const diagnostic = h.db
+      .prepare(
+        "SELECT from_state, to_state, detail FROM task_events WHERE task_id = ? AND event_type = 'transition' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(manualTaskId) as { from_state: string | null; to_state: string | null; detail: string | null } | undefined;
+    assert.equal(diagnostic?.to_state, null, "a diagnostic records no transition");
+    assert.equal(diagnostic?.from_state, "BLOCKED", "the diagnostic records the observed state");
+    assert.match(String(diagnostic?.detail), /workflow lifecycle sync: conflict —/, "the structured diagnostic kind is conflict");
+    assert.match(String(diagnostic?.detail), /user change wins, left alone/, "the diagnostic communicates the conflict was left alone");
+
+    // The structured workflow.sync diagnostic event carries the conflict.
+    assert.ok(captured.length >= 1, "a workflow.sync event is published for the conflict");
+    const payload = asJsonObject(captured[0]?.payload ?? {}, "workflow.sync payload");
+    assert.equal(payload.kind, "conflict");
+    assert.equal(payload.taskId, manualTaskId);
+    assert.equal(payload.executionId, execution.id);
+
+    // A legitimate deliverable of the same stage still completes normally:
+    // the conflict is per-task and never blocks the rest of the sync.
+    const rows = decompositionRows(h.db, execution.id, 0);
+    const other = rows.map((row) => String(row.task_id)).find((taskId) => taskId !== manualTaskId);
+    assert.ok(other);
+    assert.equal(taskStatus(h.db, other), "DONE", "the untouched deliverable completes with the stage");
+  } finally {
+    h.dispose();
+  }
+});
+
+void test("I: repeated lifecycle events and later stale events never corrupt the manual state", async () => {
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, "wf_sync_i2", "Sync I2 Workflow", [
+      { id: "st_i21", name: "Plan", instructions: "# Define the schema\nDraft tables.\n\n## Write the migration\nAdd migration." },
+    ]);
+    const execution = createExecution(h.db, workflow);
+    const adapter = new MockOpenCodeAdapter(() => {
+      const rows = decompositionRows(h.db, execution.id, 0);
+      const first = rows[0];
+      if (first !== undefined) {
+        const taskId = String(first.task_id);
+        if (taskStatus(h.db, taskId) === "IN_PROGRESS") {
+          h.store.transition(taskId, "BLOCKED", "manual user move to Blocked");
+        }
+      }
+      return "stage output";
+    });
+    const result = await executeWorkflowSequentially(h.db, h.store, adapter, execution.id, workflow, h.coordinator);
+    assert.equal(result.success, true);
+
+    const manualTaskId = String(decompositionRows(h.db, execution.id, 0)[0]?.task_id);
+    assert.equal(taskStatus(h.db, manualTaskId), "BLOCKED");
+
+    // Re-delivered completion, a stale stage-start, and a late failure all
+    // leave the manual state intact; only the completion path re-diagnoses.
+    const completed = syncDeliverablesStageCompleted(h.db, execution.id, 0, "Plan", workflow.name, "stage output");
+    assert.equal(completed.applied, 0);
+    assert.equal(completed.conflicts, 1, "the repeated completion diagnoses the conflict again");
+    const started = syncDeliverablesStageStarted(h.db, execution.id, 0);
+    assert.equal(started.applied, 0, "a stale stage-start cannot touch a blocked deliverable");
+    const failed = syncDeliverablesStageFailed(h.db, execution.id, 0, "Plan", "late failure");
+    assert.equal(failed.applied, 0, "a late failure skips an already-blocked deliverable");
+
+    assert.equal(taskStatus(h.db, manualTaskId), "BLOCKED", "the manual state survives every later event");
+    // Every processed conflicting event diagnoses exactly once: the two
+    // completion events each record a corridor conflict, and the stale
+    // stage-start records an expected-source conflict. The late failure
+    // skips silently (already BLOCKED).
+    const countConflicts = (pattern: string) =>
+      Number(
+        (h.db
+          .prepare("SELECT COUNT(*) AS c FROM task_events WHERE task_id = ? AND detail LIKE ?")
+          .get(manualTaskId, pattern) as { c: number }).c,
+      );
+    assert.equal(countConflicts("%workflow lifecycle sync: conflict%"), 3, "one diagnostic per processed conflicting event");
+    assert.equal(
+      countConflicts("%completion expected the delivery corridor%"),
+      2,
+      "each completion event diagnoses the corridor conflict exactly once",
+    );
   } finally {
     h.dispose();
   }

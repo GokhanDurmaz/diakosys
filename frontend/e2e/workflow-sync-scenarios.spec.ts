@@ -5,45 +5,61 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
  *
  * Runs against the deterministic fixture on port 3125
  * (scripts/activity-e2e-server.ts): the REAL API endpoints, the REAL sequential
- * executor, and the scripted agent-live adapter. Two dedicated sync workflows
- * keep the scenarios independent under fully-parallel workers, because the
- * Monitor dialog always shows the latest execution of the workflow it opens:
+ * executor, the REAL lifecycle sync (#67), and the REAL task activity recording
+ * (#68). Dedicated sync workflows keep the scenarios independent under
+ * fully-parallel workers, because the Monitor dialog always shows the latest
+ * execution of the workflow it opens:
  *
- *   - wf_activity_sync      -> Scenario A evidence (decomposition into ordered
- *                             BACKLOG deliverables; anchors complete through the
- *                             established completion API)
- *   - wf_activity_sync_seq  -> Scenario F evidence (strict sequential stage
- *                             ordering, observed in both the activity API and
- *                             the Monitor Activity tab)
+ *   - wf_activity_sync      -> Scenario A (decomposition into deliverables that
+ *                             start in Backlog and complete with the stage) and
+ *                             Scenario G (task.created / task.transition
+ *                             activity in the Monitor)
+ *   - wf_activity_sync_seq  -> Scenario F (strict sequential stage ordering)
+ *   - wf_activity_sync_fail -> Scenario D (a real stage failure blocking its
+ *                             deliverables in the Backlog blocked view, and
+ *                             the retry rewind)
  *
- * Coverage in this spec (exercisable on main):
- *   A: every stage decomposes into ordered BACKLOG deliverables linked to the
- *      execution and stage; the stage anchors reach DONE; deliverables stay
- *      BACKLOG because the engine never executes them.
+ * Coverage in this spec:
+ *   A: every stage decomposes into ordered deliverables linked to the
+ *      execution and stage; they start in BACKLOG (persisted event origin),
+ *      complete through the lifecycle corridor with the stage, and leave the
+ *      active board for the completed history.
+ *   D: a real failing stage blocks its deliverables (BLOCKED with the reason
+ *      in the task event history); the Backlog board shows them in the BLOCKED
+ *      column with their workflow origin; a real retry rewinds and re-fails
+ *      them, reflected in the persisted state.
  *   F: stages run strictly sequentially; the activity feed records
  *      stage.started/stage.completed pairs in sequence order, and the Monitor
  *      shows the same order.
+ *   G: workflow task creation and lifecycle transitions appear as task activity
+ *      in the Monitor (task.created / task.transition entries, distinct from
+ *      stage entries, chronologically ordered, stable across reopening).
  *
- * Dependency-blocked scenarios (reported in the PR, never faked here):
- *   B, C, D — need PR #72 (Issue #67): deliverable lifecycle movement
- *     IN_PROGRESS → REVIEW → VERIFYING → DONE and workflow.sync events.
- *   G, I — need PR #73 (Issue #68): task.created/task.transition activity
- *     events, the task activity category, and workflow deep links.
- * Scenario E (retry idempotence) and H (restart/recovery) are covered at the
- * backend level in tests/workflow-sync-scenarios.test.ts against the same
- * engine code paths.
+ * Backend-level scenarios B, C, E, H and I are covered in
+ * tests/workflow-sync-scenarios.test.ts against the same integrated engine.
  */
 
 const FIXTURE_API = 'http://127.0.0.1:3125';
 
 const SYNC_WORKFLOW = 'wf_activity_sync';
 const SEQ_WORKFLOW = 'wf_activity_sync_seq';
+const FAIL_WORKFLOW = 'wf_activity_sync_fail';
 
 interface FixtureTask {
   id: string;
   title: string;
   state: string;
   executionMetadata?: Record<string, unknown> | null;
+}
+
+interface TaskEvent {
+  seq: number;
+  taskId: string;
+  eventType: string;
+  fromState: string | null;
+  toState: string | null;
+  detail: string | null;
+  createdAt: number;
 }
 
 interface ActivityRow {
@@ -53,6 +69,7 @@ interface ActivityRow {
   kind: string;
   timestamp: number;
   sequence: number;
+  payload: Record<string, unknown>;
 }
 
 function fixtureUrl(url: string): string {
@@ -128,7 +145,7 @@ async function openMonitorDialog(page: Page, workflowId: string): Promise<void> 
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
-test('Scenario A: stages decompose into ordered BACKLOG deliverables while anchors complete to DONE', async ({ page }, testInfo) => {
+test('Scenario A: stages decompose into ordered deliverables that start in Backlog and complete with the stage', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   desktopOnly(testInfo);
   await routeToFixture(page);
@@ -173,8 +190,10 @@ test('Scenario A: stages decompose into ordered BACKLOG deliverables while ancho
     expect(stageDeliverables.map((task) => task.executionMetadata?.decompositionOrdinal)).toEqual([0, 1]);
     expect(stageDeliverables.map((task) => task.title)).toEqual(expected.titles);
     for (const task of stageDeliverables) {
-      // Deliverables stay BACKLOG: the engine never executes them on main.
-      expect(task.state).toBe('BACKLOG');
+      // Lifecycle sync (#67): deliverables complete through the corridor with
+      // their stage. Their Backlog origin is the first persisted transition
+      // event, asserted below.
+      expect(task.state).toBe('DONE');
       expect(task.executionMetadata?.workflowStageName).toBe(expected.stageName);
       expect(task.executionMetadata?.workflowName).toBe('Sync Scenario Workflow');
       expect(typeof task.executionMetadata?.workflowStageTaskId).toBe('string');
@@ -192,24 +211,41 @@ test('Scenario A: stages decompose into ordered BACKLOG deliverables while ancho
     expect(anchor.state).toBe('DONE');
   }
 
-  // --- Browser evidence: the real Backlog board ----------------------------
+  // The deliverable's persisted origin: it started in BACKLOG and was carried
+  // forward by the lifecycle sync (event history is append-only).
+  const originResponse = await fetch(`${FIXTURE_API}/api/tasks/${deliverables[0].id}`);
+  expect(originResponse.ok).toBe(true);
+  const originDetail = (await originResponse.json()) as { events: TaskEvent[] };
+  const firstTransition = originDetail.events.find((event) => event.eventType === 'transition');
+  expect(firstTransition?.fromState).toBe('BACKLOG');
+
+  // --- Browser evidence: the real Backlog page ------------------------------
   await page.goto('/backlog');
   await expect(page.locator('#kanban-board')).toBeVisible();
-  const backlogCards = page.locator(
-    '[data-testid="kanban-column"][data-state="BACKLOG"] [data-testid="task-card"]',
-  );
+  // Lifecycle-completed tasks (DONE) leave the active board entirely: neither
+  // the anchors nor the deliverables may appear in any column.
+  for (const title of [
+    'Sync Scenario Workflow: Sync Plan',
+    'Sync Scenario Workflow: Sync Build',
+    'Sync scenario planning',
+    'Sync scenario migration',
+    'Sync scenario build',
+    'Sync scenario verification',
+  ]) {
+    await expect(page.locator('[data-testid="task-card"]').filter({ hasText: title })).toHaveCount(0);
+  }
+  // The deliverables are user-visible in the completed history, where DONE
+  // tasks live — the Backlog view of the decomposition output.
+  await page.getByTestId('completed-search').fill('Sync scenario');
+  const completedList = page.getByTestId('completed-list');
+  await expect(completedList).toBeVisible();
   for (const title of [
     'Sync scenario planning',
     'Sync scenario migration',
     'Sync scenario build',
     'Sync scenario verification',
   ]) {
-    await expect(backlogCards.filter({ hasText: title }).first()).toBeVisible();
-  }
-  // Completed anchors leave the board (DONE is not a board column), so they
-  // must not appear anywhere on it.
-  for (const title of ['Sync Scenario Workflow: Sync Plan', 'Sync Scenario Workflow: Sync Build']) {
-    await expect(page.locator('[data-testid="task-card"]').filter({ hasText: title })).toHaveCount(0);
+    await expect(completedList.getByTestId('completed-task').filter({ hasText: title }).first()).toBeVisible();
   }
 });
 
@@ -263,4 +299,164 @@ test('Scenario F: stages run strictly sequentially and the activity feed records
   expect(completedDraft).toBeGreaterThan(startedDraft);
   expect(startedVerify).toBeGreaterThan(completedDraft);
   expect(completedVerify).toBeGreaterThan(startedVerify);
+});
+
+test('Scenario D: a real stage failure blocks its deliverables in the Backlog blocked view and the retry reflects through the lifecycle', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+
+  const executionId = await startExecution(FAIL_WORKFLOW);
+  await waitForExecutionStatus(FAIL_WORKFLOW, executionId, 'failed');
+
+  // --- API evidence: the failed stage's deliverables are BLOCKED -----------
+  const tasksResponse = await fetch(`${FIXTURE_API}/api/tasks?limit=500`);
+  expect(tasksResponse.ok).toBe(true);
+  const taskList = (await tasksResponse.json()) as { items: FixtureTask[]; total: number };
+  // Filter by this execution's origin so parallel suites sharing the fixture
+  // database can never perturb the assertion.
+  const deliverables = taskList.items.filter(
+    (task) =>
+      task.executionMetadata?.workflowExecutionId === executionId &&
+      task.executionMetadata?.workflowDeliverable === true,
+  );
+  expect(deliverables).toHaveLength(2);
+  for (const task of deliverables) {
+    expect(task.state).toBe('BLOCKED');
+    expect(task.executionMetadata?.workflowStageName).toBe('Sync Fail');
+    expect(task.executionMetadata?.workflowName).toBe('Sync Fail Scenario Workflow');
+  }
+
+  // The failure reason is persisted in the task event history.
+  const detailResponse = await fetch(`${FIXTURE_API}/api/tasks/${deliverables[0].id}`);
+  expect(detailResponse.ok).toBe(true);
+  const detail = (await detailResponse.json()) as { state: string; events: TaskEvent[] };
+  expect(detail.state).toBe('BLOCKED');
+  const blockedEvent = detail.events.find((event) => event.toState === 'BLOCKED');
+  expect(blockedEvent).toBeDefined();
+  expect(blockedEvent?.fromState).toBe('IN_PROGRESS');
+  expect(String(blockedEvent?.detail)).toMatch(/failed/);
+
+  // --- Browser evidence: the blocked column shows them with their origin ---
+  await page.goto('/backlog');
+  await expect(page.locator('#kanban-board')).toBeVisible();
+  const blockedCards = page.locator(
+    '[data-testid="kanban-column"][data-state="BLOCKED"] [data-testid="task-card"]',
+  );
+  for (const title of ['Sync fail unit one', 'Sync fail unit two']) {
+    const card = blockedCards.filter({ hasText: title }).first();
+    await expect(card).toBeVisible();
+    // Failed workflow deliverables are distinguishable from ordinary tasks:
+    // the origin badge names the workflow and stage they came from.
+    await expect(card.locator('[data-testid="task-origin-badge"]')).toBeVisible();
+  }
+
+  // --- Retry: the real retry path rewinds, re-runs, and fails again --------
+  const retryResponse = await fetch(
+    `${FIXTURE_API}/api/workflows/${FAIL_WORKFLOW}/executions/${executionId}/stages/0/retry`,
+    { method: 'POST' },
+  );
+  expect(retryResponse.ok).toBe(true);
+
+  // Poll the append-only event log until the rewind (BLOCKED → BACKLOG) is
+  // recorded and the stage has failed again with the deliverable blocked.
+  await expect
+    .poll(
+      async () => {
+        const response = await fetch(`${FIXTURE_API}/api/tasks/${deliverables[0].id}`);
+        if (!response.ok) return 'error';
+        const data = (await response.json()) as { state: string; events: TaskEvent[] };
+        const rewind = data.events.find(
+          (event) => event.fromState === 'BLOCKED' && event.toState === 'BACKLOG',
+        );
+        if (!rewind) return 'not-rewound';
+        const reBlocked = data.events.filter(
+          (event) => event.toState === 'BLOCKED' && event.seq > rewind.seq,
+        );
+        return data.state === 'BLOCKED' && reBlocked.length >= 1 ? 'settled' : 'in-progress';
+      },
+      { timeout: 60_000 },
+    )
+    .toBe('settled');
+
+  // The board reflects it after a refresh: still blocked, origin intact.
+  await page.getByTestId('backlog-refresh').click();
+  await expect(blockedCards.filter({ hasText: 'Sync fail unit one' }).first()).toBeVisible();
+});
+
+test('Scenario G: workflow task creation and transitions appear as task activity in Monitor', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+
+  const executionId = await startExecution(SYNC_WORKFLOW);
+  await waitForExecutionStatus(SYNC_WORKFLOW, executionId, 'completed');
+
+  // --- API evidence: the persisted activity rows ---------------------------
+  const activityResponse = await fetch(
+    `${FIXTURE_API}/api/workflows/${SYNC_WORKFLOW}/executions/${executionId}/activity`,
+  );
+  expect(activityResponse.ok).toBe(true);
+  const rows = (await activityResponse.json()) as ActivityRow[];
+
+  const created = rows.filter((row) => row.kind === 'task.created');
+  const transitions = rows.filter((row) => row.kind === 'task.transition');
+  // 2 deliverables per stage × 2 stages, recorded once per first decomposition.
+  expect(created).toHaveLength(4);
+  // 5 lifecycle transitions per deliverable: READY, IN_PROGRESS, REVIEW,
+  // VERIFYING, DONE — the same corridor the backend suite asserts.
+  expect(transitions).toHaveLength(20);
+
+  // Task rows preserve the task/execution/workflow relationships.
+  expect(created.map((row) => String(row.payload.title)).sort()).toEqual([
+    'Sync scenario build',
+    'Sync scenario migration',
+    'Sync scenario planning',
+    'Sync scenario verification',
+  ]);
+  for (const row of created) {
+    expect(typeof row.payload.taskId).toBe('string');
+    expect(row.payload.stageName).toBeDefined();
+    expect(row.executionId).toBe(executionId);
+  }
+  // The first transition of the first deliverable is the Backlog → Ready step.
+  const firstTransition = transitions[0];
+  expect(firstTransition.payload.fromState).toBe('BACKLOG');
+  expect(firstTransition.payload.toState).toBe('READY');
+
+  // Chronological ordering: the endpoint returns rows in sequence order.
+  const sequences = rows.map((row) => row.sequence);
+  expect(sequences).toEqual([...sequences].sort((a, b) => a - b));
+
+  // --- Browser evidence: the Monitor Activity tab ---------------------------
+  await openMonitorDialog(page, SYNC_WORKFLOW);
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Task created: Sync scenario planning' }),
+  ).toBeVisible({ timeout: 15_000 });
+  // Task entries are distinct from generic stage entries: both render. The
+  // BACKLOG → READY transition appears once per deliverable.
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Task BACKLOG → READY' }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Stage started — Sync Plan' }),
+  ).toBeVisible();
+
+  const badgeTexts = await page.getByTestId('activity-entry-badge').allTextContents();
+  const createdIdx = badgeTexts.findIndex((text) => text.includes('Task created: Sync scenario planning'));
+  const readyIdx = badgeTexts.findIndex((text) => text.includes('Task BACKLOG → READY'));
+  expect(createdIdx).toBeGreaterThanOrEqual(0);
+  expect(readyIdx).toBeGreaterThan(createdIdx);
+
+  // Refreshing does not lose or duplicate entries: reopening the dialog keeps
+  // the same event count and the same task entries.
+  const countBefore = await page.getByTestId('activity-count').textContent();
+  await page.keyboard.press('Escape');
+  await openMonitorDialog(page, SYNC_WORKFLOW);
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Task created: Sync scenario planning' }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('activity-count')).toHaveText(countBefore ?? '');
 });

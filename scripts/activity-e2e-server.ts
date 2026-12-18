@@ -65,6 +65,10 @@
  *                            independent under fully-parallel workers, because
  *                            the Monitor dialog shows the latest execution of
  *                            the workflow it opens
+ *   - wf_activity_sync_fail  1 stage (agent-fail) carrying real Markdown
+ *                            instructions; no executions; the Issue #69 spec
+ *                            triggers one to observe a real stage failure
+ *                            blocking its deliverables and the retry rewind
  */
 
 import fs from "node:fs";
@@ -597,6 +601,20 @@ function seed(): void {
     "# Seq verify heading\nFirst verification unit for the sequential scenario.\n\n## Seq verify follow-up\nSecond verification unit for the sequential scenario.",
     `["${AGENT_LIVE}"]`,
     1,
+  );
+
+  // 15. Issue #69 failure fixture: a 1-stage agent-fail workflow carrying
+  //    real Markdown instructions. The spec triggers one execution; the
+  //    stage fails for real, the lifecycle sync blocks its deliverables with
+  //    the reason, and the retry rewinds them. Unique titles keep it isolated.
+  insWorkflow.run("wf_activity_sync_fail", "Sync Fail Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_fail",
+    "wf_activity_sync_fail",
+    "Sync Fail",
+    "# Sync fail unit one\nFirst deliverable that the failing stage blocks.\n\n## Sync fail unit two\nSecond deliverable that the failing stage blocks.",
+    `["${AGENT_FAIL}"]`,
+    0,
   );
 
   closeDatabase(db);
