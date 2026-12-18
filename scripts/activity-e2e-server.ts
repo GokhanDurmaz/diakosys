@@ -38,6 +38,18 @@
  *                            the control endpoint's malformed envelopes and
  *                            valid probe target exactly this execution id, so
  *                            parallel suites never observe the probe elsewhere
+ *   - wf_activity_sync       2 sequential stages (agent-live) carrying real
+ *                            Markdown instructions; no executions; the Issue
+ *                            #69 spec triggers one to observe decomposition
+ *                            into ordered BACKLOG deliverables and the strict
+ *                            stage ordering in the activity feed
+ *   - wf_activity_sync_seq   dedicated second sync workflow (different stage
+ *                            names, so its deliverable titles are unique)
+ *                            used by the sequential-ordering scenario test;
+ *                            a separate workflow keeps the two scenarios
+ *                            independent under fully-parallel workers, because
+ *                            the Monitor dialog shows the latest execution of
+ *                            the workflow it opens
  */
 
 import fs from "node:fs";
@@ -249,6 +261,15 @@ function seed(): void {
     `INSERT INTO workflow_stages (id, workflow_id, name, description, instructions, agent_assignments, conditions, order_index)
      VALUES (?, ?, ?, '', '', ?, '{}', ?)`,
   );
+  // Issue #69: instructions-aware stage insertion. The existing insStage
+  // hardcodes empty instructions (every seeded stage falls back to a single
+  // stage-name deliverable); the sync fixture needs real Markdown so its
+  // stages decompose into deterministic, uniquely titled deliverables.
+  // Additive only — existing seed rows keep using insStage unchanged.
+  const insStageWithInstructions = db.prepare(
+    `INSERT INTO workflow_stages (id, workflow_id, name, description, instructions, agent_assignments, conditions, order_index)
+     VALUES (?, ?, ?, '', ?, ?, '{}', ?)`,
+  );
   const insExec = db.prepare(
     `INSERT INTO workflow_executions
        (id, workflow_id, status, current_stage, total_stages, started_at, completed_at, updated_at, error, retry_attempts)
@@ -386,6 +407,53 @@ function seed(): void {
   // around independent tool events (see the AGENT_MESSAGES prompt timeline).
   insWorkflow.run("wf_activity_messages_live", "Message Boundary Live Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
   insStage.run("stg_msg_live", "wf_activity_messages_live", "Streaming Stage", `["${AGENT_MESSAGES}"]`, 0);
+
+  // 8. Issue #69 sync fixture: a 2-stage agent-live workflow whose stages
+  //    carry real Markdown instructions. The spec triggers one execution; each
+  //    stage decomposes into two deterministic BACKLOG deliverables with
+  //    unique heading titles, the stage anchors complete through the existing
+  //    completion mechanism, and the activity feed records the two stages'
+  //    started/completed entries in strict sequential order.
+  insWorkflow.run("wf_activity_sync", "Sync Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_plan",
+    "wf_activity_sync",
+    "Sync Plan",
+    "# Sync scenario planning\nDraft the backlog deliverables for the sync workflow.\n\n## Sync scenario migration\nAdd the migration that prepares the workflow tasks.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+  insStageWithInstructions.run(
+    "stg_sync_build",
+    "wf_activity_sync",
+    "Sync Build",
+    "# Sync scenario build\nCompile the artifacts produced by the planning stage.\n\n## Sync scenario verification\nRun the verification checks on the built artifact.",
+    `["${AGENT_LIVE}"]`,
+    1,
+  );
+
+  // 9. Issue #69 sequential-ordering fixture: a second sync workflow with its
+  //    own stage names so its deliverable titles never collide with the
+  //    decomposition fixture above. The dedicated workflow guarantees the
+  //    Monitor dialog (which shows the latest execution of the workflow) can
+  //    only ever display the execution this scenario triggered.
+  insWorkflow.run("wf_activity_sync_seq", "Sequential Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_seq_draft",
+    "wf_activity_sync_seq",
+    "Seq Draft",
+    "# Seq draft heading\nFirst planning unit for the sequential scenario.\n\n## Seq draft follow-up\nSecond planning unit for the sequential scenario.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+  insStageWithInstructions.run(
+    "stg_seq_verify",
+    "wf_activity_sync_seq",
+    "Seq Verify",
+    "# Seq verify heading\nFirst verification unit for the sequential scenario.\n\n## Seq verify follow-up\nSecond verification unit for the sequential scenario.",
+    `["${AGENT_LIVE}"]`,
+    1,
+  );
 
   closeDatabase(db);
 }
