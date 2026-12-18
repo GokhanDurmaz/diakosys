@@ -1,23 +1,41 @@
 /**
  * Deterministic decomposition of a workflow stage's instructions into
- * meaningful Backlog deliverables (Issue #66).
+ * meaningful Backlog deliverables (Issue #66, hierarchy-aware since #75).
  *
  * The decomposition never calls a model: it parses the author's own structure
- * (headings, list items, paragraphs) so the result is reproducible, auditable,
- * and safe to retry. Only the stage's own instructions are decomposed — the
- * previous-stage output block is untrusted data consumed by the anchor task,
- * never split into deliverables.
+ * so the result is reproducible, auditable, and safe to retry. Only the stage's
+ * own instructions are decomposed — the previous-stage output block is untrusted
+ * data consumed by the anchor task, never split into deliverables.
  *
- * Rules:
- * - A markdown heading or a list item is always its own deliverable (the
- *   author's explicit structure is preserved, order included).
- * - A run of plain text is a paragraph deliverable; paragraphs shorter than
- *   MIN_MEANINGFUL_CHARS are stray noise and merge into a neighbouring
- *   paragraph, so the backlog never fills with trivial fragments.
+ * Two parsing modes, chosen deterministically by the instructions' own
+ * structure:
+ *
+ * 1. Hierarchical mode — when the instructions contain a top-level numbered
+ *    list (column-0 `1.` / `2)` items), that list is the author's explicit
+ *    enumeration of deliverables:
+ *    - Each top-level numbered item becomes exactly one deliverable; its order
+ *      is preserved.
+ *    - Indented lines (nested bullets, nested numbered lists, paragraphs,
+ *      headings, code fences) belong to the preceding deliverable and stay
+ *      inside its body — they never become tasks of their own.
+ *    - Any other top-level line (introductory/concluding prose, unordered
+ *      bullets, headings) is surrounding context: it is NOT a deliverable. The
+ *      full instructions remain in the stage task (anchor) description, so no
+ *      content is lost; a diagnostic records the extraction.
+ *    - A leading bold label (`**Title:**`) is used as the deliverable title
+ *      when present.
+ * 2. Flat mode — when there is no top-level numbered list, the legacy
+ *    behaviour is unchanged: headings and list items are deliverables, short
+ *    stray paragraphs merge into neighbours (Issue #66 formats and the
+ *    explicitly authored task lists keep working).
+ *
+ * Shared guarantees:
  * - If nothing meaningful can be parsed, a single fallback deliverable is
  *   returned with a diagnostic — decomposition never fails silently.
  * - At most MAX_DELIVERABLES units are produced; overflow is consolidated
  *   into one final deliverable and reported via a diagnostic.
+ * - The number of deliverables always follows the actual top-level
+ *   deliverable count — never a hardcoded limit.
  *
  * Dependencies are never inferred: `dependsOnOrdinals` stays empty and the
  * order is preserved through `ordinal`. Explicit dependency recording is a
@@ -35,6 +53,12 @@ const TITLE_MAX_CHARS = 100;
 
 const HEADING_PATTERN = /^#{1,6}\s+(.+)$/;
 const LIST_ITEM_PATTERN = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
+/** A top-level (column-0) numbered item — the explicit deliverable enumeration. */
+const TOP_LEVEL_ORDERED_ITEM = /^\d+[.)]\s+(.+)$/;
+/** An indented non-blank line — nested content of the preceding deliverable. */
+const INDENTED_LINE = /^[ \t]+\S/;
+/** A leading bold label such as `**Project Structure Analysis:**` or `**Title**`. */
+const LEADING_BOLD_LABEL = /^\*\*([^*:]+):?\*\*\s*/;
 
 export interface DeliverableUnit {
   /** Position in the stage's instruction order, 0-based and gap-free. */
@@ -163,6 +187,81 @@ function unitTitle(unit: RawUnit, fallbackTitle: string): string {
   return truncateTitle(candidate === "" ? fallbackTitle : candidate);
 }
 
+interface HierarchicalParse {
+  /** One raw unit per top-level numbered deliverable, with its nested lines. */
+  deliverables: RawUnit[];
+  /** Top-level prose/bullet lines that are surrounding context, not tasks. */
+  contextLines: string[];
+}
+
+/**
+ * Parse hierarchical instructions: the top-level numbered list is the
+ * deliverable enumeration. Returns undefined when the instructions contain no
+ * top-level numbered item (flat mode applies instead).
+ *
+ * Deterministic rules:
+ * - A column-0 numbered item (`1.`, `2)`, ...) opens a new deliverable.
+ * - Indented non-blank lines (and everything inside a code fence) belong to
+ *   the preceding deliverable — nested bullets, nested lists, paragraphs,
+ *   headings, and acceptance criteria stay inside their parent's body.
+ * - Any other top-level line (prose, unordered bullets, headings) closes the
+ *   current deliverable's attachment and becomes surrounding context. The
+ *   full instructions stay in the stage task description, so context is
+ *   preserved, never discarded and never split into tasks.
+ * - Blank lines are neutral.
+ */
+function parseHierarchical(text: string): HierarchicalParse | undefined {
+  const lines = text.split("\n");
+  if (!lines.some((line) => TOP_LEVEL_ORDERED_ITEM.test(line))) return undefined;
+
+  const deliverables: RawUnit[] = [];
+  const contextLines: string[] = [];
+  let current: RawUnit | undefined;
+  let inFence = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence;
+      if (current !== undefined) current.lines.push(line);
+      else contextLines.push(line);
+      continue;
+    }
+    if (inFence) {
+      if (current !== undefined) current.lines.push(line);
+      else contextLines.push(line);
+      continue;
+    }
+    const ordered = TOP_LEVEL_ORDERED_ITEM.exec(line);
+    if (ordered !== null) {
+      current = { kind: "list", title: ordered[1] ?? "", lines: [line] };
+      deliverables.push(current);
+      continue;
+    }
+    if (INDENTED_LINE.test(line)) {
+      // Nested content belongs to the preceding deliverable; before the first
+      // deliverable it is introductory context.
+      if (current !== undefined) current.lines.push(line);
+      else contextLines.push(line);
+      continue;
+    }
+    if (line.trim() === "") continue;
+    // Any other top-level line ends the current deliverable's attachment:
+    // surrounding context, never a task of its own.
+    current = undefined;
+    contextLines.push(line);
+  }
+  return { deliverables, contextLines };
+}
+
+/** Title for a hierarchical deliverable: leading bold label when present. */
+function orderedUnitTitle(itemText: string, fallbackTitle: string): string {
+  const bold = LEADING_BOLD_LABEL.exec(itemText);
+  const candidate = bold !== null ? (bold[1] ?? "") : itemText;
+  const trimmed = candidate.trim();
+  return truncateTitle(trimmed === "" ? fallbackTitle : trimmed);
+}
+
 /**
  * Decompose one stage's instructions into deliverable units. Never throws and
  * never returns zero units: a fallback with a diagnostic covers empty or
@@ -186,6 +285,56 @@ export function decomposeStageInstructions(
       fallback: true,
       diagnostic: `stage "${stageName}" provided no instructions; a single fallback deliverable was created`,
     };
+  }
+
+  const hierarchical = parseHierarchical(text);
+  if (hierarchical !== undefined) {
+    const meaningful = hierarchical.deliverables.filter(
+      (unit) => unit.lines.join("\n").trim() !== "",
+    );
+    if (meaningful.length === 0) {
+      return {
+        units: [
+          {
+            ordinal: 0,
+            title: truncateTitle(stageName),
+            body: text,
+            dependsOnOrdinals: [],
+          },
+        ],
+        fallback: true,
+        diagnostic: `stage "${stageName}" instructions produced no meaningful deliverable units; the full instructions became one fallback deliverable`,
+      };
+    }
+
+    let capped = meaningful;
+    let diagnostic: string | undefined;
+    if (capped.length > MAX_DELIVERABLES) {
+      const kept = capped.slice(0, MAX_DELIVERABLES - 1);
+      const overflow = capped.slice(MAX_DELIVERABLES - 1);
+      const consolidated: RawUnit = {
+        kind: "paragraph",
+        title: `Remaining deliverables (${overflow.length})`,
+        lines: overflow.flatMap((unit) => unit.lines),
+      };
+      capped = [...kept, consolidated];
+      diagnostic = `stage "${stageName}" decomposed into more than ${MAX_DELIVERABLES} deliverables; ${overflow.length} units were consolidated into one deliverable`;
+    }
+
+    const contextPresent = hierarchical.contextLines.some((line) => line.trim() !== "");
+    if (contextPresent) {
+      const note = `surrounding prose and list lines were preserved in the stage task description, not turned into deliverables`;
+      diagnostic = diagnostic === undefined ? note : `${diagnostic}; ${note}`;
+    }
+
+    const units: DeliverableUnit[] = capped.map((unit, index) => ({
+      ordinal: index,
+      title: orderedUnitTitle(unit.title, stageName),
+      body: unit.lines.join("\n").trim(),
+      dependsOnOrdinals: [],
+    }));
+
+    return { units, fallback: false, diagnostic };
   }
 
   const merged = mergeTrivialParagraphs(splitUnits(text));

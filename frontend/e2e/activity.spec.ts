@@ -376,15 +376,14 @@ test('streams live updates and does not duplicate rows on reopen', async ({ page
     page.getByTestId('activity-entry-badge').filter({ hasText: 'Stage completed — Live Stage' }),
   ).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('activity-running')).toHaveCount(0);
-  // 16 events: the lifecycle sync (#67) records one task.transition row per
-  // corridor step for the stage's fallback deliverable (READY, IN_PROGRESS,
-  // REVIEW, VERIFYING, DONE) on top of the task.created row.
-  await expect(page.getByTestId('activity-count')).toHaveText('16 events');
-  // 16 rows collapse into 14 entries: the task.created row for the stage's
-  // fallback deliverable leads the feed, the five task.transition rows each
-  // render as their own entry, and tool.completed sits between the text
-  // deltas, so they render as two separate agent messages.
-  await expect(page.getByTestId('activity-entry')).toHaveCount(14);
+  // 11 events: the stage's fallback deliverable adds one task.created row.
+  // Issue #75: completing the stage records no task transitions — the
+  // deliverable stays BACKLOG, so no corridor rows appear here.
+  await expect(page.getByTestId('activity-count')).toHaveText('11 events');
+  // 11 rows collapse into 9 entries: the task.created row for the stage's
+  // fallback deliverable leads the feed, and tool.completed sits between the
+  // text deltas, so they render as two separate agent messages.
+  await expect(page.getByTestId('activity-entry')).toHaveCount(9);
 
   // Reopen: the refetched history overlaps the live rows; ids must dedup.
   // Two buttons share the name "Close" (footer button + dialog X); the
@@ -394,8 +393,8 @@ test('streams live updates and does not duplicate rows on reopen', async ({ page
   await openActivityTab(page, 'wf_activity_live');
 
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  await expect(page.getByTestId('activity-count')).toHaveText('16 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(14);
+  await expect(page.getByTestId('activity-count')).toHaveText('11 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(9);
   expect(executionId).toMatch(/^exec_/);
 });
 
@@ -438,14 +437,14 @@ test('streams multiple messages around tool events without duplicates on reopen 
     page.getByTestId('activity-entry-text').filter({ hasText: 'Fourth message after the failure.' }),
   ).toBeVisible({ timeout: 15_000 });
 
-  // The execution finalizes: 24 rows -> 18 entries, four agent messages. The
-  // task.created row for the fallback deliverable leads the feed and the five
-  // task.transition rows of the lifecycle corridor (#67) each render as their
-  // own entry; both close no open message, so message grouping is unchanged.
+  // The execution finalizes: 19 rows -> 13 entries, four agent messages. The
+  // task.created row for the fallback deliverable leads the feed and closes no
+  // open message, so message grouping is unchanged; issue #75 records no task
+  // transitions for a completed stage.
   await waitForExecutionStatus('wf_activity_messages_live', executionId, 'completed', 20_000);
   await expect(page.getByTestId('activity-running')).toHaveCount(0);
-  await expect(page.getByTestId('activity-count')).toHaveText('24 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(18);
+  await expect(page.getByTestId('activity-count')).toHaveText('19 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(13);
   await expect(
     page.getByTestId('activity-entry').filter({ has: page.getByTestId('activity-entry-text') }),
   ).toHaveCount(4);
@@ -459,8 +458,8 @@ test('streams multiple messages around tool events without duplicates on reopen 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await openActivityTab(page, 'wf_activity_messages_live');
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  await expect(page.getByTestId('activity-count')).toHaveText('24 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(18);
+  await expect(page.getByTestId('activity-count')).toHaveText('19 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(13);
   expect(executionId).toMatch(/^exec_/);
 });
 
@@ -473,11 +472,12 @@ test('describes provider failures with the real error, not raw output', async ({
   await openActivityTab(page, 'wf_activity_fail');
 
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  // 8 events: the stage's fallback deliverable adds a task.created row that
-  // leads the feed, and the lifecycle sync (#67) adds one task.transition row
-  // per step up to the failure: READY, IN_PROGRESS, then BLOCKED with the
-  // reason — the completed-stage corridor never runs for a failed stage.
-  await expect(page.getByTestId('activity-count')).toHaveText('8 events');
+  // 6 events: the stage's fallback deliverable adds a task.created row that
+  // leads the feed, and the failure sync (#67, still wired under #75) adds one
+  // task.transition row blocking the deliverable with the reason. Completing a
+  // stage records no transitions (#75), but a failed stage still blocks its
+  // deliverables.
+  await expect(page.getByTestId('activity-count')).toHaveText('6 events');
   await expect(
     page.getByTestId('activity-entry-badge').filter({ hasText: 'Provider error' }),
   ).toBeVisible();
@@ -689,8 +689,8 @@ test('records task lifecycle rows from a real execution and the backlog agrees (
   ]);
 
   // Backlog and Monitor agree: the task store holds exactly the deliverables
-  // the feed references, linked to the execution origin and completed through
-  // the lifecycle corridor (#67) with the stage.
+  // the feed references, linked to the execution origin and still in their
+  // initial BACKLOG state (#75 — stage completion never completes them).
   const response = await fetch(`${FIXTURE_API}/api/tasks`);
   expect(response.ok).toBe(true);
   const body = (await response.json()) as {
@@ -708,7 +708,7 @@ test('records task lifecycle rows from a real execution and the backlog agrees (
   );
   expect(deliverables.map((task) => task.title).sort()).toEqual(['Draft the plan', 'Review the plan']);
   for (const task of deliverables) {
-    expect(task.status).toBe('DONE');
+    expect(task.status).toBe('BACKLOG');
   }
 
   // Every deliverable id the backlog holds is referenced by a feed entry.

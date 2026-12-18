@@ -16,9 +16,6 @@ import { renewExecutionLease } from "./execution-lease.ts";
 import { createProgressClassifier } from "./prompt-inactivity.ts";
 import { decomposeStageInstructions } from "./workflow-decomposition.ts";
 import {
-  syncDeliverablesStageStarted,
-  syncDeliverablesStageClaimed,
-  syncDeliverablesStageCompleted,
   syncDeliverablesStageFailed,
   syncDeliverablesRetryRewound,
 } from "./workflow-lifecycle-sync.ts";
@@ -550,10 +547,12 @@ export async function executeWorkflowStage(
       taskId,
     });
 
-    // Lifecycle-driven sync (#67): the stage is running, so its deliverables
-    // are genuinely ready and move BACKLOG → READY. Structured lifecycle
-    // moment only — never agent message text.
-    syncDeliverablesStageStarted(db, executionId, stageIndex);
+    // Issue #75: a running stage does not make its decomposed deliverables
+    // ready. Deliverables are tracked work items with their own lifecycle and
+    // stay in their initial state until something actually executes them; the
+    // stage-start sync (#67) was removed from this path for that reason. The
+    // stage lifecycle and the deliverable task lifecycle are separate
+    // state machines.
 
     // Progress-aware inactivity window, resolved at call time so operators and
     // tests can configure it without a restart. Elapsed duration alone never
@@ -597,13 +596,10 @@ export async function executeWorkflowStage(
         classifier.observe(activity);
         activityRecorder?.observe(activity);
       },
-      // Lifecycle-driven sync (#67): the stage task was claimed (READY →
-      // IN_PROGRESS), so its deliverables move with it at the same structured
-      // lifecycle moment. The observer contract is never-throw; the runner
-      // also guards it, so execution survives any sync problem.
-      onClaimed: () => {
-        syncDeliverablesStageClaimed(db, executionId, stageIndex);
-      },
+      // Issue #75: the stage task being claimed does not claim its
+      // deliverables. Deliverables move to IN_PROGRESS only when an agent
+      // actually claims them through the established execution mechanism, so
+      // the stage-claim sync (#67) was removed from this observer.
     };
 
     const outcome = await executeTask(db, store, adapter, taskId, executionOptions);
@@ -670,11 +666,14 @@ export async function executeWorkflowStage(
       output,
     });
 
-    // Lifecycle-driven sync (#67): the stage completed successfully, so its
-    // deliverables travel the delivery corridor IN_PROGRESS → REVIEW →
-    // VERIFYING → DONE through the store completion API, with this output as
-    // delivery evidence. Structured lifecycle moment only — never message text.
-    syncDeliverablesStageCompleted(db, executionId, stageIndex, stage.name, workflow.name, output);
+    // Issue #75: completing the stage does NOT complete its deliverables. A
+    // successfully completed analysis stage does not mean the proposed
+    // follow-up work was implemented, so deliverables stay in their initial
+    // state (BACKLOG) and reach DONE only through actual task execution — the
+    // runner's corridor plus the store completion API. The stage-completion
+    // sync (#67) was removed from this path for that reason. Failure, retry
+    // rewind, and manual-move conflict syncs below remain wired: a failed
+    // stage must not leave deliverables ready or active.
 
     activityRecorder.finish("completed");
 

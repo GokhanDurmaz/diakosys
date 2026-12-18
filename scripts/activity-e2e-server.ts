@@ -69,6 +69,16 @@
  *                            instructions; no executions; the Issue #69 spec
  *                            triggers one to observe a real stage failure
  *                            blocking its deliverables and the retry rewind
+ *   - wf_sync_hierarchy      1 stage (agent-live) whose instructions enumerate
+ *                            three top-level numbered deliverables with nested
+ *                            bullets and surrounding prose; the Issue #75 spec
+ *                            triggers one execution to observe exactly three
+ *                            Backlog tasks that stay BACKLOG after the stage
+ *                            completes
+ *   - wf_sync_hierarchy_exec dedicated second hierarchy workflow for the
+ *                            lifecycle-via-task-API scenario; its own workflow
+ *                            keeps parallel tests from sharing executions and
+ *                            racing on deliverable states
  */
 
 import fs from "node:fs";
@@ -614,6 +624,35 @@ function seed(): void {
     "Sync Fail",
     "# Sync fail unit one\nFirst deliverable that the failing stage blocks.\n\n## Sync fail unit two\nSecond deliverable that the failing stage blocks.",
     `["${AGENT_FAIL}"]`,
+    0,
+  );
+
+  // 16. Issue #75 hierarchy fixture: instructions enumerate three top-level
+  //    numbered deliverables with nested requirement bullets and surrounding
+  //    prose. The spec triggers one execution; exactly three tasks are
+  //    created — one per numbered deliverable — and they stay BACKLOG after
+  //    the stage completes (stage completion never completes deliverables).
+  insWorkflow.run("wf_sync_hierarchy", "Hierarchy Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_hierarchy",
+    "wf_sync_hierarchy",
+    "Hierarchy Stage",
+    "Analyze the project and prepare the following deliverables.\n\n1. **Project Structure Analysis**\n   - Identify the main modules.\n   - Map important dependencies.\n2. **Quality Baseline**\n   - Run the test suite.\n   - Record existing warnings.\n3. **Architecture Assessment**\n   - Identify architectural risks.\n   - Document improvement opportunities.\n\nRequirements:\n- Keep each deliverable independently actionable.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+
+  // 17. Issue #75 dedicated hierarchy workflow for the lifecycle scenario:
+  //     same hierarchical instructions, own workflow identity, so the
+  //     lifecycle-via-task-API test never shares an execution with the
+  //     decomposition test under parallel workers.
+  insWorkflow.run("wf_sync_hierarchy_exec", "Hierarchy Execution Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_hierarchy_exec",
+    "wf_sync_hierarchy_exec",
+    "Hierarchy Exec Stage",
+    "Analyze the project and prepare the following deliverables.\n\n1. **Project Structure Analysis**\n   - Identify the main modules.\n   - Map important dependencies.\n2. **Quality Baseline**\n   - Run the test suite.\n   - Record existing warnings.\n3. **Architecture Assessment**\n   - Identify architectural risks.\n   - Document improvement opportunities.\n\nRequirements:\n- Keep each deliverable independently actionable.",
+    `["${AGENT_LIVE}"]`,
     0,
   );
 
