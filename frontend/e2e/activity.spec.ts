@@ -25,6 +25,18 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
  *     entry per logical message, tool entries between them, exact DOM order
  *   - "streams multiple messages..."        -> live interleaving of four
  *     messages around tool events, reopen dedup, raw message source rows
+ *
+ * Issue #68 additions (task lifecycle in the Monitor):
+ *   - "renders persisted task lifecycle..."  -> task.created/task.transition
+ *     rows render as distinct task-category entries; a task event closes any
+ *     open agent message, so text never groups across it
+ *   - "records task lifecycle rows from a real execution..." -> the real
+ *     executor decomposes the seeded instructions, the backlog holds exactly
+ *     the deliverables the feed references (cross-view agreement)
+ *   - "streams a live task.created event..." -> deterministic live delivery
+ *     of a task.created envelope through the real SSE channel
+ *   - "streams a live task.transition..."    -> moving an origin task through
+ *     the real task API while the Monitor is subscribed streams the transition
  */
 
 const FIXTURE_API = 'http://127.0.0.1:3125';
@@ -359,10 +371,11 @@ test('streams live updates and does not duplicate rows on reopen', async ({ page
     page.getByTestId('activity-entry-badge').filter({ hasText: 'Stage completed — Live Stage' }),
   ).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('activity-running')).toHaveCount(0);
-  await expect(page.getByTestId('activity-count')).toHaveText('10 events');
-  // 10 rows collapse into 8 entries: tool.completed sits between the text
-  // deltas, so they render as two separate agent messages.
-  await expect(page.getByTestId('activity-entry')).toHaveCount(8);
+  await expect(page.getByTestId('activity-count')).toHaveText('11 events');
+  // 11 rows collapse into 9 entries: the task.created row for the stage's
+  // fallback deliverable leads the feed, and tool.completed sits between the
+  // text deltas, so they render as two separate agent messages.
+  await expect(page.getByTestId('activity-entry')).toHaveCount(9);
 
   // Reopen: the refetched history overlaps the live rows; ids must dedup.
   // Two buttons share the name "Close" (footer button + dialog X); the
@@ -372,8 +385,8 @@ test('streams live updates and does not duplicate rows on reopen', async ({ page
   await openActivityTab(page, 'wf_activity_live');
 
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  await expect(page.getByTestId('activity-count')).toHaveText('10 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(8);
+  await expect(page.getByTestId('activity-count')).toHaveText('11 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(9);
   expect(executionId).toMatch(/^exec_/);
 });
 
@@ -416,11 +429,13 @@ test('streams multiple messages around tool events without duplicates on reopen 
     page.getByTestId('activity-entry-text').filter({ hasText: 'Fourth message after the failure.' }),
   ).toBeVisible({ timeout: 15_000 });
 
-  // The execution finalizes: 18 rows -> 12 entries, four agent messages.
+  // The execution finalizes: 19 rows -> 13 entries, four agent messages. The
+  // task.created row for the fallback deliverable leads the feed and closes no
+  // open message, so message grouping is unchanged.
   await waitForExecutionStatus('wf_activity_messages_live', executionId, 'completed', 20_000);
   await expect(page.getByTestId('activity-running')).toHaveCount(0);
-  await expect(page.getByTestId('activity-count')).toHaveText('18 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(12);
+  await expect(page.getByTestId('activity-count')).toHaveText('19 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(13);
   await expect(
     page.getByTestId('activity-entry').filter({ has: page.getByTestId('activity-entry-text') }),
   ).toHaveCount(4);
@@ -434,8 +449,8 @@ test('streams multiple messages around tool events without duplicates on reopen 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await openActivityTab(page, 'wf_activity_messages_live');
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  await expect(page.getByTestId('activity-count')).toHaveText('18 events');
-  await expect(page.getByTestId('activity-entry')).toHaveCount(12);
+  await expect(page.getByTestId('activity-count')).toHaveText('19 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(13);
   expect(executionId).toMatch(/^exec_/);
 });
 
@@ -448,7 +463,9 @@ test('describes provider failures with the real error, not raw output', async ({
   await openActivityTab(page, 'wf_activity_fail');
 
   await expect(page.getByTestId('activity-feed')).toBeVisible();
-  await expect(page.getByTestId('activity-count')).toHaveText('4 events');
+  // 5 events: the stage's fallback deliverable adds a task.created row that
+  // leads the feed before the failure rows.
+  await expect(page.getByTestId('activity-count')).toHaveText('5 events');
   await expect(
     page.getByTestId('activity-entry-badge').filter({ hasText: 'Provider error' }),
   ).toBeVisible();
@@ -556,4 +573,223 @@ test('preserves the existing monitor dialog functionality', async ({ page }) => 
   // footer button comes first in DOM order.
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('renders persisted task lifecycle rows as distinct entries (Issue #68)', async ({ page }) => {
+  await routeToFixture(page);
+  await openActivityTab(page, 'wf_activity_tasks');
+
+  await expect(page.getByTestId('activity-feed')).toBeVisible();
+  // 12 persisted rows -> 11 entries: the task transition between the two text
+  // deltas closes the first agent message, so they render as two separate
+  // messages; text.completed is a boundary marker that never renders.
+  await expect(page.getByTestId('activity-entry')).toHaveCount(11);
+  await expect(page.getByTestId('activity-count')).toHaveText('12 events');
+
+  // Exact DOM order: task lifecycle entries interleave with messages, tools
+  // and stage transitions without reordering. Raw state names come from the
+  // task API values, matching what the Backlog board moves tasks through.
+  const badges = await page
+    .locator('[data-testid="activity-entry-badge"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
+  expect(badges).toEqual([
+    'Stage started — Task Stage',
+    'Task created: Draft the design document',
+    'Task created: Write the migration script',
+    'Task BACKLOG → READY',
+    'Agent Message',
+    'Task READY → IN_PROGRESS',
+    'Agent Message',
+    'Running tool: read',
+    'Tool completed: read',
+    'Task BACKLOG → READY',
+    'Stage completed — Task Stage',
+  ]);
+
+  const categories = await page
+    .locator('[data-testid="activity-entry"]')
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.category));
+  expect(categories).toEqual([
+    'stage', 'task', 'task', 'task', 'message', 'task', 'message', 'tool', 'tool', 'task', 'stage',
+  ]);
+
+  // Task entries carry the backlog task id and the stage context.
+  const createdEntry = page
+    .getByTestId('activity-entry')
+    .filter({
+      has: page
+        .getByTestId('activity-entry-badge')
+        .filter({ hasText: 'Task created: Draft the design document' }),
+    });
+  await expect(createdEntry).toHaveCount(1);
+  await expect(createdEntry).toHaveAttribute('data-category', 'task');
+  await expect(createdEntry.getByTestId('activity-entry-detail')).toContainText('Backlog task: task_lc_1');
+  await expect(createdEntry.getByTestId('activity-entry-detail')).toContainText('Stage: Task Stage');
+
+  // Regression pin for message grouping: a task event closes the open agent
+  // message, so the two deltas never merge into one entry.
+  const messageEntries = page
+    .getByTestId('activity-entry')
+    .filter({ has: page.getByTestId('activity-entry-text') });
+  await expect(messageEntries).toHaveCount(2);
+  await expect(messageEntries.nth(0)).toContainText('Reviewing the repository layout before drafting.');
+  await expect(messageEntries.nth(1)).toContainText('Continuing after the task event closed the previous message.');
+  await expect(
+    page
+      .getByTestId('activity-entry')
+      .filter({ hasText: 'Reviewing the repository layout' })
+      .filter({ hasText: 'Continuing after the task event' }),
+  ).toHaveCount(0);
+
+  // Chronological order preserved.
+  const timestamps = await page
+    .locator('[data-testid="activity-entry"]')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => Number((node as HTMLElement).dataset.timestamp)),
+    );
+  expect(timestamps).toHaveLength(11);
+  expect([...timestamps].sort((a, b) => a - b)).toEqual(timestamps);
+});
+
+test('records task lifecycle rows from a real execution and the backlog agrees (Issue #68)', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+
+  // The real executor decomposes the seeded markdown instructions into two
+  // deliverables and records a task.created row for each; the scripted agent
+  // timeline then runs to completion.
+  const executionId = await startExecution('wf_activity_tasks_live');
+  await waitForExecutionStatus('wf_activity_tasks_live', executionId, 'completed', 25_000);
+  await openActivityTab(page, 'wf_activity_tasks_live');
+
+  await expect(page.getByTestId('activity-feed')).toBeVisible();
+  await expect(page.getByTestId('activity-running')).toHaveCount(0);
+
+  // Decomposition rows lead the feed, one distinct entry per deliverable, in
+  // decomposition order — then the stage's own start follows.
+  const badges = await page
+    .locator('[data-testid="activity-entry-badge"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
+  expect(badges.slice(0, 3)).toEqual([
+    'Task created: Draft the plan',
+    'Task created: Review the plan',
+    'Stage started — Task Live Stage',
+  ]);
+
+  // Backlog and Monitor agree: the backlog holds exactly the deliverables the
+  // feed references, still in BACKLOG with the execution origin attached.
+  const response = await fetch(`${FIXTURE_API}/api/tasks`);
+  expect(response.ok).toBe(true);
+  const body = (await response.json()) as {
+    items: Array<{
+      id: string;
+      title: string;
+      status: string;
+      executionMetadata?: Record<string, unknown>;
+    }>;
+  };
+  const deliverables = body.items.filter(
+    (task) =>
+      task.executionMetadata?.workflowExecutionId === executionId &&
+      task.executionMetadata?.workflowDeliverable === true,
+  );
+  expect(deliverables.map((task) => task.title).sort()).toEqual(['Draft the plan', 'Review the plan']);
+  for (const task of deliverables) {
+    expect(task.status).toBe('BACKLOG');
+  }
+
+  // Every deliverable id the backlog holds is referenced by a feed entry.
+  const details = await page
+    .locator('[data-testid="activity-entry-detail"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ''));
+  for (const task of deliverables) {
+    expect(details.some((text) => text.includes(`Backlog task: ${task.id}`))).toBe(true);
+  }
+});
+
+test('streams a live task.created event through the activity channel (Issue #68)', async ({ page }, testInfo) => {
+  // The probe is published on the shared event bus; only this test's page
+  // subscribes to the isolated probe execution, and only the desktop project
+  // runs it, so no concurrent feed can observe the probe. Nothing is persisted.
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+  await openActivityTab(page, 'wf_activity_tasks_probe');
+
+  await expect(page.getByTestId('activity-entry')).toHaveCount(1);
+  await expect(page.getByTestId('activity-count')).toHaveText('1 events');
+  // The SSE subscription must be established before the probe is published.
+  await expect(page.getByTestId('activity-connection')).toContainText('Live updates active', {
+    timeout: 10_000,
+  });
+
+  const response = await fetch(
+    `${CONTROL_API}/__task-event?executionId=exec_activity_tasks_probe`,
+    { method: 'POST' },
+  );
+  expect(response.ok).toBe(true);
+
+  // The task.created envelope renders as its own task-category entry, live.
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Task created: Probe deliverable streamed live' }),
+  ).toBeVisible({ timeout: 10_000 });
+  const taskEntry = page
+    .getByTestId('activity-entry')
+    .filter({
+      has: page
+        .getByTestId('activity-entry-badge')
+        .filter({ hasText: 'Task created: Probe deliverable streamed live' }),
+    });
+  await expect(taskEntry).toHaveCount(1);
+  await expect(taskEntry).toHaveAttribute('data-category', 'task');
+  await expect(page.getByTestId('activity-count')).toHaveText('2 events');
+  await expect(page.getByTestId('activity-entry')).toHaveCount(2);
+});
+
+test('streams a live task.transition when the task API moves an origin task (Issue #68)', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await routeToFixture(page);
+  await openActivityTab(page, 'wf_activity_origin_live');
+
+  await expect(page.getByTestId('activity-entry')).toHaveCount(1);
+  await expect(page.getByTestId('activity-connection')).toContainText('Live updates active', {
+    timeout: 10_000,
+  });
+
+  // Move the seeded origin task through the real task API while the Monitor
+  // is subscribed: the transition is recorded on the execution's activity
+  // channel and published on the bus like every other activity row.
+  const response = await fetch(`${FIXTURE_API}/api/tasks/task_origin_live`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'READY' }),
+  });
+  expect(response.ok).toBe(true);
+
+  await expect(
+    page.getByTestId('activity-entry-badge').filter({ hasText: 'Task BACKLOG → READY' }),
+  ).toBeVisible({ timeout: 10_000 });
+  const transitionEntry = page
+    .getByTestId('activity-entry')
+    .filter({
+      has: page
+        .getByTestId('activity-entry-badge')
+        .filter({ hasText: 'Task BACKLOG → READY' }),
+    });
+  await expect(transitionEntry).toHaveCount(1);
+  await expect(transitionEntry).toHaveAttribute('data-category', 'task');
+  await expect(transitionEntry.getByTestId('activity-entry-detail')).toContainText('Backlog task: task_origin_live');
+  await expect(page.getByTestId('activity-count')).toHaveText('2 events');
+
+  // The transition is persisted on the execution channel with the real state
+  // pair, so a reopened Monitor shows the same entry.
+  const activityResponse = await fetch(
+    `${FIXTURE_API}/api/workflows/wf_activity_origin_live/executions/exec_activity_origin_live/activity`,
+  );
+  expect(activityResponse.ok).toBe(true);
+  const rows = (await activityResponse.json()) as Array<{ kind: string; payload?: Record<string, unknown> }>;
+  const transition = rows.find((row) => row.kind === 'task.transition');
+  expect(transition).toBeDefined();
+  expect(transition?.payload?.fromState).toBe('BACKLOG');
+  expect(transition?.payload?.toState).toBe('READY');
+  expect(transition?.payload?.taskId).toBe('task_origin_live');
 });

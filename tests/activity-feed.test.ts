@@ -7,7 +7,9 @@
  * separation rules: one logical agent message per entry, message boundaries
  * at text.completed and at any execution event, execution events never
  * merged into agent text, stable chronology, id-based dedup, and rejection
- * of malformed payloads.
+ * of malformed payloads. The task lifecycle kinds of issue #68 (task.created
+ * / task.transition) are covered at the end: distinct entries, raw state
+ * names, outcome tones, and whitelist parsing.
  */
 
 import { test } from "node:test";
@@ -280,4 +282,114 @@ void test("activity feed: state caps are preserved for huge feeds", () => {
 void test("activity feed: timestamps render in one consistent clock format", () => {
   const formatted = formatTimestamp(0);
   assert.match(formatted, /^\d{2}:\d{2}:\d{2}$/);
+});
+
+// ——— task lifecycle entries (issue #68) ————————————————————————————————
+
+void test("activity feed: task lifecycle kinds are recognized contract kinds (#68)", () => {
+  assert.equal(isActivityKind("task.created"), true);
+  assert.equal(isActivityKind("task.transition"), true);
+});
+
+void test("activity feed: task.created describes the deliverable with backlog id and stage (#68)", () => {
+  const described = describeActivity("task.created", {
+    taskId: "task_abc",
+    title: "Write the migration",
+    stageName: "Build",
+  });
+  assert.equal(described.title, "Task created: Write the migration");
+  assert.equal(described.detail, "Backlog task: task_abc · Stage: Build");
+  assert.equal(described.tone, "info");
+  // Missing optional fields degrade gracefully and never fabricate content.
+  assert.equal(describeActivity("task.created", {}).title, "Task created");
+  assert.equal(describeActivity("task.created", {}).detail, undefined);
+  assert.equal(describeActivity("task.created", { taskId: "task_abc" }).detail, "Backlog task: task_abc");
+});
+
+void test("activity feed: task.transition uses raw state names and outcome tones (#68)", () => {
+  const described = describeActivity("task.transition", {
+    taskId: "task_abc",
+    fromState: "READY",
+    toState: "IN_PROGRESS",
+    stageName: "Build",
+  });
+  assert.equal(described.title, "Task READY → IN_PROGRESS");
+  assert.equal(described.detail, "Backlog task: task_abc · Stage: Build");
+  assert.equal(described.tone, "info");
+  // Raw lifecycle state names, not Backlog column display labels: the Monitor
+  // must agree with the task API state values.
+  assert.notEqual(described.title, "Task Ready → In Progress");
+
+  // Outcome-driven tones.
+  assert.equal(describeActivity("task.transition", { fromState: "VERIFYING", toState: "DONE" }).tone, "success");
+  assert.equal(describeActivity("task.transition", { fromState: "READY", toState: "BLOCKED" }).tone, "warning");
+  assert.equal(describeActivity("task.transition", { fromState: "IN_PROGRESS", toState: "FAILED" }).tone, "warning");
+
+  // Incomplete transitions degrade to a generic title instead of guessing.
+  assert.equal(describeActivity("task.transition", { taskId: "task_abc" }).title, "Task transition");
+});
+
+void test("activity feed: task events close open messages and are never grouped into them (#68)", () => {
+  const entries = buildFeedEntries([
+    activity("a1", "text.delta", 1_000, { text: "Before the task. " }),
+    activity("tc", "task.created", 2_000, { taskId: "task_1", title: "Deliverable", stageName: "Build" }),
+    activity("a2", "text.delta", 3_000, { text: "After the task." }),
+  ]);
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0]?.category, "message");
+  assert.equal(entries[0]?.text, "Before the task. ");
+  assert.equal(entries[1]?.category, "task");
+  assert.equal(entries[1]?.title, "Task created: Deliverable");
+  // Task entries never carry grouped agent text.
+  assert.equal(entries[1]?.text, undefined);
+  assert.equal(entries[2]?.category, "message");
+  assert.equal(entries[2]?.text, "After the task.");
+  assert.equal(entries[2]?.id, "a2");
+
+  // Consecutive task transitions stay distinct chronological entries.
+  const transitions = buildFeedEntries([
+    activity("t1", "task.transition", 100, { taskId: "task_1", fromState: "BACKLOG", toState: "READY" }),
+    activity("t2", "task.transition", 200, { taskId: "task_1", fromState: "READY", toState: "IN_PROGRESS" }),
+  ]);
+  assert.equal(transitions.length, 2);
+  assert.deepEqual(transitions.map((e) => e.category), ["task", "task"]);
+  assert.equal(transitions[0]?.title, "Task BACKLOG → READY");
+  assert.equal(transitions[1]?.title, "Task READY → IN_PROGRESS");
+});
+
+void test("activity feed: task lifecycle rows parse from live and persisted payloads (#68)", () => {
+  const live = parseLiveActivity(
+    {
+      activityId: 11,
+      stageIndex: 0,
+      kind: "task.transition",
+      at: 5_000,
+      sequence: 4,
+      taskId: "task_1",
+      fromState: "READY",
+      toState: "IN_PROGRESS",
+      stageName: "Build",
+    },
+    9_999,
+    "exec_x",
+  );
+  assert.ok(live);
+  assert.equal(live?.kind, "task.transition");
+  assert.equal(live?.payload.taskId, "task_1");
+  assert.equal(live?.payload.fromState, "READY");
+  assert.equal(live?.payload.toState, "IN_PROGRESS");
+
+  const persisted = parsePersistedActivity({
+    id: "12",
+    executionId: "exec_x",
+    stageIndex: 0,
+    timestamp: 6_000,
+    kind: "task.created",
+    sequence: 5,
+    payload: { taskId: "task_1", title: "Deliverable", stageName: "Build", bogus: "dropped" },
+  });
+  assert.ok(persisted);
+  assert.equal(persisted?.payload.title, "Deliverable");
+  // Whitelist: unknown payload keys are dropped, never rendered.
+  assert.equal((persisted?.payload as Record<string, unknown>).bogus, undefined);
 });

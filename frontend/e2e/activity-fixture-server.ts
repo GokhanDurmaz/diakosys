@@ -8,10 +8,11 @@ import path from 'path';
  *
  * The suite asserts a deterministic activity timeline, so it gets its own
  * SQLite file and API instance: scripts/activity-e2e-server.ts seeds the
- * fixtures (rich completed history, a running execution, an empty history and
- * two spec-triggered workflows) and runs the real createApiServer with a
- * scripted adapter on FIXTURE_PORT. A control endpoint on CONTROL_PORT
- * publishes malformed `workflow.activity` envelopes on the real event bus.
+ * fixtures (rich completed history, a running execution, an empty history,
+ * task lifecycle fixtures for the Backlog origin UI, and spec-triggered
+ * workflows) and runs the real createApiServer with a scripted adapter on
+ * FIXTURE_PORT. A control endpoint on CONTROL_PORT publishes malformed
+ * `workflow.activity` envelopes on the real event bus.
  *
  * The fixture script re-seeds (recreating the database file) on every start,
  * so a fresh run always begins from the same fixtures.

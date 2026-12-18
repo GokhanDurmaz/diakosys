@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -99,6 +99,18 @@ export function WorkflowPage() {
   // Monitor dialog state per workflow
   const [monitorWorkflowId, setMonitorWorkflowId] = useState<string | null>(null);
   const [latestExecutions, setLatestExecutions] = useState<Record<string, WorkflowExecution>>({});
+
+  // Deep link from the Backlog task drawer (issue #68): the drawer links to
+  // `/workflow?workflowId=…&executionId=…`, so the Monitor opens directly at
+  // the execution a task originated from instead of the workflow's latest one.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkWorkflowId = searchParams.get('workflowId');
+  const deepLinkExecutionId = searchParams.get('executionId');
+
+  useEffect(() => {
+    if (deepLinkWorkflowId === null || deepLinkExecutionId === null) return;
+    setMonitorWorkflowId(deepLinkWorkflowId);
+  }, [deepLinkWorkflowId, deepLinkExecutionId]);
 
   // Workflow stages dispatch primary agents, so subagent-mode entries from the
   // catalog must not appear as assignable options.
@@ -1132,8 +1144,20 @@ export function WorkflowPage() {
       {monitorWorkflowId && (
         <WorkflowMonitorDialog
           open={true}
-          onOpenChange={(open) => open ? null : setMonitorWorkflowId(null)}
-          executionId={latestExecutions[monitorWorkflowId]?.id || null}
+          onOpenChange={(open) => {
+            if (open) return;
+            setMonitorWorkflowId(null);
+            // Consume the deep-link parameters: leaving them in the URL would
+            // make a later Monitor click reuse the stale deep-linked execution
+            // instead of the workflow's latest one.
+            if (deepLinkWorkflowId !== null || deepLinkExecutionId !== null) {
+              const remaining = new URLSearchParams(searchParams);
+              remaining.delete('workflowId');
+              remaining.delete('executionId');
+              setSearchParams(remaining, { replace: true });
+            }
+          }}
+          executionId={deepLinkExecutionId ?? latestExecutions[monitorWorkflowId]?.id ?? null}
           workflowId={monitorWorkflowId}
         />
       )}

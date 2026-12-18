@@ -13,6 +13,7 @@ import {
   Layers,
   Footprints,
   Activity as ActivityIcon,
+  ClipboardList,
 } from 'lucide-react';
 import type { WorkflowActivity } from '../api/types';
 import { api } from '../api/client';
@@ -69,6 +70,8 @@ function categoryIcon(category: ActivityEntryCategory) {
       return <Footprints className="h-4 w-4" />;
     case 'status':
       return <ActivityIcon className="h-4 w-4" />;
+    case 'task':
+      return <ClipboardList className="h-4 w-4" />;
   }
 }
 

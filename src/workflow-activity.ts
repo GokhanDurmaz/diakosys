@@ -29,7 +29,9 @@ export type WorkflowActivityKind =
   | "tool.started"
   | "tool.completed"
   | "tool.failed"
-  | "status";
+  | "status"
+  | "task.created"
+  | "task.transition";
 
 export interface WorkflowActivity {
   id: string;
@@ -163,6 +165,22 @@ function sanitizePayload(
       return {
         status: boundedString(source.status, 80),
         attempt: boundedNumber(source.attempt),
+      };
+    // Task lifecycle rows (#68): the Monitor renders these as their own
+    // chronological entries, so they carry the backlog task id, the state
+    // change, and the stage context — nothing else.
+    case "task.created":
+      return {
+        taskId: boundedString(source.taskId, 200),
+        title: boundedString(source.title, 200),
+        stageName: boundedString(source.stageName, 200),
+      };
+    case "task.transition":
+      return {
+        taskId: boundedString(source.taskId, 200),
+        fromState: boundedString(source.fromState, 40),
+        toState: boundedString(source.toState, 40),
+        stageName: boundedString(source.stageName, 200),
       };
   }
 }

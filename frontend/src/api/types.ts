@@ -27,6 +27,12 @@ export interface Task {
    * closed through the completion workflow.
    */
   completionNote?: string | null;
+  /**
+   * Raw execution metadata the task row carries. Workflow-created tasks have
+   * their origin fields here (populated at decomposition); manual tasks have
+   * none. Narrow with `taskWorkflowOrigin` before rendering anything from it.
+   */
+  executionMetadata?: Record<string, unknown> | null;
   events?: TaskHistoryEvent[];
 }
 
@@ -297,12 +303,19 @@ export type WorkflowActivityKind =
   | 'tool.started'
   | 'tool.completed'
   | 'tool.failed'
-  | 'status';
+  | 'status'
+  | 'task.created'
+  | 'task.transition';
 
 export interface WorkflowActivityPayload {
   stageName?: string;
   agentId?: string;
   taskId?: string;
+  /** Deliverable title carried by `task.created` rows. */
+  title?: string;
+  /** State pair carried by `task.transition` rows. */
+  fromState?: string;
+  toState?: string;
   step?: number;
   finish?: string;
   tokens?: {
