@@ -53,6 +53,22 @@
  *                            live task.transition test; its seeded task is
  *                            moved through the real task API while the
  *                            Monitor is subscribed (Issue #68)
+ *   - wf_activity_sync       2 sequential stages (agent-live) carrying real
+ *                            Markdown instructions; no executions; the Issue
+ *                            #69 spec triggers one to observe decomposition
+ *                            into ordered deliverables and the strict stage
+ *                            ordering in the activity feed
+ *   - wf_activity_sync_seq   dedicated second sync workflow (different stage
+ *                            names, so its deliverable titles are unique)
+ *                            used by the sequential-ordering scenario test;
+ *                            a separate workflow keeps the two scenarios
+ *                            independent under fully-parallel workers, because
+ *                            the Monitor dialog shows the latest execution of
+ *                            the workflow it opens
+ *   - wf_activity_sync_fail  1 stage (agent-fail) carrying real Markdown
+ *                            instructions; no executions; the Issue #69 spec
+ *                            triggers one to observe a real stage failure
+ *                            blocking its deliverables and the retry rewind
  */
 
 import fs from "node:fs";
@@ -265,7 +281,9 @@ function seed(): void {
      VALUES (?, ?, ?, '', '', ?, '{}', ?)`,
   );
   // Same shape but with real stage instructions, for fixtures whose
-  // decomposition output the tests assert (Issue #68).
+  // decomposition output the tests assert (Issue #68). The Issue #69 sync
+  // fixtures reuse it so their stages decompose into deterministic, uniquely
+  // titled deliverables.
   const insStageWithInstructions = db.prepare(
     `INSERT INTO workflow_stages (id, workflow_id, name, description, instructions, agent_assignments, conditions, order_index)
      VALUES (?, ?, ?, '', ?, ?, '{}', ?)`,
@@ -536,6 +554,67 @@ function seed(): void {
     "task_origin_live", "Origin task for the live transition", "BACKLOG", 100,
     NOW - 6 * MINUTE, NOW - 6 * MINUTE,
     originMetadata("wf_activity_origin_live", "Origin Live Transition Workflow", "exec_activity_origin_live", 0, "Live Origin Stage"),
+  );
+
+  // 13. Issue #69 sync fixture: a 2-stage agent-live workflow whose stages
+  //    carry real Markdown instructions. The spec triggers one execution; each
+  //    stage decomposes into two deterministic BACKLOG deliverables with
+  //    unique heading titles, the stage anchors complete through the existing
+  //    completion mechanism, and the activity feed records the two stages'
+  //    started/completed entries in strict sequential order.
+  insWorkflow.run("wf_activity_sync", "Sync Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_plan",
+    "wf_activity_sync",
+    "Sync Plan",
+    "# Sync scenario planning\nDraft the backlog deliverables for the sync workflow.\n\n## Sync scenario migration\nAdd the migration that prepares the workflow tasks.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+  insStageWithInstructions.run(
+    "stg_sync_build",
+    "wf_activity_sync",
+    "Sync Build",
+    "# Sync scenario build\nCompile the artifacts produced by the planning stage.\n\n## Sync scenario verification\nRun the verification checks on the built artifact.",
+    `["${AGENT_LIVE}"]`,
+    1,
+  );
+
+  // 14. Issue #69 sequential-ordering fixture: a second sync workflow with its
+  //    own stage names so its deliverable titles never collide with the
+  //    decomposition fixture above. The dedicated workflow guarantees the
+  //    Monitor dialog (which shows the latest execution of the workflow) can
+  //    only ever display the execution this scenario triggered.
+  insWorkflow.run("wf_activity_sync_seq", "Sequential Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_seq_draft",
+    "wf_activity_sync_seq",
+    "Seq Draft",
+    "# Seq draft heading\nFirst planning unit for the sequential scenario.\n\n## Seq draft follow-up\nSecond planning unit for the sequential scenario.",
+    `["${AGENT_LIVE}"]`,
+    0,
+  );
+  insStageWithInstructions.run(
+    "stg_seq_verify",
+    "wf_activity_sync_seq",
+    "Seq Verify",
+    "# Seq verify heading\nFirst verification unit for the sequential scenario.\n\n## Seq verify follow-up\nSecond verification unit for the sequential scenario.",
+    `["${AGENT_LIVE}"]`,
+    1,
+  );
+
+  // 15. Issue #69 failure fixture: a 1-stage agent-fail workflow carrying
+  //    real Markdown instructions. The spec triggers one execution; the
+  //    stage fails for real, the lifecycle sync blocks its deliverables with
+  //    the reason, and the retry rewinds them. Unique titles keep it isolated.
+  insWorkflow.run("wf_activity_sync_fail", "Sync Fail Scenario Workflow", NOW - 30 * MINUTE, NOW - 30 * MINUTE);
+  insStageWithInstructions.run(
+    "stg_sync_fail",
+    "wf_activity_sync_fail",
+    "Sync Fail",
+    "# Sync fail unit one\nFirst deliverable that the failing stage blocks.\n\n## Sync fail unit two\nSecond deliverable that the failing stage blocks.",
+    `["${AGENT_FAIL}"]`,
+    0,
   );
 
   closeDatabase(db);
