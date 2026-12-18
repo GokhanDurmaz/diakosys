@@ -12,6 +12,7 @@ import {
 import { liveEvents } from '../api/live-events';
 import { api } from '../api/client';
 import { textOr } from '../utils/display';
+import { originLabel, taskWorkflowOrigin } from '../utils/task-origin';
 import { TaskDrawer } from '../components/kanban/task-drawer';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -706,7 +707,12 @@ export function BacklogPage() {
                 )}
 
                 {/* Task Items */}
-                {!loadingTasks && columnTasks.map((task) => (
+                {!loadingTasks && columnTasks.map((task) => {
+                  // Workflow-origin badge (#68): only tasks whose execution
+                  // metadata carries a valid origin show it; manual tasks and
+                  // legacy rows render exactly as before.
+                  const origin = taskWorkflowOrigin(task);
+                  return (
                   <div
                     key={task.id}
                     draggable
@@ -738,6 +744,16 @@ export function BacklogPage() {
                           <Badge variant="secondary" className="text-xs">
                             Priority {task.priority}
                           </Badge>
+                          {origin !== null && (
+                            <Badge
+                              variant="outline"
+                              className="text-xs max-w-[140px] truncate"
+                              data-testid="task-origin-badge"
+                              title={originLabel(origin)}
+                            >
+                              {originLabel(origin)}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -762,7 +778,8 @@ export function BacklogPage() {
                       </Button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           );

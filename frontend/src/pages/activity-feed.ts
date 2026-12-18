@@ -11,8 +11,8 @@
  * `text.delta` rows of one logical message accumulate into a single
  * "Agent Message" entry (no per-token rows). The message ends at a real
  * lifecycle boundary — `text.completed` (the adapter's per-message end
- * marker) or any execution event (step/tool/stage/status) — and later deltas
- * open a NEW entry. Messages are never merged across those boundaries and
+ * marker) or any execution event (step/tool/stage/status/task) — and later
+ * deltas open a NEW entry. Messages are never merged across those boundaries and
  * execution events are never merged into agent text. Malformed input is
  * rejected (null) instead of rendered, so a bad event can never crash the
  * feed.
@@ -42,6 +42,8 @@ const ACTIVITY_KINDS = new Set<string>([
   'tool.completed',
   'tool.failed',
   'status',
+  'task.created',
+  'task.transition',
 ]);
 
 export function isActivityKind(value: unknown): value is WorkflowActivityKind {
@@ -51,7 +53,7 @@ export function isActivityKind(value: unknown): value is WorkflowActivityKind {
 /** Visual weight of one entry; mapped to a Badge variant by the component. */
 export type ActivityTone = 'info' | 'success' | 'warning' | 'destructive' | 'secondary' | 'neutral';
 
-export type ActivityEntryCategory = 'stage' | 'step' | 'message' | 'tool' | 'status';
+export type ActivityEntryCategory = 'stage' | 'step' | 'message' | 'tool' | 'status' | 'task';
 
 export interface ActivityDescription {
   title: string;
@@ -89,6 +91,10 @@ export function parseActivityPayload(value: unknown): WorkflowActivityPayload {
     stageName: readString(value, 'stageName'),
     agentId: readString(value, 'agentId'),
     taskId: readString(value, 'taskId'),
+    // Task lifecycle fields (#68): whitelisted on the backend per kind.
+    title: readString(value, 'title'),
+    fromState: readString(value, 'fromState'),
+    toState: readString(value, 'toState'),
     step: readNumber(value, 'step'),
     finish: readString(value, 'finish'),
     tokens: parseTokens(value.tokens),
@@ -289,6 +295,34 @@ export function describeActivity(
       if (status === 'interrupted') return { title: 'Execution interrupted', tone: 'warning' };
       return { title: `Status: ${status}`, tone: 'secondary' };
     }
+    // Task lifecycle rows (#68): distinct chronological entries with the
+    // backlog task id and stage context. Never merged into agent text.
+    case 'task.created': {
+      const details: string[] = [];
+      if (payload.taskId !== undefined) details.push(`Backlog task: ${payload.taskId}`);
+      if (stageName !== undefined) details.push(`Stage: ${stageName}`);
+      return {
+        title: payload.title === undefined ? 'Task created' : `Task created: ${payload.title}`,
+        detail: details.length > 0 ? details.join(' · ') : undefined,
+        tone: 'info',
+      };
+    }
+    case 'task.transition': {
+      const { fromState, toState } = payload;
+      if (fromState === undefined || toState === undefined) {
+        return { title: `Task transition${stageSuffix}`, tone: 'info' };
+      }
+      const details: string[] = [];
+      if (payload.taskId !== undefined) details.push(`Backlog task: ${payload.taskId}`);
+      if (stageName !== undefined) details.push(`Stage: ${stageName}`);
+      return {
+        // Raw lifecycle state names on purpose: the Monitor must agree with
+        // the task API state values, not the Backlog column display labels.
+        title: `Task ${fromState} → ${toState}`,
+        detail: details.length > 0 ? details.join(' · ') : undefined,
+        tone: transitionTone(toState),
+      };
+    }
     // text.delta / text.completed are grouped into message entries by
     // buildFeedEntries and never described as standalone rows; text.completed
     // is the per-message lifecycle boundary that closes the open entry.
@@ -296,6 +330,13 @@ export function describeActivity(
     case 'text.completed':
       return { title: 'Agent Message', tone: 'neutral' };
   }
+}
+
+/** Tone for a task transition: done is success, blocked/failed a warning. */
+function transitionTone(toState: string): ActivityTone {
+  if (toState === 'DONE') return 'success';
+  if (toState === 'BLOCKED' || toState === 'FAILED') return 'warning';
+  return 'info';
 }
 
 function categoryFor(kind: WorkflowActivityKind): ActivityEntryCategory {
@@ -313,6 +354,9 @@ function categoryFor(kind: WorkflowActivityKind): ActivityEntryCategory {
       return 'tool';
     case 'status':
       return 'status';
+    case 'task.created':
+    case 'task.transition':
+      return 'task';
     case 'text.delta':
     case 'text.completed':
       return 'message';
@@ -330,10 +374,10 @@ function categoryFor(kind: WorkflowActivityKind): ActivityEntryCategory {
  * open a NEW entry instead of merging into an older message. This is what
  * keeps one logical message per entry and prevents indefinite merging.
  *
- * Execution events: step, tool, stage and status rows each render as their
- * own described entry, never merged into agent text. Entry order always
- * follows the chronological row order, so an event between two messages
- * stays between them.
+ * Execution events: step, tool, stage, status and task lifecycle rows each
+ * render as their own described entry, never merged into agent text. Entry
+ * order always follows the chronological row order, so an event between two
+ * messages stays between them.
  */
 export function buildFeedEntries(activities: WorkflowActivity[]): ActivityFeedEntry[] {
   const entries: ActivityFeedEntry[] = [];
@@ -378,8 +422,8 @@ export function buildFeedEntries(activities: WorkflowActivity[]): ActivityFeedEn
       continue;
     }
 
-    // Any execution event (step/tool/stage/status) closes the open message:
-    // agent text is never grouped across it.
+    // Any execution event (step/tool/stage/status/task) closes the open
+    // message: agent text is never grouped across it.
     openMessage = null;
     const description = describeActivity(kind, payload);
     entries.push({

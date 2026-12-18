@@ -6,6 +6,7 @@ import { withWriteTx, type WriteTx } from "./tx.ts";
 import { coordinatorGuardTxn, type CoordinatorAuthority } from "./locks.ts";
 import { now as nowMs } from "./clock.ts";
 import {eventBus, type SupportedEventType} from "./events.ts";
+import { recordWorkflowActivity } from "./workflow-activity.ts";
 
 export type { CoordinatorAuthority } from "./locks.ts";
 
@@ -795,6 +796,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export { isRecord };
 
 /** Persist a validated transition inside the caller's transaction (event included). */
+/**
+ * Best-effort Workflow Monitor activity row for a workflow deliverable
+ * transition (issue #68). Only tasks that came from a workflow decomposition
+ * carry the origin metadata the row needs, so manual tasks and the stage
+ * anchor task are silently skipped. Activity is observational: a missing or
+ * failed write never breaks the transition itself.
+ */
+function recordTaskTransitionActivity(db: DatabaseSync, task: Task, to: TaskState): void {
+  try {
+    const meta = task.executionMetadata;
+    if (meta.workflowDeliverable !== true) return;
+    const executionId = meta.workflowExecutionId;
+    const stageIndex = meta.workflowStageIndex;
+    if (typeof executionId !== "string" || executionId === "") return;
+    if (typeof stageIndex !== "number" || !Number.isInteger(stageIndex) || stageIndex < 0) return;
+    recordWorkflowActivity(db, {
+      executionId,
+      stageIndex,
+      kind: "task.transition",
+      payload: {
+        taskId: task.id,
+        fromState: task.status,
+        toState: to,
+        stageName: typeof meta.workflowStageName === "string" ? meta.workflowStageName : undefined,
+      },
+    });
+  } catch (err) {
+    console.error("[TaskStore] Failed to record task transition activity:", err);
+  }
+}
+
 function applyTransition(
   db: DatabaseSync,
   tx: WriteTx,
@@ -812,6 +844,7 @@ function applyTransition(
      VALUES (?, 'transition', ?, ?, ?, ?)`,
   )
     .run(task.id, task.status, to, detail, now);
+  recordTaskTransitionActivity(db, task, to);
   return next;
 }
 

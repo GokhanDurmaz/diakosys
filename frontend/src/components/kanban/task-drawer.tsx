@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, X } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -6,6 +7,7 @@ import { COLUMN_LABELS, COMPLETED_STATE, COMPLETABLE_STATES } from '../../api/ta
 import { useCompleteTask } from '../../api/hooks';
 import type { Task, TaskHistoryEvent } from '../../api/types';
 import { displayText } from '../../utils/display';
+import { taskWorkflowOrigin } from '../../utils/task-origin';
 
 interface TaskDrawerProps {
   task: Task | null;
@@ -57,6 +59,9 @@ export function TaskDrawer({ task, loading, error, onClose, onCompleted }: TaskD
   const events = task?.events ?? [];
   const isCompleted = task?.state === COMPLETED_STATE;
   const canComplete = task !== null && COMPLETABLE_STATES.includes(task.state);
+  // Workflow origin (#68): null for manual tasks and rows without valid
+  // metadata, so the origin section simply does not render for them.
+  const origin = taskWorkflowOrigin(task);
 
   const submitCompletion = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -130,6 +135,35 @@ export function TaskDrawer({ task, loading, error, onClose, onCompleted }: TaskD
           <p className="text-sm" data-testid="task-drawer-description">
             {displayText(task.description, 'No description yet.')}
           </p>
+
+          {/* Workflow origin (#68): links the task back to the execution that
+               created it. Only rendered when the task carries valid origin
+               metadata; nothing is fabricated for manual tasks. */}
+          {origin !== null && (
+            <div className="rounded-md border p-3 space-y-1" data-testid="task-drawer-origin">
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                Workflow origin
+              </h3>
+              <p className="text-sm" data-testid="task-origin-detail">
+                {origin.workflowName ?? 'Workflow'}
+                {origin.stageName !== undefined ? ` · ${origin.stageName}` : ''}
+              </p>
+              {/* The Workflow Monitor is the view of a workflow execution, so
+                   the link deep-links into it for the originating execution
+                   (Workflow.tsx opens the Monitor from these query params). */}
+              <Link
+                to={
+                  origin.workflowId === undefined
+                    ? '/workflow'
+                    : `/workflow?workflowId=${encodeURIComponent(origin.workflowId)}&executionId=${encodeURIComponent(origin.executionId)}`
+                }
+                className="text-sm text-primary underline underline-offset-4"
+                data-testid="task-origin-execution-link"
+              >
+                Open execution {origin.executionId}
+              </Link>
+            </div>
+          )}
 
           {/* Completion: either the recorded result, or the form that captures one. */}
           {isCompleted ? (

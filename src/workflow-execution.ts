@@ -10,7 +10,7 @@ import type { ExecutionOptions } from "./runner.ts";
 import { eventBus } from "./events.ts";
 import { executeTask } from "./runner.ts";
 import { withWriteTx } from "./tx.ts";
-import { createStageActivityRecorder } from "./workflow-activity.ts";
+import { createStageActivityRecorder, recordWorkflowActivity } from "./workflow-activity.ts";
 import type { StageActivityRecorder } from "./workflow-activity.ts";
 import { renewExecutionLease } from "./execution-lease.ts";
 import { createProgressClassifier } from "./prompt-inactivity.ts";
@@ -491,6 +491,20 @@ export async function executeWorkflowStage(
             decomposition.fallback ? 1 : 0,
             now,
           );
+          // Task lifecycle activity (#68): every created deliverable becomes a
+          // distinct Workflow Monitor entry. Best-effort, inside the same write
+          // transaction, so it is atomic with the task creation and can never
+          // break the stage.
+          recordWorkflowActivity(db, {
+            executionId,
+            stageIndex,
+            kind: "task.created",
+            payload: {
+              taskId: deliverableId,
+              title: unit.title,
+              stageName: stage.name,
+            },
+          });
         }
       });
 
