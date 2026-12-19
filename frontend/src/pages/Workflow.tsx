@@ -8,23 +8,15 @@ import { Textarea } from '../components/ui/textarea';
 import { Badge } from '../components/ui/badge';
 import { Plus, Trash2, Edit, Save, X, ArrowLeft, GitGraph, Copy, AlertCircle, Play, RotateCcw, Loader2, Eye } from 'lucide-react';
 import { api, ApiError } from '../api/client';
-import type { Workflow, WorkflowStage, Agent, WorkflowExecution, WorkflowExecutionStage, Project, ModelAssignment } from '../api/types';
+import type { Workflow, WorkflowStage, Agent, WorkflowExecution, Project, ModelAssignment } from '../api/types';
 import { ProjectRegistryDialog } from './ProjectRegistryDialog';
 import { WorkflowMonitorDialog } from './WorkflowMonitorDialog';
-import { nonEmpty } from '../utils/display';
+import { nonEmpty, formatCreationDate } from '../utils/display';
+import { pageControls } from '../utils/events-query';
 
-function stageBadgeVariant(status: WorkflowExecutionStage['status']) {
-  switch (status) {
-    case 'success':
-      return 'success' as const;
-    case 'failed':
-      return 'destructive' as const;
-    case 'running':
-      return 'info' as const;
-    default:
-      return 'secondary' as const;
-  }
-}
+/** Workflows per listing page. Server-side paging; the page control and the
+ * total stay consistent with the rows actually rendered. */
+const WORKFLOW_PAGE_SIZE = 10;
 
 /**
  * Backend validation errors carry stage-specific details. Prefer those over
@@ -107,10 +99,36 @@ export function WorkflowPage() {
   const deepLinkWorkflowId = searchParams.get('workflowId');
   const deepLinkExecutionId = searchParams.get('executionId');
 
+  // Pagination + search for the workflow listing. Both initialize from the URL
+  // so the selected page and search survive navigation and a browser refresh.
+  const [page, setPage] = useState<number>(() => {
+    const raw = Number(searchParams.get('page'));
+    return Number.isFinite(raw) && raw > 0 ? raw : 1;
+  });
+  const [search, setSearch] = useState<string>(() => searchParams.get('search') ?? '');
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
   useEffect(() => {
     if (deepLinkWorkflowId === null || deepLinkExecutionId === null) return;
     setMonitorWorkflowId(deepLinkWorkflowId);
   }, [deepLinkWorkflowId, deepLinkExecutionId]);
+
+  // Keep page/search in the URL (replacing existing params so the deep-link
+  // workflowId/executionId are preserved). Drives refresh + back/forward.
+  useEffect(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (page > 1) next.set('page', String(page));
+        else next.delete('page');
+        if (search) next.set('search', search);
+        else next.delete('search');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [page, search, setSearchParams]);
 
   // Workflow stages dispatch primary agents, so subagent-mode entries from the
   // catalog must not appear as assignable options.
@@ -125,17 +143,41 @@ export function WorkflowPage() {
     void loadModelAssignments();
   }, []);
 
-  const loadWorkflows = async () => {
+  const loadWorkflows = async (opts?: { page?: number; search?: string }) => {
+    const targetPage = opts?.page ?? page;
+    const targetSearch = opts?.search ?? search;
     try {
       setLoading(true);
       setError(null);
-      const data = await api.workflows.list();
-      setWorkflows(data);
+      const result = await api.workflows.listPaged({
+        page: targetPage,
+        limit: WORKFLOW_PAGE_SIZE,
+        search: targetSearch || undefined,
+      });
+      setWorkflows(result.items);
+      setTotal(result.total);
+      setTotalPages(result.totalPages);
+      // The server clamps an out-of-range page (e.g. after the last item on the
+      // current page is deleted); adopt the clamped page so state and URL stay valid.
+      if (result.page !== targetPage) setPage(result.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load workflows');
     } finally {
       setLoading(false);
     }
+  };
+
+  const goToPage = (target: number) => {
+    const clamped = Math.min(Math.max(1, target), Math.max(1, totalPages));
+    if (clamped === page) return;
+    setPage(clamped);
+    void loadWorkflows({ page: clamped });
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearch(value);
+    setPage(1);
+    void loadWorkflows({ page: 1, search: value });
   };
 
   const loadAgents = async () => {
@@ -301,7 +343,10 @@ export function WorkflowPage() {
       setNewWorkflowName('');
       setNewWorkflowDescription('');
       setSelectedProjectId(null);
-      void loadWorkflows();
+      // A freshly created workflow has the newest updatedAt, so it tops page 1;
+      // return there so it is immediately accessible (no inconsistent page).
+      setPage(1);
+      void loadWorkflows({ page: 1 });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create workflow');
     } finally {
@@ -492,7 +537,9 @@ export function WorkflowPage() {
       };
 
       await api.workflows.create(duplicatedWorkflow);
-      void loadWorkflows();
+      // The duplicate has the newest updatedAt and tops page 1.
+      setPage(1);
+      void loadWorkflows({ page: 1 });
       setDuplicateConfirmId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to duplicate workflow');
@@ -616,196 +663,200 @@ export function WorkflowPage() {
       )}
 
       {workflows.length === 0 && !showCreateForm ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>No Workflows</CardTitle>
-            <CardDescription>Create your first workflow to get started</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="rounded-lg border bg-muted/50 p-8 text-center">
-              <GitGraph className="mx-auto h-16 w-16 text-muted-foreground mb-4" />
-              <h3 className="font-medium text-lg mb-2">Ready to Build Workflows</h3>
-              <p className="text-sm text-muted-foreground max-w-md mb-4">
-                Create workflows to orchestrate autonomous agents and define execution sequences.
-              </p>
-              <Button onClick={() => setShowCreateForm(true)}>
-                <Plus className="mr-2 h-4 w-4" />
-                Create Your First Workflow
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        total === 0 && !search.trim() ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>No Workflows</CardTitle>
+              <CardDescription>Create your first workflow to get started</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-lg border bg-muted/50 p-8 text-center">
+                <GitGraph className="mx-auto h-16 w-16 text-muted-foreground mb-4" />
+                <h3 className="font-medium text-lg mb-2">Ready to Build Workflows</h3>
+                <p className="text-sm text-muted-foreground max-w-md mb-4">
+                  Create workflows to orchestrate autonomous agents and define execution sequences.
+                </p>
+                <Button onClick={() => setShowCreateForm(true)}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  Create Your First Workflow
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardContent className="pt-6">
+              <div className="rounded-lg border bg-muted/50 p-8 text-center">
+                <p className="text-sm text-muted-foreground">No workflows match “{search}”.</p>
+                <Button variant="outline" className="mt-4" onClick={() => handleSearchChange('')}>
+                  Clear search
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <Input
+              data-testid="workflow-search"
+              aria-label="Search workflows"
+              placeholder="Search by name, description, or id…"
+              value={search}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              className="w-full sm:max-w-xs"
+            />
+            <span className="text-sm text-muted-foreground" data-testid="workflow-total">
+              {total} workflow{total === 1 ? '' : 's'}
+              {totalPages > 1 ? ` · page ${page} of ${totalPages}` : ''}
+            </span>
+          </div>
+          <div className="space-y-2" data-testid="workflow-list">
           {workflows.map((workflow) => {
             const execState = executionStates[workflow.id];
             const isStarting = startingWorkflows.has(workflow.id);
             const isRunning = execState?.status === 'running';
-            const orderedStages = [...workflow.stages].sort((a, b) => a.order - b.order);
 
             return (
-              <Card key={workflow.id} data-workflow-id={workflow.id}>
-                <CardHeader>
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="text-lg">{workflow.name}</CardTitle>
-                      <CardDescription className="line-clamp-2">{workflow.description || 'No description'}</CardDescription>
-                    </div>
-                    <Badge variant="outline">{workflow.stages.length} stages</Badge>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap gap-1">
-                      {workflow.stages.slice(0, 3).map((stage, index) => (
-                        <Badge key={index} variant="secondary" className="text-xs">
-                          {stage.name}
-                        </Badge>
-                      ))}
-                      {workflow.stages.length > 3 && (
-                        <Badge variant="outline" className="text-xs">
-                          +{workflow.stages.length - 3} more
-                        </Badge>
-                      )}
-                    </div>
-
-                    {/* Execution Status */}
+              <div
+                key={workflow.id}
+                data-workflow-id={workflow.id}
+                className="rounded-lg border bg-card p-4 flex flex-col gap-3 md:flex-row md:items-center md:gap-4"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-medium truncate" data-testid="workflow-name">{workflow.name}</span>
+                    <Badge variant="outline" className="shrink-0">{workflow.stages.length} stages</Badge>
                     {execState && (
-                      <div
-                        className={`rounded-md border p-3 mb-2 ${
+                      <Badge
+                        variant={
                           execState.status === 'completed'
-                            ? 'bg-green-500/10'
+                            ? 'success'
                             : execState.status === 'failed'
-                              ? 'bg-red-500/10'
-                              : 'bg-muted/50'
-                        }`}
+                              ? 'destructive'
+                              : execState.status === 'running'
+                                ? 'info'
+                                : 'secondary'
+                        }
+                        className="shrink-0"
+                        data-testid="workflow-exec-status"
                       >
-                        <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="text-sm font-medium">
-                            {execState.status === 'running'
-                              ? 'Executing...'
-                              : execState.status === 'completed'
-                                ? 'Completed successfully'
-                                : execState.status === 'failed'
-                                  ? 'Execution failed'
-                                  : 'Execution cancelled'}
-                          </span>
-                          <Badge
-                            variant={
-                              execState.status === 'completed'
-                                ? 'success'
-                                : execState.status === 'failed'
-                                  ? 'destructive'
-                                  : execState.status === 'running'
-                                    ? 'info'
-                                    : 'secondary'
-                            }
-                          >
-                            {execState.status}
-                          </Badge>
-                        </div>
-
-                        {execState.error && (
-                          <p className="mb-2 whitespace-pre-wrap text-xs text-red-600 dark:text-red-400">
-                            {execState.error}
-                          </p>
-                        )}
-
-                        <div className="space-y-2">
-                          {execState.stages.map((stage) => {
-                            const stageDefinition = orderedStages[stage.stageIndex];
-                            return (
-                              <div key={stage.stageIndex} className="rounded border bg-background/60 p-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-medium">
-                                    Stage {stage.stageIndex + 1}
-                                    {stageDefinition ? `: ${stageDefinition.name}` : ''}
-                                  </span>
-                                  <Badge variant={stageBadgeVariant(stage.status)} className="text-[10px]">
-                                    {stage.status}
-                                  </Badge>
-                                </div>
-                                {stage.error && (
-                                  <p className="mt-1 whitespace-pre-wrap text-xs text-red-600 dark:text-red-400">
-                                    {stage.error}
-                                  </p>
-                                )}
-                                {stage.output && (
-                                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-muted/60 p-2 text-xs">
-                                    {stage.output}
-                                  </pre>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <div className="mt-2 text-xs text-muted-foreground">
-                          {execState.status === 'running'
-                            ? `Stage ${Math.min(execState.currentStage + 1, execState.totalStages)} of ${execState.totalStages}`
-                            : `${execState.currentStage} of ${execState.totalStages} stages completed`}
-                        </div>
-                      </div>
+                        {execState.status}
+                      </Badge>
                     )}
-
-                    <div className="flex flex-wrap gap-2 pt-2">
-                      <Button
-                        variant={isRunning ? "secondary" : "default"}
-                        size="sm"
-                        onClick={() => { void handleStartExecution(workflow); }}
-                        disabled={isRunning || isStarting}
-                      >
-                        {isStarting ? (
-                          <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Starting...
-                          </>
-                        ) : isRunning ? (
-                          <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Running...
-                          </>
-                        ) : (
-                          <>
-                            <Play className="mr-2 h-4 w-4" />
-                            Run Workflow
-                          </>
-                        )}
-                      </Button>
-
-                      {isRunning && execState?.status === 'running' && (
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => { void handleCancelExecution(workflow); }}
-                        >
-                          <RotateCcw className="mr-2 h-4 w-4" />
-                          Cancel
-                        </Button>
-                      )}
-                      
-                      <Button variant="outline" size="sm" onClick={() => handleEditWorkflow(workflow)}>
-                        <Edit className="h-4 w-4 mr-1" />
-                        Edit
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => setDuplicateConfirmId(workflow.id)}>
-                        <Copy className="h-4 w-4 mr-1" />
-                        Duplicate
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(workflow.id)} className="text-destructive hover:text-destructive">
-                        <Trash2 className="h-4 w-4 mr-1" />
-                        Delete
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => setMonitorWorkflowId(workflow.id)}>
-                        <Eye className="h-4 w-4 mr-1" />
-                        Monitor
-                      </Button>
-                    </div>
                   </div>
-                </CardContent>
-              </Card>
+                  <p className="text-sm text-muted-foreground truncate" title={workflow.description || undefined}>
+                    {workflow.description || 'No description'}
+                  </p>
+                  <div className="mt-1 flex items-center gap-3 flex-wrap text-xs text-muted-foreground">
+                    <span data-testid="workflow-created" data-created-at={workflow.createdAt}>
+                      Created {formatCreationDate(workflow.createdAt)}
+                    </span>
+                    {execState && (
+                      <span>
+                        {execState.status === 'running'
+                          ? `Stage ${Math.min(execState.currentStage + 1, execState.totalStages)} of ${execState.totalStages}`
+                          : `${execState.currentStage} of ${execState.totalStages} stages completed`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 md:justify-end md:shrink-0">
+                  <Button
+                    variant={isRunning ? "secondary" : "default"}
+                    size="sm"
+                    onClick={() => { void handleStartExecution(workflow); }}
+                    disabled={isRunning || isStarting}
+                  >
+                    {isStarting ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Starting...
+                      </>
+                    ) : isRunning ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Running...
+                      </>
+                    ) : (
+                      <>
+                        <Play className="mr-2 h-4 w-4" />
+                        Run Workflow
+                      </>
+                    )}
+                  </Button>
+                  {isRunning && execState?.status === 'running' && (
+                    <Button variant="destructive" size="sm" onClick={() => { void handleCancelExecution(workflow); }}>
+                      <RotateCcw className="mr-2 h-4 w-4" />
+                      Cancel
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => handleEditWorkflow(workflow)}>
+                    <Edit className="h-4 w-4 mr-1" />
+                    Edit
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setDuplicateConfirmId(workflow.id)}>
+                    <Copy className="h-4 w-4 mr-1" />
+                    Duplicate
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setDeleteConfirmId(workflow.id)} className="text-destructive hover:text-destructive">
+                    <Trash2 className="h-4 w-4 mr-1" />
+                    Delete
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setMonitorWorkflowId(workflow.id)}>
+                    <Eye className="h-4 w-4 mr-1" />
+                    Monitor
+                  </Button>
+                </div>
+              </div>
             );
           })}
+          </div>
+
+          {totalPages > 1 && (
+            <nav
+              className="flex items-center justify-center gap-2 flex-wrap"
+              aria-label="Workflow pages"
+              data-testid="workflow-pagination"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1}
+                data-testid="workflow-prev"
+              >
+                Previous
+              </Button>
+              {pageControls(page, totalPages).map((control, index) =>
+                control === 'gap' ? (
+                  <span key={`gap-${index}`} className="px-2 text-sm text-muted-foreground">
+                    …
+                  </span>
+                ) : (
+                  <Button
+                    key={control}
+                    variant={control === page ? 'default' : 'outline'}
+                    size="sm"
+                    onClick={() => goToPage(control)}
+                    aria-current={control === page ? 'page' : undefined}
+                    data-testid={`workflow-page-${control}`}
+                  >
+                    {control}
+                  </Button>
+                ),
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= totalPages}
+                data-testid="workflow-next"
+              >
+                Next
+              </Button>
+            </nav>
+          )}
         </div>
       )}
 

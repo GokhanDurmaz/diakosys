@@ -227,6 +227,29 @@ export const api = {
       return response;
     },
 
+    /**
+     * Server-side paged listing. A bare-array response (an unpaged request, or
+     * a test stub that ignores the paging params) is treated as one fully
+     * populated page so existing callers and fixtures keep working unchanged.
+     */
+    listPaged: async (
+      params: { page?: number; limit?: number; search?: string } = {},
+    ): Promise<PaginatedList<Workflow>> => {
+      const response = await request<Workflow[] | PaginatedList<Workflow>>('/workflows', {
+        params: { page: params.page, limit: params.limit, search: params.search },
+      });
+      if (Array.isArray(response)) {
+        return {
+          items: response,
+          total: response.length,
+          page: 1,
+          limit: response.length > 0 ? response.length : 1,
+          totalPages: 1,
+        };
+      }
+      return response;
+    },
+
     get: async (id: string): Promise<Workflow> => {
       return request<Workflow>(`/workflows/${encodeURIComponent(id)}`);
     },

@@ -30,3 +30,18 @@ export function displayText(value: string | null | undefined, fallback: string):
 export function nonEmpty(value: string | null | undefined): string | undefined {
   return value?.length ? value : undefined;
 }
+
+/**
+ * Human-readable creation date in the viewer's local timezone.
+ *
+ * The timestamp is the workflow's own persisted `createdAt` — never an execution
+ * or modification time. A missing, empty, or unparseable value degrades to an
+ * em dash instead of fabricating a date or rendering "Invalid Date", so the row
+ * never implies a timestamp that was never persisted.
+ */
+export function formatCreationDate(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString();
+}
