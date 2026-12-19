@@ -20,7 +20,7 @@ import {
 import { executeWorkflowStage, getWorkflowStageTaskId, completeStageTask } from "../src/workflow-execution.ts";
 import { TaskStore } from "../src/store.ts";
 import { claimTask, claimTaskById } from "../src/queue.ts";
-import { MockOpenCodeAdapter } from "../src/opencode.ts";
+import { MockOpenCodeAdapter, type OpenCodeAdapter } from "../src/opencode.ts";
 import type { CoordinatorAuthority } from "../src/locks.ts";
 import type { SqlRow, SqlValue } from "../src/sql-row.ts";
 import { eventBus } from "../src/events.ts";
@@ -1194,8 +1194,70 @@ void test("sequential executor: an unavailable adapter fails before any stage wo
 
     const stages = stageRows(h.db, execution.id, 0);
     assert.equal(stages.length, 1);
-    assert.equal(stages[0]?.status, "pending", "stage must not be marked running");
+    // The readiness failure is finalized on the stage row — never left dangling
+    // pending (which retry would refuse) and never running: the attempt is
+    // observable and retryable, exactly like every other post-persistence
+    // stage failure.
+    assert.equal(stages[0]?.status, "failed", "stage failure is finalized, never left pending or running");
     assert.equal(getWorkflowStageTaskId(h.db, execution.id, 0), null, "no stage task may be created");
+  } finally {
+    h.close();
+  }
+});
+
+void test("sequential executor: the readiness gate carries the adapter's actionable cause into the stage failure", async () => {
+  // Regression for the opaque production failure: the gate must report WHY the
+  // readiness probe failed (agent + resolution source + underlying cause), and
+  // the cause must be persisted on the stage and execution rows — never
+  // swallowed into a bare "not ready" message.
+  const h = setup();
+  try {
+    const workflow = makeWorkflow(h.db, {
+      id: "wf_readiness_cause",
+      name: "Readiness Cause Workflow",
+      stages: [{ id: "st1", name: "Stage 1" }],
+    });
+    const execution = createExecution(h.db, workflow);
+    const cause = "cannot honor endpoint override (no parsable provider block in the global opencode config)";
+    let prompts = 0;
+    const adapter: OpenCodeAdapter = {
+      kind: "mock",
+      options: { projectDirectory: "", model: "" },
+      probe: () => Promise.reject(new Error(cause)),
+      isReady: () => Promise.resolve(false),
+      readinessFor: () =>
+        Promise.resolve({ ready: false, detail: `agent "agent-a" resolved via default: ${cause}` }),
+      prompt: () => {
+        prompts += 1;
+        return Promise.reject(new Error("must not run on an unavailable adapter"));
+      },
+      abort: () => Promise.resolve(),
+      activeSessionId: () => undefined,
+      listAgents: () => Promise.resolve([]),
+      getAgent: (agentId: string) => Promise.reject(new Error(`Unknown agent: ${agentId}`)),
+      close: () => Promise.resolve(),
+    };
+
+    const result = await executeWorkflowSequentially(
+      h.db, h.store, adapter, execution.id, workflow, h.coordinator,
+    );
+
+    assert.equal(result.success, false);
+    assert.match(
+      result.error ?? "",
+      /readiness probe failed: agent "agent-a" resolved via default/,
+      "the gate carries the actionable cause into the execution error",
+    );
+    assert.match(result.error ?? "", /cannot honor endpoint override/, "the underlying cause is not swallowed");
+    assert.equal(prompts, 0, "no prompt may run on an unavailable adapter");
+
+    const stages = stageRows(h.db, execution.id, 0);
+    assert.equal(stages[0]?.status, "failed", "the failure is finalized, never left pending or running");
+    assert.match(String(stages[0]?.error), /agent "agent-a"/, "the cause is persisted on the stage row");
+
+    const exec = executionRow(h.db, execution.id);
+    assert.equal(exec.status, "failed");
+    assert.match(String(exec.error), /agent "agent-a"/, "the cause is persisted on the execution row");
   } finally {
     h.close();
   }

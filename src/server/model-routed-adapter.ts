@@ -281,6 +281,33 @@ export class ModelRoutedAdapter implements OpenCodeAdapter {
     return this.ensureDefault().isReady();
   }
 
+  /**
+   * Agent-aware readiness: resolve the target this agent actually runs with
+   * and probe exactly that sub-adapter — never a shape that differs from the
+   * execution's routing. A disabled assignment throws
+   * `AssignedModelUnavailableError` (explicit, no fallback); no assignment
+   * resolves the default target. When the target is not ready, the underlying
+   * probe cause is captured as a secret-safe detail (agent + resolution source
+   * + cause) so the stage failure is actionable — `isReady()` collapses the
+   * cause to `false` by contract, so the probe is repeated once on the failure
+   * path to surface it. Test doubles whose probe does not model readiness may
+   * yield no cause; the gate then falls back to its generic message.
+   */
+  async readinessFor(agentId?: string): Promise<{ ready: boolean; detail?: string }> {
+    const target = this.resolve(agentId);
+    if (await target.adapter.isReady()) return { ready: true };
+    try {
+      await target.adapter.probe();
+      return { ready: false };
+    } catch (err) {
+      const cause = err instanceof Error ? err.message : String(err);
+      return {
+        ready: false,
+        detail: `agent "${agentId ?? "default"}" resolved via ${target.info.source}: ${cause}`,
+      };
+    }
+  }
+
   async beginSession(agent?: string, directory?: string): Promise<string> {
     const key = agent ?? DEFAULT_KEY;
     const recorded = this.pending.get(key);
