@@ -143,6 +143,10 @@ async function waitForExecutionStatus(
  */
 async function openMonitorDialog(page: Page, workflowId: string): Promise<void> {
   await page.goto('/workflow');
+  // The listing is paginated (10 per page), so search by workflow id
+  // (search matches ids) to bring the target onto the visible page.
+  await page.getByTestId('workflow-search').fill(workflowId);
+  await page.locator(`[data-workflow-id="${workflowId}"]`).first().waitFor({ state: 'visible', timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await page
       .locator(`[data-workflow-id="${workflowId}"]`)

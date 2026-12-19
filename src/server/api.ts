@@ -36,6 +36,7 @@ import type { WorkflowExecution } from "../workflow.ts";
 import {
   createWorkflowsTable,
   listWorkflows,
+  listWorkflowsPaged,
   getWorkflow,
   createWorkflow,
   updateWorkflow,
@@ -934,10 +935,26 @@ export async function createApiServer(
   });
 
   // Workflow endpoints
-  server.get("/api/workflows", async (_request, reply) => {
+  server.get("/api/workflows", async (request, reply) => {
     try {
-      const workflows = listWorkflows(db);
-      return reply.send(workflows);
+      const query = request.query as { page?: string; limit?: string; search?: string };
+      const search = typeof query.search === "string" ? query.search : undefined;
+      // Backward compatible: without pagination params the route answers the
+      // bare array (optionally search-filtered) so existing consumers and test
+      // stubs keep working. With page/limit it answers the paged envelope
+      // { items, total, page, limit, totalPages }.
+      if (query.page === undefined && query.limit === undefined) {
+        return reply.send(listWorkflows(db, search));
+      }
+      const page = Number(query.page);
+      const limit = Number(query.limit);
+      return reply.send(
+        listWorkflowsPaged(db, {
+          page: Number.isFinite(page) && page > 0 ? page : 1,
+          limit: Number.isFinite(limit) && limit > 0 ? limit : 10,
+          search,
+        }),
+      );
     } catch (err) {
       console.error("[API] Error listing workflows:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({

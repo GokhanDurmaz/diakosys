@@ -60,6 +60,10 @@ function desktopOnly(testInfo: TestInfo): void {
 
 async function openActivityTab(page: Page, workflowId: string): Promise<void> {
   await page.goto('/workflow');
+  // The listing is paginated (10 per page), so search by workflow id
+  // (search matches ids) to bring the target onto the visible page.
+  await page.getByTestId('workflow-search').fill(workflowId);
+  await page.locator(`[data-workflow-id="${workflowId}"]`).first().waitFor({ state: 'visible', timeout: 15_000 });
   // Under parallel load the Monitor click can be lost to a layout shift while
   // the workflow list renders, so the dialog never mounts. Retry until it
   // does; Escape clears a stray dialog before re-clicking.
@@ -558,7 +562,9 @@ test('preserves the existing monitor dialog functionality', async ({ page }) => 
   await routeToFixture(page);
   await page.goto('/workflow');
 
-  // Workflow cards still render (with the new testability attribute).
+  // Workflow rows still render (with the testability attribute). The listing
+  // is paginated, so search by id to bring the target onto the visible page.
+  await page.getByTestId('workflow-search').fill('wf_activity_running');
   await expect(page.locator('[data-workflow-id="wf_activity_running"]')).toBeVisible();
   await page
     .locator('[data-workflow-id="wf_activity_running"]')

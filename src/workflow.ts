@@ -235,11 +235,8 @@ export function deleteWorkflow(db: DatabaseSync, id: WorkflowId): boolean {
 /**
  * List all workflows.
  */
-export function listWorkflows(db: DatabaseSync): Workflow[] {
-  const stmt = db.prepare(`SELECT * FROM ${WORKFLOW_TABLE_NAME} ORDER BY updated_at DESC`);
-  const rows = stmt.all() as unknown as SqlRow[];
-
-  return rows.map((row) => ({
+function workflowFromRow(row: SqlRow, db: DatabaseSync): Workflow {
+  return {
     id: String(row.id),
     name: String(row.name),
     description: String(row.description ?? ""),
@@ -247,7 +244,90 @@ export function listWorkflows(db: DatabaseSync): Workflow[] {
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     stages: getWorkflowStagesForWorkflow(db, String(row.id)),
-  }));
+  };
+}
+
+/**
+ * Case-insensitive substring filter over id, name, and description. Matching
+ * the id lets a caller locate one exact workflow (used by the listing search
+ * and by tests that must reach a workflow on any page); the trim makes an
+ * all-whitespace search a no-op rather than a filter that matches nothing.
+ */
+function workflowSearchClause(search: string): { clause: string; params: string[] } {
+  const needle = `%${search.trim()}%`;
+  return {
+    clause: `WHERE id LIKE ? OR name LIKE ? OR description LIKE ?`,
+    params: [needle, needle, needle],
+  };
+}
+
+export function listWorkflows(db: DatabaseSync, search?: string): Workflow[] {
+  const trimmed = search?.trim() ?? "";
+  const { clause, params } = trimmed ? workflowSearchClause(trimmed) : { clause: "", params: [] };
+  const stmt = db.prepare(`SELECT * FROM ${WORKFLOW_TABLE_NAME} ${clause} ORDER BY updated_at DESC`);
+  const rows = stmt.all(...params) as unknown as SqlRow[];
+
+  return rows.map((row) => workflowFromRow(row, db));
+}
+
+export interface PageMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  offset: number;
+}
+
+/**
+ * Pure pagination math, unit-tested directly. Clamps the page into
+ * [1, totalPages] and the limit to >= 1, then derives the offset. An empty
+ * result set reports one empty page (totalPages 1, offset 0) so callers never
+ * render a zero-page control; a partially filled last page keeps its offset.
+ */
+export function computePageMeta(total: number, page: number, limit: number): PageMeta {
+  const safeLimit = Math.max(1, Math.trunc(limit) || 1);
+  const safeTotal = Math.max(0, Math.trunc(total) || 0);
+  const totalPages = Math.max(1, Math.ceil(safeTotal / safeLimit));
+  const requested = Math.trunc(page) || 1;
+  const safePage = Math.min(Math.max(1, requested), totalPages);
+  return { total: safeTotal, page: safePage, limit: safeLimit, totalPages, offset: (safePage - 1) * safeLimit };
+}
+
+export interface PaginatedWorkflows {
+  items: Workflow[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+/**
+ * Server-side paged listing: one COUNT for the total (search-filtered), then a
+ * LIMIT/OFFSET slice of the same ordered, filtered set. The envelope matches
+ * the frontend `PaginatedList` shape so the page control and total stay
+ * consistent with the rows actually rendered.
+ */
+export function listWorkflowsPaged(
+  db: DatabaseSync,
+  options: { page: number; limit: number; search?: string },
+): PaginatedWorkflows {
+  const trimmed = options.search?.trim() ?? "";
+  const { clause, params } = trimmed ? workflowSearchClause(trimmed) : { clause: "", params: [] };
+  const totalRow = db
+    .prepare(`SELECT COUNT(*) AS c FROM ${WORKFLOW_TABLE_NAME} ${clause}`)
+    .get(...params) as { c: number };
+  const meta = computePageMeta(Number(totalRow.c), options.page, options.limit);
+  const rows = db
+    .prepare(`SELECT * FROM ${WORKFLOW_TABLE_NAME} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+    .all(...params, meta.limit, meta.offset) as unknown as SqlRow[];
+
+  return {
+    items: rows.map((row) => workflowFromRow(row, db)),
+    total: meta.total,
+    page: meta.page,
+    limit: meta.limit,
+    totalPages: meta.totalPages,
+  };
 }
 
 /**
