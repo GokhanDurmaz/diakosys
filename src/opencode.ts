@@ -134,6 +134,17 @@ export interface OpenCodeAdapter {
    */
   isReady(): Promise<boolean>;
   /**
+   * Optional agent-aware readiness for routed adapters: probe the sub-adapter
+   * that `agentId` actually runs with, so the readiness gate never checks a
+   * shape that differs from the execution's routing. Returns the decision plus
+   * an actionable, secret-safe `detail` when not ready (agent, resolution
+   * source, underlying probe cause) — the failure is never silently swallowed.
+   * A disabled assignment surfaces as `AssignedModelUnavailableError` from
+   * resolution (explicit, no fallback). Absent on adapters without routing —
+   * callers fall back to `isReady()`.
+   */
+  readinessFor?(agentId?: string): Promise<{ ready: boolean; detail?: string }>;
+  /**
    * Create a brand-new session and switch the adapter to it, returning its
    * id. Every subsequent prompt() uses it until the next beginSession().
    *

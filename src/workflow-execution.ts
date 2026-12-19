@@ -292,17 +292,6 @@ export async function executeWorkflowStage(
     }
   };
   try {
-    // Readiness is a public adapter contract: probe the server/catalog before
-    // any stage work starts. The previous internal-field check both leaked
-    // adapter implementation and rejected a healthy adapter that had not
-    // started its server yet.
-    if (!(await adapter.isReady())) {
-      return {
-        success: false,
-        error: "OpenCode adapter is not ready - readiness probe failed",
-      };
-    }
-
     const execRow = db.prepare("SELECT * FROM workflow_executions WHERE id = ?").get(executionId) as
       | SqlRow
       | undefined;
@@ -426,6 +415,39 @@ export async function executeWorkflowStage(
           error: `Stage ${stageIndex} is already running or was interrupted; deliberate recovery required`,
         };
       }
+    }
+
+    // Readiness is a public adapter contract: probe the server/catalog before
+    // any stage work starts. A routed adapter resolves per agent, so the gate
+    // probes the sub-adapter THIS stage actually runs with — the previous
+    // agent-blind probe rejected a healthy assigned execution whenever the
+    // default shape could not honor the saved endpoint override (no parsable
+    // provider block in the global opencode config), while the assigned target
+    // the stage really uses was ready. Adapters without routing keep isReady().
+    // A not-ready result carries the underlying cause (agent + resolution
+    // source + probe error) so the failure is actionable instead of opaque; the
+    // cause is never silently swallowed. The probe runs after the stage is
+    // persisted as running, so a readiness failure is finalized exactly like
+    // every other post-persistence stage failure: observable, blocked
+    // deliverables, and retryable.
+    const readiness =
+      adapter.readinessFor !== undefined
+        ? await adapter.readinessFor(selectedAgentId)
+        : { ready: await adapter.isReady() };
+    if (!readiness.ready) {
+      const error =
+        readiness.detail !== undefined
+          ? `OpenCode adapter is not ready - readiness probe failed: ${readiness.detail}`
+          : "OpenCode adapter is not ready - readiness probe failed";
+      finalizeStageRow(db, executionId, stageIndex, "failed", null, error);
+      markExecutionFailed(db, executionId, error);
+      publishWorkflowEvent("workflow.stage.failed", executionId, { stageIndex, stageName: stage.name, error });
+      // Lifecycle-driven sync (#67): the stage failed terminally, so its
+      // deliverables move to BLOCKED with the reason — never left ready or
+      // active. No-op before the first decomposition; on a retry it blocks the
+      // rewound deliverables.
+      syncDeliverablesStageFailed(db, executionId, stageIndex, stage.name, error);
+      return { success: false, error };
     }
 
     // Create the stage task and its identity mapping atomically. A retried
