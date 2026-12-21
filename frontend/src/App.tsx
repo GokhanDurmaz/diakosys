@@ -98,7 +98,13 @@ function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <BrowserRouter>
+    // Opt in to the react-router v7 behaviors early. Both flags are safe for
+    // this app: every navigation is an absolute path, and the splat route only
+    // renders NotFoundPage (absolute redirects), so neither the startTransition
+    // wrapping nor the splat-relative resolution changes any behavior.
+    <BrowserRouter
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
       <Layout>
         <Routes>
           <Route path="/" element={<Navigate to="/overview" replace />} />
