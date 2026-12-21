@@ -12,7 +12,12 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { AgentsPage } from './pages/Agents';
 import { AnalyticsPage } from './pages/Analytics';
 import { EventsPage } from './pages/Events';
-import { SettingsPage } from './pages/Settings';
+import { SettingsLayout } from './pages/settings/SettingsLayout';
+import { ProjectsSection } from './pages/settings/ProjectsSection';
+import { ProvidersSection } from './pages/settings/ProvidersSection';
+import { ExecutionSection } from './pages/settings/ExecutionSection';
+import { SecuritySection } from './pages/settings/SecuritySection';
+import { ApplicationSection } from './pages/settings/ApplicationSection';
 import { NAV_ITEMS } from './navigation/routes';
 
 function useIsMobile() {
@@ -110,7 +115,21 @@ export default function App() {
           <Route path="/agents" element={<AgentsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/events" element={<EventsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          {/* Settings is a configuration center: the index lands on Projects,
+              every section renders at its own URL, and the legacy paths
+              redirect to their replacements. Unknown sections fall back to
+              Projects so a stale link never dead-ends. */}
+          <Route path="/settings" element={<SettingsLayout />}>
+            <Route index element={<Navigate to="/settings/projects" replace />} />
+            <Route path="projects" element={<ProjectsSection />} />
+            <Route path="providers" element={<ProvidersSection />} />
+            <Route path="execution" element={<ExecutionSection />} />
+            <Route path="security" element={<SecuritySection />} />
+            <Route path="application" element={<ApplicationSection />} />
+            <Route path="general" element={<Navigate to="/settings/application" replace />} />
+            <Route path="models" element={<Navigate to="/settings/providers" replace />} />
+            <Route path="*" element={<Navigate to="/settings/projects" replace />} />
+          </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Layout>

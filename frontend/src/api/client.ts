@@ -24,6 +24,8 @@ import type {
   ModelAssignment,
   HealthHistoryEntry,
   ModelCheckOutcome,
+  SettingsConfigResponse,
+  SettingsConfigPayload,
 } from './types';
 import type { EventSortColumn, SortDirection } from '../utils/events-query';
 import {
@@ -34,9 +36,10 @@ import {
 } from '../utils/events-query';
 
 // A blank VITE_API_URL is a misconfiguration rather than a usable base, so it
-// falls back to the default /api path.
+// falls back to the default /api path. Exported so the Settings page can show
+// the endpoint the app actually talks to without duplicating this rule.
 const configuredApiBase = import.meta.env.VITE_API_URL;
-const API_BASE = configuredApiBase?.length ? configuredApiBase : '/api';
+export const API_BASE = configuredApiBase?.length ? configuredApiBase : '/api';
 
 interface RequestConfig extends RequestInit {
   params?: QueryParams;
@@ -168,6 +171,26 @@ export const api = {
         migrationCount: response.migrationsApplied,
         // The backend does not expose uptime; leave it undefined (shown as N/A).
       };
+    },
+  },
+
+  /**
+   * Application configuration file (`~/.config/diakosys/config.json`). The
+   * server validates, merges and writes atomically; the config file never
+   * carries credentials — provider keys live in the model registry.
+   */
+  settings: {
+    config: {
+      get: async (): Promise<SettingsConfigResponse> => {
+        return request<SettingsConfigResponse>('/settings/config');
+      },
+
+      update: async (data: SettingsConfigPayload): Promise<SettingsConfigResponse> => {
+        return request<SettingsConfigResponse>('/settings/config', {
+          method: 'PUT',
+          body: JSON.stringify(data),
+        });
+      },
     },
   },
 
@@ -468,6 +491,12 @@ export const api = {
           name: data.name,
           projectDirPath: data.path,
         }),
+      });
+    },
+
+    setDefault: async (id: string): Promise<Project> => {
+      return request<Project>(`/projects/${encodeURIComponent(id)}/default`, {
+        method: 'PUT',
       });
     },
 

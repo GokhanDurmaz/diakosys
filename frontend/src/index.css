@@ -90,3 +90,166 @@
   font-size: 11px;
   color: hsl(var(--muted-foreground));
 }
+
+/* ============================================================
+   Slate Pulse — refresh button animation.
+
+   Curved motion trails flow along their arcs around the refresh
+   icon while a refresh is in flight, and the icon breathes with a
+   soft slate light pulse. On success the trails converge into the
+   icon and fade while the icon brightens once and settles. On
+   failure a brief, restrained nudge tints the icon toward the
+   destructive tone. No spinning circles, no flashing, no bouncing.
+   Under prefers-reduced-motion all motion is removed and the states
+   fall back to static cues (dimmed icon while loading, destructive
+   tint on failure).
+   ============================================================ */
+
+.slate-pulse {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slate-pulse__trails {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  pointer-events: none;
+  opacity: 0;
+  overflow: visible;
+  transform-origin: center;
+}
+
+.slate-pulse__trail {
+  fill: none;
+  stroke: hsl(var(--muted-foreground));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.slate-pulse__trail--accent {
+  stroke: hsl(var(--primary));
+  opacity: 0.5;
+}
+
+/* Loading: trails flow along their curves; the icon pulses with a
+   soft slate light (opacity + gentle brightness, never rotation). */
+.slate-pulse--loading .slate-pulse__trails {
+  opacity: 1;
+}
+
+.slate-pulse--loading .slate-pulse__trail {
+  stroke-dasharray: 18 30;
+  animation: slate-trail-flow 1.5s linear infinite;
+}
+
+.slate-pulse--loading .slate-pulse__trail--accent {
+  animation-direction: reverse;
+  animation-duration: 1.9s;
+}
+
+.slate-pulse--loading .slate-pulse__icon {
+  animation: slate-icon-pulse 1.5s ease-in-out infinite;
+}
+
+/* Success: trails converge into the icon and fade; the icon
+   brightens once and settles back to normal. */
+.slate-pulse--success .slate-pulse__trails {
+  animation: slate-trails-converge 0.55s ease-out forwards;
+}
+
+.slate-pulse--success .slate-pulse__icon {
+  animation: slate-icon-settle 0.55s ease-out;
+}
+
+/* Failure: brief restrained nudge, icon tints toward destructive. */
+.slate-pulse--error .slate-pulse__icon {
+  color: hsl(var(--destructive));
+  animation: slate-icon-nudge 0.4s ease-out;
+}
+
+@keyframes slate-trail-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes slate-icon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  50% {
+    opacity: 0.72;
+    filter: brightness(1.12);
+  }
+}
+
+@keyframes slate-trails-converge {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+}
+
+@keyframes slate-icon-settle {
+  0% {
+    filter: brightness(1);
+  }
+  40% {
+    filter: brightness(1.18);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+@keyframes slate-icon-nudge {
+  0% {
+    transform: translateX(0);
+  }
+  30% {
+    transform: translateX(-1.5px);
+  }
+  60% {
+    transform: translateX(1.5px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slate-pulse__trails,
+  .slate-pulse__trail,
+  .slate-pulse__icon {
+    animation: none !important;
+  }
+
+  .slate-pulse--loading .slate-pulse__trails {
+    opacity: 0;
+  }
+
+  .slate-pulse--loading .slate-pulse__icon {
+    opacity: 0.55;
+  }
+
+  .slate-pulse--error .slate-pulse__icon {
+    color: hsl(var(--destructive));
+  }
+}

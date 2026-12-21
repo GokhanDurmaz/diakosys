@@ -7,17 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  AlertCircle,
-  Check,
-  Loader2,
-  PlugZap,
-  Plus,
-  RefreshCw,
-  Search as SearchIcon,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { Check, Loader2, PlugZap, Plus, Search as SearchIcon, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import type {
   Agent,
@@ -28,7 +18,16 @@ import type {
 } from '../api/types';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { RefreshButton } from './ui/refresh-button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import {
+  SettingsConfirmStrip,
+  SettingsEmptyState,
+  SettingsErrorBanner,
+  SettingsField,
+  SettingsLoading,
+  SettingsNotice,
+} from './settings/settings-ui';
 import {
   Dialog,
   DialogContent,
@@ -65,6 +64,16 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
+/**
+ * The action-result notice is one surface (testid `model-notice`) carrying
+ * both outcomes, so it renders through the matching banner primitive: the
+ * emerald notice for success, the destructive banner for failure.
+ */
+interface ActionNotice {
+  tone: 'success' | 'error';
+  message: string;
+}
+
 function timeLabel(value: number | null): string {
   if (value === null) return 'never';
   return new Date(value).toLocaleTimeString();
@@ -99,9 +108,13 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
   const [models, setModels] = useState<RegisteredModel[]>([]);
   const [assignments, setAssignments] = useState<ModelAssignment[]>([]);
   const [loading, setLoading] = useState(true);
+  /** True once the first registry load succeeded; gates the loading row. */
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
+  /** The provider whose deletion is confirmed inline (one at a time). */
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [form, setForm] = useState<ProviderFormState>(CLOSED_FORM);
   /** Draft selections for the assignment table, keyed by agent id. */
   const [drafts, setDrafts] = useState<Record<string, { providerId: string; modelId: string }>>({});
@@ -118,8 +131,11 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
       setModels(modelList);
       setAssignments(assignmentList);
       setListError(null);
+      setHasLoaded(true);
+      return true;
     } catch (err) {
       setListError(errorMessage(err, 'The model registry could not be loaded'));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -130,6 +146,12 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
     const timer = setInterval(() => void load(true), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // The loading row belongs to the first load only. A manual refresh keeps
+  // the rendered registry on screen while the new snapshot loads (the quiet
+  // polling path already behaves this way), so the section never collapses
+  // and remounts. The refresh button's animation carries the feedback.
+  const initialLoading = loading && !hasLoaded;
 
   const withBusy = async (key: string, action: () => Promise<void>) => {
     setBusy((current) => ({ ...current, [key]: true }));
@@ -151,9 +173,9 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
   ): Promise<void> =>
     withBusy(key, async () => {
       try {
-        setNotice(await action());
+        setNotice({ tone: 'success', message: await action() });
       } catch (err) {
-        setNotice(`${label}: ${errorMessage(err, 'the request failed')}`);
+        setNotice({ tone: 'error', message: `${label}: ${errorMessage(err, 'the request failed')}` });
       }
       await load(true);
     });
@@ -170,7 +192,7 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
           baseUrl: form.baseUrl.trim(),
           apiKey: form.apiKey.trim() === '' ? undefined : form.apiKey.trim(),
         });
-        setNotice(`Provider "${form.name.trim()}" registered.`);
+        setNotice({ tone: 'success', message: `Provider "${form.name.trim()}" registered.` });
       } else {
         const patch: Parameters<typeof api.models.providers.update>[1] = {
           displayName: form.displayName.trim() === '' ? null : form.displayName.trim(),
@@ -182,7 +204,7 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
           patch.apiKey = form.apiKey.trim();
         }
         await api.models.providers.update(form.editingId, patch);
-        setNotice('Provider updated.');
+        setNotice({ tone: 'success', message: 'Provider updated.' });
       }
       setForm(CLOSED_FORM);
       await load(true);
@@ -193,23 +215,12 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
 
   return (
     <section className="space-y-6" aria-label="Model management">
-      {notice !== null && (
-        <div
-          className="rounded-lg border bg-muted/50 p-3 text-sm flex items-start justify-between gap-3"
-          data-testid="model-notice"
-          role="status"
-        >
-          <span>{notice}</span>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Dismiss notice"
-            onClick={() => setNotice(null)}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      )}
+      {notice !== null &&
+        (notice.tone === 'error' ? (
+          <SettingsErrorBanner testid="model-notice" message={notice.message} />
+        ) : (
+          <SettingsNotice testid="model-notice">{notice.message}</SettingsNotice>
+        ))}
 
       {/* ------------------------------------------------------- assignments */}
       <Card data-testid="model-assignments-card">
@@ -222,15 +233,12 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="model-loading" role="status">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading model registry…
-            </div>
+          {initialLoading ? (
+            <SettingsLoading testid="model-loading">Loading model registry…</SettingsLoading>
           ) : agents.length === 0 ? (
-            <div className="text-sm text-muted-foreground" data-testid="model-assignments-empty">
+            <SettingsEmptyState testid="model-assignments-empty">
               No assignable agents are available from the catalog right now.
-            </div>
+            </SettingsEmptyState>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm" data-testid="assignment-table">
@@ -327,11 +335,17 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
                                     await api.models.assignments.set(agent.id, draft.providerId, draft.modelId);
                                     const chosen = models.find((model) => model.id === draft.modelId);
                                     const providerName = providers.find((p) => p.id === draft.providerId)?.name ?? 'provider';
-                                    setNotice(`Agent "${agent.name}" now runs on ${providerName}/${chosen?.providerModelId ?? draft.modelId}.`);
+                                    setNotice({
+                                      tone: 'success',
+                                      message: `Agent "${agent.name}" now runs on ${providerName}/${chosen?.providerModelId ?? draft.modelId}.`,
+                                    });
                                     setDrafts((current) => ({ ...current, [agent.id]: { providerId: '', modelId: '' } }));
                                     await load(true);
                                   } catch (err) {
-                                    setNotice(`Assign failed: ${errorMessage(err, 'the request failed')}`);
+                                    setNotice({
+                                      tone: 'error',
+                                      message: `Assign failed: ${errorMessage(err, 'the request failed')}`,
+                                    });
                                   }
                                 })
                               }
@@ -349,10 +363,16 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
                                   void withBusy(`clear:${agent.id}`, async () => {
                                     try {
                                       await api.models.assignments.clear(agent.id);
-                                      setNotice(`Agent "${agent.name}" falls back to the default model.`);
+                                      setNotice({
+                                        tone: 'success',
+                                        message: `Agent "${agent.name}" falls back to the default model.`,
+                                      });
                                       await load(true);
                                     } catch (err) {
-                                      setNotice(`Clear failed: ${errorMessage(err, 'the request failed')}`);
+                                      setNotice({
+                                        tone: 'error',
+                                        message: `Clear failed: ${errorMessage(err, 'the request failed')}`,
+                                      });
                                     }
                                   })
                                 }
@@ -384,9 +404,7 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
               </CardDescription>
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" aria-label="Refresh model registry" onClick={() => void load()}>
-                <RefreshCw className="h-4 w-4" />
-              </Button>
+              <RefreshButton variant="outline" size="sm" aria-label="Refresh model registry" onRefresh={load} />
               <Button
                 size="sm"
                 data-testid="add-provider-btn"
@@ -400,14 +418,16 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
         </CardHeader>
         <CardContent className="space-y-4">
           {listError !== null && (
-            <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive" data-testid="model-list-error" role="alert">
-              {listError}
-            </div>
+            <SettingsErrorBanner
+              testid="model-list-error"
+              message={listError}
+              onRetry={() => void load()}
+            />
           )}
-          {!loading && providers.length === 0 && (
-            <div className="rounded-lg border bg-muted/50 p-6 text-center text-sm text-muted-foreground" data-testid="provider-empty">
+          {!initialLoading && providers.length === 0 && (
+            <SettingsEmptyState testid="provider-empty">
               No providers registered yet. Add an OpenAI-compatible endpoint to assign per-agent models.
-            </div>
+            </SettingsEmptyState>
           )}
           {providers.map((provider) => {
             const providerModels = models.filter((model) => model.providerId === provider.id);
@@ -507,21 +527,40 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
                     size="sm"
                     variant="destructive"
                     data-testid={`provider-delete-${provider.id}`}
-                    disabled={busy[`delete:${key}`] === true}
-                    onClick={() =>
-                      void runProviderAction(`delete:${key}`, 'Delete', async () => {
-                        if (!window.confirm(`Delete provider "${provider.name}" and its discovered models?`)) {
-                          return 'Deletion cancelled.';
-                        }
-                        await api.models.providers.remove(provider.id);
-                        return `Provider "${provider.name}" deleted. Execution history keeps its model snapshots.`;
-                      })
-                    }
+                    disabled={busy[`delete:${key}`] === true || deleteConfirmId === provider.id}
+                    onClick={() => setDeleteConfirmId(provider.id)}
                   >
                     <Trash2 className="h-3 w-3" />
                     Delete
                   </Button>
                 </div>
+
+                {deleteConfirmId === provider.id && (
+                  <SettingsConfirmStrip
+                    testid="provider-delete-confirm"
+                    cancelTestid="provider-delete-cancel-btn"
+                    confirmTestid="provider-delete-confirm-btn"
+                    ariaLabel={`Confirm deleting provider ${provider.name}`}
+                    message={
+                      <>Delete provider “{provider.name}” and its discovered models?</>
+                    }
+                    confirmLabel={busy[`delete:${key}`] === true ? 'Deleting…' : 'Delete provider'}
+                    busy={busy[`delete:${key}`] === true}
+                    onConfirm={() =>
+                      void runProviderAction(`delete:${key}`, 'Delete', async () => {
+                        try {
+                          await api.models.providers.remove(provider.id);
+                          return `Provider "${provider.name}" deleted. Execution history keeps its model snapshots.`;
+                        } finally {
+                          // The question is answered once the attempt settles:
+                          // success removes the row, refusal surfaces as the notice.
+                          setDeleteConfirmId(null);
+                        }
+                      })
+                    }
+                    onCancel={() => setDeleteConfirmId(null)}
+                  />
+                )}
 
                 {providerModels.length > 0 ? (
                   <div className="overflow-x-auto">
@@ -616,55 +655,43 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
           <DialogHeader>
             <DialogTitle>{form.editingId === null ? 'Add provider' : 'Edit provider'}</DialogTitle>
             <DialogDescription>
-              The credential is stored on the server and only reaches spawned runtimes
-              through their per-process configuration. It is never returned by the API.
+              The credential is stored encrypted at rest on the server (AES-256-GCM) and
+              only reaches spawned runtimes through their per-process configuration.
+              It is never returned by the API.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 text-sm">
-            <label className="block">
-              <span className="text-muted-foreground">Name (lowercase id used as provider prefix)</span>
-              <input
-                data-testid="provider-name-input"
-                value={form.name}
-                disabled={form.editingId !== null}
-                onChange={(event) => setForm((c) => ({ ...c, name: event.target.value }))}
-                placeholder="lan"
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2"
-              />
-            </label>
-            <label className="block">
-              <span className="text-muted-foreground">Display name (optional)</span>
-              <input
-                data-testid="provider-displayname-input"
-                value={form.displayName}
-                onChange={(event) => setForm((c) => ({ ...c, displayName: event.target.value }))}
-                placeholder="LAN inference server"
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2"
-              />
-            </label>
-            <label className="block">
-              <span className="text-muted-foreground">Base URL</span>
-              <input
-                data-testid="provider-baseurl-input"
-                value={form.baseUrl}
-                onChange={(event) => setForm((c) => ({ ...c, baseUrl: event.target.value }))}
-                placeholder="http://100.111.93.73:8080/v1"
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2 font-mono text-xs"
-              />
-            </label>
-            <label className="block">
-              <span className="text-muted-foreground">
-                {form.editingId === null ? 'API key (optional)' : 'API key (leave empty to keep the stored key)'}
-              </span>
-              <input
-                type="password"
-                autoComplete="off"
-                data-testid="provider-apikey-input"
-                value={form.apiKey}
-                onChange={(event) => setForm((c) => ({ ...c, apiKey: event.target.value }))}
-                className="mt-1 w-full rounded-md border bg-background px-3 py-2"
-              />
-            </label>
+          <div className="space-y-3">
+            <SettingsField
+              label="Name (lowercase id used as provider prefix)"
+              testid="provider-name-input"
+              value={form.name}
+              onChange={(value) => setForm((c) => ({ ...c, name: value }))}
+              disabled={form.editingId !== null}
+              placeholder="lan"
+            />
+            <SettingsField
+              label="Display name (optional)"
+              testid="provider-displayname-input"
+              value={form.displayName}
+              onChange={(value) => setForm((c) => ({ ...c, displayName: value }))}
+              placeholder="LAN inference server"
+            />
+            <SettingsField
+              label="Base URL"
+              testid="provider-baseurl-input"
+              value={form.baseUrl}
+              onChange={(value) => setForm((c) => ({ ...c, baseUrl: value }))}
+              placeholder="http://100.111.93.73:8080/v1"
+              mono
+            />
+            <SettingsField
+              label={form.editingId === null ? 'API key (optional)' : 'API key (leave empty to keep the stored key)'}
+              testid="provider-apikey-input"
+              value={form.apiKey}
+              onChange={(value) => setForm((c) => ({ ...c, apiKey: value }))}
+              type="password"
+              autoComplete="off"
+            />
             {form.editingId !== null && (
               <label className="flex items-center gap-2 text-sm">
                 <input
@@ -677,9 +704,7 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
               </label>
             )}
             {form.error !== null && (
-              <div className="text-sm text-destructive" data-testid="provider-form-error" role="alert">
-                {form.error}
-              </div>
+              <SettingsErrorBanner testid="provider-form-error" message={form.error} />
             )}
           </div>
           <DialogFooter>
@@ -697,17 +722,4 @@ export function ModelManagementSection({ agents }: { agents: Agent[] }) {
   );
 }
 
-/** Small helper shared with the Agents page error rendering. */
-export function RegistryError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 flex items-center justify-between gap-4" role="alert" data-testid="model-section-error">
-      <div className="flex items-center gap-2 text-sm text-destructive">
-        <AlertCircle className="h-4 w-4" />
-        <span>{message}</span>
-      </div>
-      <Button variant="outline" size="sm" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  );
-}
+

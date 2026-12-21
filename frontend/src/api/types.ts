@@ -482,3 +482,50 @@ export interface Agent {
   mode?: 'primary' | 'subagent' | 'all';
   hidden?: boolean;
 }
+
+/**
+ * One settings view from GET/PUT /api/settings/config. `null` means the value
+ * is not saved in the configuration file — the effective value then comes from
+ * the environment or the documented default shown alongside it.
+ */
+export interface SettingsConfigValues {
+  endpoint: string | null;
+  provider: string | null;
+  modelId: string | null;
+  modelName: string | null;
+  agent: string | null;
+  startupTimeoutMs: number | null;
+  taskLeaseTtlMs: number | null;
+  retry: { maxAttempts: number | null; baseMs: number | null; maxMs: number | null } | null;
+  recoverOnStart: boolean | null;
+  recoveryCheckIntervalMs: number | null;
+  discoveryMaxProposals: number | null;
+  discoveryMaxAreas: number | null;
+}
+
+export interface SettingsConfigResponse {
+  /** Absolute path of the configuration file on the server. */
+  configFile: string;
+  exists: boolean;
+  config: SettingsConfigValues;
+  defaults: SettingsConfigValues;
+}
+
+/**
+ * PUT payload: every field is optional; omitted fields keep their stored
+ * value, `null` clears it. The server validates and merges atomically.
+ */
+export interface SettingsConfigPayload {
+  endpoint?: string | null;
+  provider?: string | null;
+  modelId?: string | null;
+  modelName?: string | null;
+  agent?: string | null;
+  startupTimeoutMs?: number | null;
+  taskLeaseTtlMs?: number | null;
+  retry?: { maxAttempts: number; baseMs: number; maxMs: number } | null;
+  recoverOnStart?: boolean | null;
+  recoveryCheckIntervalMs?: number | null;
+  discoveryMaxProposals?: number | null;
+  discoveryMaxAreas?: number | null;
+}

@@ -89,6 +89,13 @@ export const ROUTES: RouteMeta[] = [
     title: 'Execution {executionId}',
     parent: '/executions',
   },
+  // Settings sections nest under the Settings route so the breadcrumb reads
+  // Diakosys / Dashboard / Settings / <section>.
+  { path: '/settings/projects', title: 'Projects', parent: '/settings' },
+  { path: '/settings/providers', title: 'Agent & Model Providers', parent: '/settings' },
+  { path: '/settings/execution', title: 'Execution & Runtime', parent: '/settings' },
+  { path: '/settings/security', title: 'Security', parent: '/settings' },
+  { path: '/settings/application', title: 'Application', parent: '/settings' },
 ];
 
 function segments(path: string): string[] {

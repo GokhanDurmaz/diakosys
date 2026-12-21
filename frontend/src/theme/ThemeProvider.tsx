@@ -21,8 +21,10 @@ export function useTheme() {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem('diakosys-theme');
-    // A missing, empty or corrupted value falls back to "system".
-    return stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'system';
+    // Dark Slate is the default theme: a missing, empty or corrupted value
+    // falls back to "dark" instead of following the OS preference. Stored
+    // explicit choices (dark/light/system) are preserved.
+    return stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'dark';
   });
 
   const [resolvedTheme, setResolvedTheme] = useState<'dark' | 'light'>('dark');
