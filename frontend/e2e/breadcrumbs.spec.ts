@@ -40,7 +40,10 @@ function fixtureBase(): string {
 async function useFixtureApi(page: Page): Promise<void> {
   const base = fixtureBase();
 
-  await page.route('http://localhost:5173/api/**', (route) => {
+  // Route by pathname rather than a fixed origin so the suite stays
+  // deterministic at any baseURL (isolated verification servers run on
+  // ports other than the default dev server).
+  await page.route((requestUrl) => requestUrl.pathname.startsWith('/api/'), (route) => {
     const url = new URL(route.request().url());
 
     if (url.pathname === '/api/executions/e2e-execution') {
@@ -111,7 +114,9 @@ const primaryRoutes: Array<{ path: string; title: string }> = [
   { path: '/agents', title: 'Agents' },
   { path: '/analytics', title: 'Analytics' },
   { path: '/events', title: 'Events' },
-  { path: '/settings', title: 'Settings' },
+  // The Settings index redirects to its first section, so the primary-route
+  // probe visits that section and reads its breadcrumb.
+  { path: '/settings/projects', title: 'Projects' },
 ];
 
 test.describe('Dynamic header breadcrumbs', () => {
@@ -181,6 +186,7 @@ test.describe('Dynamic header breadcrumbs', () => {
 
     await page.goto('/overview');
     await waitForHeader(page);
+    // /settings redirects to the Projects section.
     await page.goto('/settings');
     await waitForHeader(page);
 
@@ -192,7 +198,7 @@ test.describe('Dynamic header breadcrumbs', () => {
     await page.goForward();
     await expect(page.url()).toContain('/settings');
     await waitForHeader(page);
-    await assertBreadcrumb(page, ['Dashboard'], 'Settings');
+    await assertBreadcrumb(page, ['Dashboard'], 'Projects');
   });
 
   test('parent breadcrumb links preserve correct current labels after navigation', async ({ page }) => {

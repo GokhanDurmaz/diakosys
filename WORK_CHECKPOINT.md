@@ -1,185 +1,80 @@
-# Work Checkpoint
+# Work Checkpoint — Mission 6: Settings Consistency & GitHub Delivery
 
 ## Objective
 
-Workstream 1 complete. Workstream 2 active: close Issue #18 by reaching zero backend and frontend ESLint warnings, promote each closed rule to `error`, verify all DoD gates, and deliver one final English report.
+Make the five Settings sections one consistent product (shared design language, no functionality loss) and deliver the Settings work through a real GitHub Issue + dedicated branch + open PR, without touching the main worktree's 101 uncommitted entries.
 
-## Workstream 1 - COMPLETE
+This file replaced the obsolete committed checkpoint content (model-management/events-pagination missions, long merged).
 
-- Issue #43 closed; PR #44 merged as `706f5f6202b226c7623e45c0cc380fb23a3a14b7`; local `main` and `origin/main` both at `706f5f6`; no open W1 PR.
+## Environment
 
-## Workstream 2 - Issue #18
+- Main worktree `/Users/gokhandurmaz/Desktop/diakosys`: branch `feat/workflow-designer-pagination`, HEAD `ee33e25`, **101 uncommitted entries (Mission 4/5/6-era work + unrelated)** — untouched, preserved; never stage/commit/reset/clean/stash there.
+- This worktree (`silent-cactus`): clean detached checkout of `ee33e25`; tree verified identical to `origin/main` (`git diff --quiet origin/main HEAD` → same). All mission work happens here.
+- `gh` authenticated as GokhanDurmaz; repo `GokhanDurmaz/diakosys`, default `main`; **no open issues/PRs** at start.
+- User Vite dev server still on `[::1]:5173` (PID 980) serving the MAIN worktree — E2E here must NOT reuse it; serve this worktree's build on a separate port via a temporary isolated Playwright config (working artifact, not PR content).
+- graphify skill no longer available — not used.
 
-Baseline on `706f5f6` before stage 5: backend 822 warnings, frontend 75 warnings, 0 errors.
+## Settings consistency audit (CONFIRMED, from source reads of all 5 sections + model-management + UI primitives)
 
-### Stage 5 - require-await - COMPLETE
+Inconsistencies found:
+1. Hierarchy: page h1 "Settings" → h3 CardTitles only; no section-level header; Projects/Providers/Execution repeat the nav label as card title, Security/Application have no card matching the nav label.
+2. Card-in-card: ProvidersSection wraps ModelManagementSection's two cards inside its own Card.
+3. Loading spinners: Projects uses Loader2; Providers/Execution use ad-hoc span spinners; model-management uses Loader2.
+4. Scope/source notes: Projects+Providers use a muted `dl` (Scope/Impact/Routing/Credentials); Execution uses a different info bar; Application/Security use inline prose.
+5. Banners: error icon alignment differs (items-start vs items-center); notice styling differs (emerald border vs muted bg + dismiss); Retry present on some errors, absent on others.
+6. Read-only indication: Security posture + Application Instance have "Read-only" badges; Security boundaries card does not; editable sections have none (rule: badge only for read-only).
+7. Destructive confirmation: Projects delete = inline confirm strip (contractual testids); provider delete = native window.confirm (contractual dialog tests); import = native confirm; nav guard = native confirm.
+8. Form fields: Execution has a local `Field` (hint/error/aria-invalid); Projects builds inputs inline; provider dialog labels use `text-muted-foreground` spans vs `text-sm font-medium`; dialog inputs lack `text-sm`.
+9. Empty states: Projects/provider-empty boxed; model-assignments-empty plain text.
+10. E2E contracts to preserve (scanned): all testids in settings-management.spec.ts + model-management.spec.ts; roles `button:Retry`, `button:Cancel`; comprehensive-qa `link:Settings`, headings on other pages.
 
-- PR #45 merged as `2d5c01a`; Issue #18 progress comment posted.
-- Backend lint 822 -> 698 warnings; frontend 75 -> 73; rule promoted to `error` in both configs.
-- CI green (including Playwright); backend tests 739/739.
+## PR file-set decision (CONFIRMED via hunk-level diff classification)
 
-### Stage 6 - frontend typing - COMPLETE LOCALLY
+Include (whole files copied from main worktree):
+- Backend: `src/config.ts`, `src/model-registry.ts`, `src/server/api.ts` (all hunks settings-related: config resolution, credentials, settings routes, projects default/delete fix, agents-catalog 503 fix), `src/secret-cipher.ts`*, `src/server/settings-routes.ts`* (*new).
+- Backend tests: `tests/config.test.ts`, `tests/model-registry.test.ts`, `tests/project-directory-picker.test.ts`, `tests/project-default.test.ts`*, `tests/secret-cipher.test.ts`*, `tests/settings-routes.test.ts`*, `tests/agents-api.test.ts`* (*new).
+- Frontend: `frontend/src/pages/settings/*` (6, new), delete `frontend/src/pages/Settings.tsx`, `frontend/src/components/model-management.tsx` (whole diff settings-related), `frontend/src/components/ui/refresh-button.tsx`* (dependency), `frontend/src/api/client.ts` (all hunks settings), `frontend/src/api/types.ts` (single settings hunk), `frontend/src/navigation/routes.ts` (settings breadcrumbs only), `frontend/e2e/settings-management.spec.ts`*, `frontend/e2e/model-management.spec.ts` (pure retarget).
 
-- Branch `lint/stage-6-frontend-typing` from `2d5c01a`.
-- Added `frontend/src/utils/json.ts` runtime guards (`isRecord`, `readString`, `readNumber`) and `frontend/src/vite-env.d.ts` (`VITE_API_URL?: string`).
-- `api/client.ts`: percent-encoded-agnostic typed responses for workflows/executions; `Workflow` types; untrusted HTTP error body narrowed via `toApiErrorData`.
-- `api/live-events.ts`: `parseLiveEvent` validates SSE JSON; malformed events are logged and ignored. `ActivityMonitor` reuses it and narrows activity payloads field by field.
-- `api/hooks.ts`: `UpdateTaskVariables` replaces `any`.
-- `pages/ProjectRegistryDialog.tsx`: `unknown` catch + `instanceof ApiError`; `Workflow.tsx`, `WorkflowMonitorDialog.tsx`, `ExecutionDetailPage.tsx`, `utils/polling.ts` typed.
-- All six unsafe/`any` rules promoted to `error` in `frontend/eslint.config.mjs`.
-- Frontend lint: 0 errors, 0 warnings. Typecheck pass. Build pass.
-- Pre-existing untracked artifacts untouched.
+Hunk-level edits in this worktree (mixed files):
+- `frontend/src/App.tsx`: settings imports + nested `/settings` routes + legacy redirects ONLY; keep committed Header/layout.
+- `frontend/src/pages/Agents.tsx`: registry removal + "Model providers" link ONLY; keep committed refresh/loading/banner behavior (no theme/status.ts dependency); handle now-unused `isAssignable`.
+- `frontend/e2e/comprehensive-qa.spec.ts`: change ONLY the `/settings` URL expectation to `/settings/projects` (committed spec otherwise passes on the PR tree: drawer/theme tests rely on committed layout+ThemeProvider).
 
-### Stage 6 - merged
+Excluded (remain uncommitted in main worktree, preserved): theme/status.ts+test, badge.tsx, toast.tsx, index.css (token rewrite), dark-slate-theme/light-slate-refresh/refresh-stability specs, sidebar, connection-status, brand/, other pages, workflow files/tests/specs, scripts, docs, reports, graphify-out, .opencode/, probes, debug tests.
 
-- PR #46 merged (squash) as `136ff6c81aac6b2ca4824b504d6dbe4baf3d0c09`; `origin/main` at `136ff6c`.
-- CI: repository hygiene, backend lint/typecheck/tests, frontend lint/typecheck/build, Playwright all pass.
-- Frontend lint: 0 errors, 0 warnings. Typecheck pass, build pass. Six unsafe/`any` rules are `error` in `frontend/eslint.config.mjs`.
+CORRECTIONS to the exclusion list (supersede above, driven by evidence):
+- `ThemeProvider.tsx` IS included: the copied settings-management.spec theme test (lines 558-585) requires Dark Slate default with no stored preference; committed fallback is 'system'. Change = the main worktree's exact 4-line diff (fallback 'system'→'dark' + comment); API unchanged (header.tsx/Analytics.tsx unaffected).
+- `index.css` gets ONLY the self-contained Slate Pulse block appended (RefreshButton dependency; uses only committed tokens --muted-foreground/--primary/--destructive). The main worktree's token rewrite stays excluded.
+- `breadcrumbs.spec.ts` (committed) adapted minimally instead of deleted (main worktree deleted it with the layout mission): primaryRoutes `/settings`→`/settings/projects` (title Projects) + back/forward test current label 'Settings'→'Projects'. Its fixture route stays `http://localhost:5173/api/**` — see verification note.
+- `comprehensive-qa.spec.ts` contrast test: committed version relies on system-default theme + emulateMedia; with the dark default it must set the stored preference explicitly (setStoredTheme helper replacing the two emulateMedia lines). Line 327 `/settings$`→`/settings/projects$` as planned; drawer href checks (287/438) unchanged.
 
-### Stage 7 - backend `src/` typing - IMPLEMENTED, PR pending
+Consequences accepted: PR branch keeps committed badge variants, committed header/mobile layout; Settings badges render with committed variants; consistency work uses only committed CSS tokens (emerald-500 palette, destructive/accent/muted tokens all exist on main).
 
-- Branch `lint/stage-7-backend-src-typing` from `origin/main` (`136ff6c`).
-- `src/workflow.ts`: `parseJsonColumn`/`isRecord`/`parseStringArrayColumn`/`parseJsonRecordColumn`/`parseRetryHistoryColumn` helpers, shared exported `workflowStageFromRow`, explicit row mapping in `getWorkflow`/`listWorkflows`/`getWorkflowStagesForWorkflow`, `validateWorkflowInput` takes `unknown[]` stages and narrows each stage, execution stage rows use validated retry history.
-- `src/workflow-execution.ts` reuses `workflowStageFromRow`; `src/workflow-sequential-executor.ts` uses `isUnknownArray` for retry history.
-- `src/event-storage.ts`: `parseEventPayload` returns a validated object, `getEventCount` reads the row without a cast; `src/events.ts` validates the payload and documents the envelope-to-union boundary.
-- `src/agent-catalog.ts`: `validateAssignments` accepts `unknown` assignments and narrows them; `src/proposal.ts` narrows the array branch; `src/config.ts` uses `isRecord` for the global OpenCode config; `src/runner.ts` throws an explicit error when `beginSession` is unavailable; `src/server/api.ts` types the swagger register, the error handler, the workflow POST body (`Omit<Workflow, "createdAt" | "updatedAt">`, id required by `validateWorkflowInput`), the projects row as `SqlRow | undefined`, and removes the `addHook<any>` suppression.
-- Measured: backend lint 698 -> 581 warnings (all in `tests/`), 0 errors; `src/` and `scripts/` are clean. Typecheck pass. Tests 739/739.
+## Delivery plan
 
-## Remaining Stages
+1. GitHub Issue (settings consistency + delivery scope).
+2. Branch `feat/settings-configuration-center` from `origin/main`.
+3. Copy/apply file set; implement consistency pass (shared `frontend/src/components/settings/settings-ui.tsx`: SettingsSectionHeader, SettingsScopeNotes, SettingsLoading, SettingsBanner, SettingsField, SettingsReadOnlyBadge, SettingsEmptyState, SettingsConfirmStrip; refactor all 5 sections + model-management; unify provider delete to inline confirm strip; update model-management.spec delete tests; add focused consistency E2E).
+4. Verify here: backend typecheck/lint + focused tests (+ full suite background), frontend typecheck/lint/unit/build, isolated-port Playwright (settings-management, model-management, comprehensive-qa, regression: agents, project-registry-dialog, project-directory-picker).
+5. Three focused commits (backend / frontend IA / consistency), push, PR with `Closes #<issue>`, verify remote diff has no unrelated artifacts.
+6. Report + preserve evidence (main worktree status unchanged).
 
-- Stage 8: backend `tests/` typing. 581 warnings: unsafe-member-access 296, unsafe-assignment 116, no-explicit-any 111, unsafe-argument 26, unsafe-call 23, unsafe-return 9. Promote the six rules to `error` in `eslint.config.mjs` only after tests are clean.
-- Then the DoD gate run: both lints, both typechecks, backend tests, frontend build, full Playwright.
+## Status
 
-### Stage 8 - backend `tests/` typing - IMPLEMENTED, PR pending
-
-- Branch `lint/stage-8-backend-test-typing` from `origin/main` (`3ff8666`).
-- `tests/helpers.ts` exports the narrowing helpers (`JsonObject`, `asJsonObject`, `asJsonArray`, `readJsonObject`, `readJsonArray`, `stringField`, `numberField`, `optionalStringField`, `optionalNumberField`, `nullableNumberField`, `booleanField`, `objectField`, `arrayField`) that replace response casts.
-- Rewritten test files: api (40/40), workflow-sequential-executor (27/27), notifications-routes (10/10), workflow-api-execution, workflow-recovery (13/13), task-deleted-event (5/5), sse-replay-phase10 + event-ordering-regression (15/15), workflow-retry-api (4/4), auto-discovery-additions, sse-replay, v2-catalog-readiness (9/9), workflow-recovery-multiprocess, cli, auditor, discovery-engine, workflow-stage-retry, workflow-db-setup, persistence.
-- `src/events.ts`: `EventEnvelope` is the storage envelope (`schemaVersion: number`), `SyntheticTestEvent` types the `test.*` fixtures, `EventBus.publish/subscribe/getEventsSince` use the envelope instead of casting to `SupportedEventType`.
-- `src/opencode-v2.ts`: `V2SdkClientApi` names the namespaces the adapter calls so the catalog double is typed instead of `as any`.
-- `src/opencode.ts`: `MockOpenCodeAdapter.calls` records `sessionId`, making the session-scoping assertion in the sequential-executor test real.
-- `src/server/api.ts`: SSE subscriber callback typed as `EventEnvelope`.
-- Verified: backend lint 581 -> 0 warnings, 0 errors (110 files, exit 0). Six unsafe/`any` rules promoted to `error`. Typecheck pass. Tests 739/739.
-
-## Workspace Rules
-
-- Never stage/delete unrelated untracked files.
-- Do not use `git add .`/`git add -A`, reset, clean, force push, or weaken tests.
-- Preserve all pre-existing untracked artifacts.
-
-## New task - Events pagination (issue #49)
-
-- Reported symptoms: default page size 10 but more than 10 rows; footer "Page 1 of 1" for a dataset with more than 10 records; numbered/Prev-Next navigation not representing the dataset.
-- Verified on `origin/main` `645f2dd`: the page-mode API returns exactly `pageSize` rows and `totalPages = ceil(total/pageSize)` from the same WHERE clause (25-row probe: page1 10 rows/3 pages, page2 10, page3 5). Existing Playwright asserts 10 rows at the default size. So the SQL/count math is not the bug.
-- Actual gap: no numbered page controls anywhere in the frontend (`frontend/src/pages/Events.tsx` footer only has Prev/Next + indicator), and no regression coverage for the acceptance table.
-- Branch `fix/events-numbered-pagination` from `origin/main` (`645f2dd`).
-- Changes: `pageControls()` helper in `frontend/src/utils/events-query.ts`; numbered page buttons (`data-testid="page-number"`, `aria-current`, `page-gap`) in `Events.tsx`; new `tests/events-pagination.test.ts` (8 cases incl. 7/10/11/20/21/101 record table); new `frontend/e2e/events-pagination.spec.ts` (9 scenarios x 3 projects); `pageControls` unit tests added to `tests/events-query.test.ts`.
-- Gates: backend lint 0/0 (111 files), typecheck 0, tests 750/750; frontend lint 0/0 (78 files), typecheck 0, build 0; Playwright events-pagination 27 passed; full Playwright suite 603 passed / 9 skipped / 0 failed (exit 0).
-- Outcome: PR #50 squash-merged into `main` as `1ce2b87ea72566143988515f681c7ca14b4b4350` (CI run 49505986970 all jobs success). Issue #49 CLOSED, evidence comment posted. Task complete.
-- Observation (out of scope, recorded in issue #49): the Events UI seeds a 7-day window while the API default is 30 days.
-
-## Task - Events pagination contract (issue #51) - COMPLETE
-
-- PR #52 squash-merged into `main` as `3aea5d7`; `origin/main` at `3aea5d7`. Issue #51 closed.
-- Working branch `fix/events-pagination-contract` (`c365e15`) is content-identical to `origin/main` (verified: empty `git diff`). Local `main` ref is stale (`2d5c01a`); left untouched.
-
-- User-confirmed symptom: `/events` renders more than 10 rows and the 10/50/100 selector has no effect.
-- Reproduced in Chromium against the app (frontend proxied to port 3000): a backend instance started before PR #44 (PID 10880, Dec 12) answers `/api/analytics/events?page=1&pageSize=10` with `{total:403, limit:50, nextCursor:354}` and 50 rows, no page metadata. Rendered: 50 rows, "Page 1 of 1", "Showing NaN-NaN of 180", URL `page=undefined`. Against a current backend the same page is correct (10/50/100 rows, 14/3/2 pages).
-- Root cause: the frontend casts the JSON body to `EventSearchResult` and renders `result.events` with no envelope validation. Server-side LIMIT/OFFSET and the count query are correct.
-- Fix: `validateEventSearchResult()` in `frontend/src/utils/events-query.ts` (pure, unit-tested), applied in `frontend/src/api/client.ts` `analytics.events`; `Events.tsx` footer hides page controls when there is no valid result.
-- New fixture: `scripts/seed-events-pagination-e2e.ts` (132 events inside the default 7-day window, deterministic sequences) + `frontend/e2e/events-pagination-fixture-server.ts` on port 3113, wired into `frontend/e2e/global-setup.ts`.
-- Tests: 8 envelope unit tests in `tests/events-query.test.ts`; 2 new backend contract tests (132-record table, cursor/page mixing rejected, full page walk) in `tests/events-pagination.test.ts`; 13 Playwright scenarios x 3 projects in `frontend/e2e/events-pagination.spec.ts` (10/50/100 rows, page 2 distinctness, last-page remainder, page walk, sorting, filtering, clamping, legacy-response rejection, non-envelope rejection).
-- Gates: backend lint 0/0 (112 files), typecheck 0, tests 758/758; frontend lint 0/0 (79 files), typecheck 0, build 0; Playwright events-pagination 39 passed.
-
-## New task - Events pagination contract mismatch report (runtime, no issue/PR)
-
-- Reported error is the merged frontend validator message from #52 — validator works as designed.
-- CONFIRMED root cause: orphaned stale backend PID 10880 (`node src/server/api.ts`, cwd this repo, started Sat Dec 12 17:41, PPID 1/launchd — detached terminal survivor) holds 127.0.0.1:3000 and answers `/api/analytics/events?page=1&pageSize=10` with legacy `{total:403, limit:50, nextCursor:354}` + 50 rows (verified via curl on :3000 and proxied :5173). No `page`/`pageSize`/`totalPages`.
-- CONFIRMED: Vite PID 38877 (cwd frontend, started Dec 15 20:38 via `npm run dev`), proxy target default `http://127.0.0.1:3000`; `DIAKOSYS_API_URL` not set anywhere; no LaunchAgent/pm2 auto-respawn (`launchctl list` + `~/Library/LaunchAgents` clean).
-- CONFIRMED: current `src/server/api.ts` implements page-mode (page/pageSize/total/totalPages, cursor+page mixing rejected) and an explicit EADDRINUSE message ("another API instance is answering the frontend on it"). No repo defect; no source change needed.
-- Next: SIGTERM PID 10880, start current backend with `npm run server`, verify via curl + real browser (rows 10/50/100, page 2, console clean), run gates.
-- DONE runtime: SIGTERM 10880 exited cleanly (~4s). Current backend `npm run server` PID 40167 listening on 127.0.0.1:3000 (background shell sh_27b8d6f9f001hx53vlxzfQSWaX). Vite PID 38877 left running.
-- DONE API: proxied envelope now `{page:1,pageSize:10,total:403,totalPages:41}` 10 rows; page 2 distinct (seq 393-384). 7-day UI window total 152.
-- DONE live Chromium (playwright script /var/folders/.../opencode/events-live-check.mjs) vs localhost:5173: default size 10; rows 10/50/100; "Page 1 of 16 / 1 of 4 / 1 of 2"; numbered page 2 → "Page 2 of 16" rows 10 "Showing 11–20 of 152", overlapsPage1=0, aria-current=page, URL ?page=2; Next → Page 3; error banner count 0; console: only 2 pre-existing React Router future-flag warnings, 0 errors. Backend log pid 40167 shows 29 analytics/events hits incl page=2 → traffic reached new backend.
-- Gates running: backend lint/typecheck/tests (sh_27bac5251001tTmhWX6dXelmR9), frontend lint/typecheck/build (sh_27bac5252001lH3yjr2GB29lPF). Playwright events-pagination pending. No source changes → no issue/PR.
-- GATES PASS (identical tree to `origin/main` `3aea5d7`): backend lint 0/0, typecheck 0, tests 758/758 fail 0; frontend lint 0/0 (pre-existing "React version not specified" config warning only), typecheck 0, build OK 24.5s; Playwright e2e/events-pagination.spec.ts 39 passed, exit 0 (reused live dev server on 5173). Full Playwright suite not re-run (unchanged tree; previous identical-content run was green).
-- OUTCOME: task complete. Runtime correction only (stale PID 10880 removed, current backend running). Only file touched: WORK_CHECKPOINT.md. All pre-existing untracked artifacts preserved.
-
-## New task - Model Management (providers, registry, health, assignments, execution integration)
-
-### Graphify-first findings (all exit 0)
-- Model/config path: `src/server-model.ts` (discoverServerModel/fetchServerModelIds → /v1/models; ensureServerModelSelected; resolveEffectiveModel) called by `resolveConfig()` `src/config.ts:359` (env DIAKOSYS_ORCHESTRATOR_MODEL/ENDPOINT/AGENT + user config; auto-discovery when unset).
-- Runtime: `LiveOpenCodeAdapter` (src/opencode.ts) spawns `opencode serve` (src/opencode-server.ts defaultSpawnOpenCode) passing config via **OPENCODE_CONFIG_CONTENT env** (+configOverrides shallow-merge L427-432) — per-spawn config, global file never written. v1 passes model PER PROMPT (opencode-v1.ts L272); v2 binds model at session.create (opencode-v2.ts L256/322). `configWithEndpoint` only patches provider blocks already in global config.
-- Execution chain: POST /api/workflows/:id/execute → WorkflowExecutionLauncher (one adapter per execution via `adapterFactory()`) → executeWorkflowSequentially → executeWorkflowStage → runner.ts prompt({agent}) L183. Stages carry agentAssignments[0].
-- Catalog: src/agent-catalog.ts (filterVisibleAgents hidden; validateAssignments; assertAgentUsable). /api/agents route L895 via createCatalogAdapter.
-- Migrations: src/db.ts MIGRATIONS v1..v12; pattern = versioned apply() with idempotent CREATE/ALTER; executions tables via createExecutionTables (workflow.ts) with idempotent ALTER helper L616.
-- Health precedent: WorkflowRecoveryService (start/stop, unref timer, in-flight guard). Scheduler interval config precedent DEFAULT_RECOVERY_CHECK_INTERVAL_MS.
-- Secrets: redactSensitiveText (workflow-activity.ts L79) reusable. No existing credential vault; DB is the store.
-- Tests: node --test tests/*.test.ts (758); fake spawn via tests/fake-opencode-spawn.ts + sdk-stub loader hooks; e2e fixture servers via createApiServer + adapterFactory overrides (analytics-e2e-server.ts pattern; global-setup.ts wires ports 3100-3113). Playwright 3 projects, baseURL 5173.
-- `opencode` CLI v2.4.2 installed at /usr/local/bin/opencode.
-
-### Design decisions
-- New: src/model-registry.ts (providers/models/assignments/history store), src/provider-probes.ts (SSRF guard + connectivity/availability/inference checks, bounded fetch), src/model-health-monitor.ts (scheduler: connectivity 60s default, inference 300s, backoff, no overlap, DI clock/timers), src/server/model-routes.ts (registerModelRoutes plugin), src/server/model-routed-adapter.ts (adapter pool keyed model+endpoint, routes by stage agent, configOverrides provider block — never logs keys).
-- Migration v13: model_providers + models (UNIQUE(provider_id, provider_model_id), FKs, indexes); v14: agent_model_assignments + model_health_history (bounded); v15: execution_stages ADD model_snapshot TEXT (idempotent ALTER).
-- Health states: healthy|degraded|offline|unknown|checking|disabled; /models 200 ≠ inference; probes max_tokens small, non-stream (TTFT only if measurable — not fabricated).
-- Execution: assignment resolves (model, endpoint); provider block synthesized into child config via configOverrides (works without global config entry, no file mutation). Disabled assigned model → explicit stage failure, no silent fallback. Snapshots preserve identity.
-- Delete provider: 409 if referenced by active assignment; models cascade; executions keep snapshot.
-- e2e: model-management.spec.ts + fixture server on port 3114 (fake OpenAI-compatible provider + real backend with adapterFactory that calls the fake provider over real HTTP recording the model id). One backend integration test attempts real `opencode serve` + fake provider (skip if binary missing).
-
-### Status
-- Baseline git: branch fix/events-pagination-contract; `M AGENTS.md` (user graphify edits), `M WORK_CHECKPOINT.md` (my earlier updates), 32 untracked entries + new .opencode/ — all preserved, never staged.
-- gh CLI authenticated (GokhanDurmaz). Working backend :3000 PID 40167 (from prior task) still running.
-- NEXT: create Issue → branch feat/model-management from origin/main → implement backend → tests → frontend → e2e → gates → graphify update → PR → CI → merge.
-
-### Backend - COMPLETE (branch `feat/model-management`, from origin/main 3aea5d7; Issue #53)
-- src/db.ts: migrations v13 (model_providers+models), v14 (agent_model_assignments+model_health_history), v15 (execution_stages ADD model_snapshot, idempotent). Head version now 15; persistence.test.ts updated to 15.
-- src/model-registry.ts: ModelRegistry store (providers/models/assignments/health history, HEALTH_HISTORY_RETENTION=100, resolveAgentModel internal credential view, ProviderInUseError, sanitizeModelMetadata).
-- src/provider-probes.ts: SSRF guard (blocks metadata/link-local/::/empty authority incl. `::ffff:a9fe:a9fe` hex form; allows loopback+LAN/Tailscale), bounded fetch (timeout, redirect:"error", 2 MiB cap), checkConnectivity/fetchModelsPayload/probeInference(max_tokens:1, ttft null unless streamed), ProbeError categories, redactSensitiveText in messages.
-- src/model-health-monitor.ts: scheduler (connectivity default 60s / inference 300s, tick=max(1s,min)), in-flight guard, backoff x2 capped 16 reset on success, manual bypasses backoff, availability via live /models list (markUndiscoveredModels), auth→degraded else offline, unref timers, stop idempotent.
-- src/server/model-routed-adapter.ts: ModelRoutedAdapter pool keyed (model,endpoint); default adapter for unassigned; buildProviderConfigOverrides writes BOTH config schemas — CURRENT `providers.<id>.package="@opencode/ai/providers/openai-compatible"` + settings.baseURL/apiKey (opencode 2.4.2 needs `package`, NOT npm!) and legacy `provider.<id>.npm="@ai-sdk/openai-compatible"`; AssignedModelUnavailableError (no fallback); describeModel(agent) snapshot; close() all sub-adapters.
-- src/server/model-routes.ts: /api/model-providers CRUD+check+discover+history, /api/models list/patch/check/history, /api/agents/assignments + PUT/DELETE /api/agents/:agentId/assignment; 400/404/409/502 mapping; never serializes api_key (hasApiKey bool).
-- src/server/api.ts: ApiServerOptions.modelHealth{disabled,intervals,transport}; env DIAKOSYS_MODEL_HEALTH_INTERVAL_MS / DIAKOSYS_MODEL_PROBE_INTERVAL_MS; routes registered after CORS (PUT added to methods); monitor stopped onClose; default adapterFactory → ModelRoutedAdapter (both factory sites).
-- src/opencode.ts: OpenCodeAdapter.describeModel? added; Live+Mock implement it. src/workflow.ts: ModelSnapshot type, parseModelSnapshotColumn, getExecutionStages maps model_snapshot, createExecutionTables ensures column. src/workflow-execution.ts: stage running-mark writes model_snapshot via adapter.describeModel (try/catch; provenance never blocks).
-- NEW tests (56): model-registry (17 incl. migration v15 upgrade simulation), model-probes (15), model-health-monitor (8), model-routes (9 via createApiServer inject + fake transport), model-execution-routing (7 incl. e2e-in-process snapshot + disabled-fails-stage), model-live-routing (1 — REAL opencode serve v2.4.2 binary + local fake OpenAI provider SSE: PASS, provider recorded model "fake-model"; skip guard if binary missing).
-- Key learnings: opencode ai-sdk client ALWAYS streams → fake provider must answer SSE chunks with finish_reason + [DONE] when body.stream===true. assert.ok(isRecord(x)) narrows for eslint. `http:///v1` parses to host "v1" — reject empty authority from raw string.
-- Gates so far: backend lint 0/0, typecheck 0, `npm test` 813/813 (758 baseline + 55; live test adds 1 → rerun suite next).
-
-### Frontend - COMPLETE
-
-- frontend/src/api/types.ts: HealthStatus/HealthCheckKind/ModelProvider/RegisteredModel/ModelAssignment/HealthHistoryEntry/ModelCheckOutcome + WorkflowExecutionStage.modelSnapshot.
-- frontend/src/api/client.ts: `api.models` namespace (providers CRUD/check/discover/history; models list/setEnabled/check/history; assignments list/set/clear).
-- frontend/src/components/model-management.tsx: ModelManagementSection (assignments table per assignable agent + provider registry cards with health badges, add/edit/delete/test/discover/check/enable/disable, provider dialog with write-only key field, notices, data-testids for E2E).
-- frontend/src/pages/Agents.tsx renders ModelManagementSection (independent of catalog error state); frontend/src/pages/Executions.tsx stage rows show `Model: provider/model` from modelSnapshot.
-- Frontend gates: lint 0 errors, typecheck 0, build OK.
-
-### E2E - COMPLETE (all projects pass)
-
-- scripts/model-management-e2e-server.ts: real createApiServer on 3115 + ModelRoutedAdapter over a fake OpenAI provider (3116, behavior switchable via /__behavior, requests recorded via /__requests), 401 endpoint 3117, dead port 3118, StubCatalogAdapter catalog, seeded providers e2e-ok/e2e-auth/e2e-dead + workflow wf_model_mgmt. DB pinned via DIAKOSYS_ORCHESTRATOR_DB.
-- frontend/e2e/model-management-fixture-server.ts (port 3115) wired into frontend/e2e/global-setup.ts.
-- frontend/e2e/model-management.spec.ts: 14 tests — render, connectivity/degraded/offline, recovery, discovery, inference check + latency, add provider (write-only key), edit/remove key, SSRF refusal in UI form, model disable/enable + assignment persistence across reload, real execution reaching fake provider with exact model id + UI snapshot, disabled-assignment explicit failure (no fallback, zero provider requests), delete-refused/clear/delete, reassignment, credential redaction in all serialized views. Stateful tests desktop-only (desktopOnly(testInfo) guard); render test runs on all 3 projects.
-- Results: chromium desktop 14/14 passed (exit 0); all projects 16 passed / 26 skipped (exit 0).
-
-### Docs - COMPLETE
-
-- docs/guides/model-management.md (providers, IP endpoints, credentials, discovery, health states, monitoring intervals/env vars, assignments, offline/disabled behaviour, migrations, troubleshooting, E2E).
-- README.md: env table rows DIAKOSYS_MODEL_HEALTH_INTERVAL_MS / DIAKOSYS_MODEL_PROBE_INTERVAL_MS + pointer to the guide.
-
-### Regression fix (CONFIRMED)
-
-- Full Playwright run 1: 618 passed, 4 failed — all 4 were `data-agent-id` strict-mode collisions between my assignment rows (model-management.tsx) and existing agent cards in agents.spec.ts. Fixed by renaming to `data-assignment-agent-id` (my spec never used the old attribute; verified no other attribute collisions).
-- agents.spec.ts rerun desktop: 11/11 passed (exit 0). Frontend lint 0, typecheck 0 after rename.
-- Backend live-adapter tests rerun in isolation: 20/20 passed (exit 0) — the 2 failures in the first backend run were load interference from concurrent Playwright, CONFIRMED not a regression.
-- Full Playwright suite rerun after the fix: **631 passed, 0 failed, 35 skipped, exit 0** (7.2m, log /tmp/full-playwright2.log).
-
-### Gates status
-
-- Backend lint 0/0, typecheck 0 (after fixing require-await x3 + unnecessary assertion).
-- Frontend lint 0 errors, typecheck 0, build OK.
-- Model-management E2E: desktop 14/14 (exit 0); all 3 projects 16 passed / 26 skipped (exit 0).
-- Full Playwright suite: 631 passed / 0 failed / 35 skipped, exit 0 (rerun after rename fix).
-- Backend full suite clean rerun: **814/814 pass, exit 0** (log /tmp/be-tests-final.log) — earlier 2 live-adapter failures CONFIRMED load flakes.
-- PR body drafted (inline via gh pr create; /tmp write was denied by sandbox policy).
-- graphify update: exit 0 (2667 nodes, 6909 edges). Verified: `graphify query` (assignment→runtime chain, exit 0), `graphify callers buildProviderConfigOverrides` (exit 0, rg cross-check), `graphify outline src/server/model-routed-adapter.ts` (exit 0), `graphify chain setAssignment ModelRoutedAdapter` → no direct call path (expected: DB/HTTP boundary).
-- Diff reviewed: 14 tracked files (+617/−31), new files listed; AGENTS.md NOT staged (user edits), graphify-out/ untracked in this repo — leave untracked.
-- THEN: backend clean full-suite rerun, commit explicit file list, push, PR (Closes #53), CI, merge, 20-section report.
-
+- Audit + classification complete. **Issue #81 created**: https://github.com/GokhanDurmaz/diakosys/issues/81. Branch `feat/settings-configuration-center` created from `origin/main` (281d4ab). All 20 Settings files copied + byte-verified. node_modules symlinked (root + frontend; untracked — `node_modules/` dir pattern does not match symlinks, never stage them).
+- IMPLEMENTATION COMPLETE (nothing committed yet):
+  - `frontend/src/components/settings/settings-ui.tsx` (new): SettingsSectionHeader, SettingsScopeNotes, SettingsLoading, SettingsErrorBanner (Retry), SettingsNotice, SettingsReadOnlyBadge, SettingsEmptyState, SettingsField (hint/error/`${testid}-error`/mono/trailing/readOnly), SettingsConfirmStrip.
+  - All 5 sections refactored onto the primitives; section h2 headers derived from SETTINGS_SECTIONS registry; Providers card-in-card removed; Execution card title removed (testid stays on Card); Security boundaries card gets Read-only badge; model-management: typed ActionNotice (success=emerald notice / error=destructive banner, one `model-notice` surface), dead RegistryError removed, assignments loading → SettingsLoading, assignments-empty boxed, provider dialog fields → SettingsField, **provider delete converted from window.confirm to inline SettingsConfirmStrip** (new testids provider-delete-confirm/-cancel-btn/-confirm-btn; strip closes on both outcomes via finally).
+  - Mixed files: App.tsx nested `/settings` routes + index/legacy/unknown redirects; Agents.tsx registry removed → "Open in Settings" link card; ThemeProvider default-dark; index.css Slate Pulse block; comprehensive-qa line 327 + contrast test; breadcrumbs.spec 2 spots; model-management.spec delete test rewritten for inline strip (added cancel check).
+  - Deliberate native confirms kept (documented): Execution import replacement, Settings nav unsaved guard.
+- VERIFICATION IN PROGRESS (all from this worktree, isolated port 5199 via `frontend/playwright.isolated.config.ts` — TEMPORARY, delete before commit; preview server detached nohup PID 53268):
+  - Backend: `npm run typecheck` exit 0; `npm run lint` exit 0; focused `node --test` (config, model-registry, project-directory-picker, project-default, secret-cipher, settings-routes, agents-api) **67/67 pass, exit 0**.
+  - Backend FULL suite: COMPLETED (detached nohup PID 53325, log `/private/var/folders/vz/tvqjw1yn0g5f_95_1q5rz9xc0000gn/T/opencode/full-test.log`): **980 tests, 979 pass, 0 fail, 1 cancelled**, duration 1009635ms. The cancelled test = `tests/model-live-routing.test.ts` "assigned model drives a real opencode serve run against a fake OpenAI-compatible provider" (180007ms timeout under CPU contention — same known flake mission 5 recorded). Suite stalled ~11min after that timeout because the timed-out test leaked its `opencode serve` child (PID 53432, port 4197); killing the leaked child unblocked the runner to completion (test-fixture leak, not user infra). ISOLATED re-run on quiet machine: **1/1 pass, exit 0** (2.16s) — contention flake CONFIRMED, not a regression.
+  - Frontend: `npm run typecheck` exit 0; `npm run lint` exit 0; `npm run test:unit` **4/4 pass** (display.test.ts — committed tree has 4 unit tests, not 11); `npm run build` exit 0 (pre-existing dynamic/static import warning only).
+  - E2E batch 1 (settings-management + model-management, isolated): **70 passed, 26 skipped (desktop-only stateful fixtures), 0 failed**.
+  - E2E batch 2 (comprehensive-qa, breadcrumbs, agents, project-registry-dialog, project-directory-picker): **107 passed, 3 failed** — all three failures are `agents.spec.ts:96` live-catalog first test (desktop/laptop/mobile). NOTE: earlier "rerun A exit 0" was INVALID (`$?` after a pipe returns tail's exit code). Decisive agents-only run on a quiet machine ALSO failed identically (3 failed / 12 did-not-run / 18 passed) → NOT contention.
+  - AGENTS FAILURE CHARACTERIZATION (CONFIRMED, environmental/pre-existing): deterministic 500 from fixture API 3101 — `[API] Failed to load agent catalog: cannot honor endpoint override (no parsable provider block in the global opencode config)`, thrown at `src/opencode.ts:447`. Chain: machine state `~/.config/diakosys/config.json` has `endpoint: http://100.111.93.73:8080/v1` + `provider: strata`; global `~/.config/opencode/opencode.json` has `providers: { metal }` only (no `strata` block) → `configWithEndpoint` returns undefined → throw. The committed fixture `scripts/analytics-e2e-server.ts:37` passes `endpoint: config.endpoint` directly to `LiveOpenCodeAdapter`, bypassing the mission's production-path `createCatalogAdapter` (which omits the endpoint + wraps config failures in CatalogUnavailableError → 503). `git diff origin/main -- src/opencode.ts scripts/analytics-e2e-server.ts frontend/e2e/agents.spec.ts frontend/e2e/executions-fixture-server.ts` is EMPTY and `src/config.ts` diff touches no endpoint-resolution logic → identical failure on origin/main with this machine state. Spec has explicit skip guard (agents.spec.ts:24-29,97: skipped when OpenCode runtime absent, as on CI runners). Do NOT weaken the test; record as environmental limitation + PR note.
+  - Diff review: App.tsx/routes.ts/ThemeProvider/Agents.tsx/client.ts/types.ts/api.ts/backend/specs all match intent; no unrelated artifacts in the changeset.
+  - RefreshButton (new `ui/refresh-button.tsx`) is used by model-management.tsx registry refresh → belongs to the settings feature group with the index.css Slate Pulse block.
+  - WORK_CHECKPOINT.md is tracked at HEAD with stale mission content; repo convention commits it → include the updated checkpoint in delivery.
+- DELIVERY: PENDING. Commit grouping: (1) backend `src/`+`tests/` settings/config/registry/defaults; (2) frontend settings center (App routes, SettingsLayout+sections, settings-ui.tsx, model-management refactor, Agents link, ThemeProvider dark default, index.css slate-pulse, refresh-button, api client/types, routes.ts, Settings.tsx deletion); (3) E2E specs (settings-management new, model-management, comprehensive-qa, breadcrumbs) + WORK_CHECKPOINT.md. Then push + `gh pr create` with `Closes #81`; verify remote diff; confirm main worktree untouched; delete playwright.isolated.config.ts + kill preview 53268 before staging.

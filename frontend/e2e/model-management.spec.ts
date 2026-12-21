@@ -59,9 +59,9 @@ async function setProviderMode(page: Page, mode: 'ok' | 'down'): Promise<void> {
   expect(response.ok()).toBe(true);
 }
 
-async function openAgentsPage(page: Page): Promise<void> {
+async function openProvidersPage(page: Page): Promise<void> {
   await routeToFixture(page);
-  await page.goto('/agents');
+  await page.goto('/settings/providers');
   await expect(page.getByTestId('model-registry-card')).toBeVisible();
 }
 
@@ -101,7 +101,7 @@ function desktopOnly(testInfo: TestInfo): void {
 test.describe('model management', () => {
   test('renders the assignments card and the provider registry', async ({ page }) => {
     await routeToFixture(page);
-    await page.goto('/agents');
+    await page.goto('/settings/providers');
     await expect(page.getByTestId('model-assignments-card')).toBeVisible();
     await expect(page.getByTestId('model-registry-card')).toBeVisible();
     // Seeded providers are listed with honest key state.
@@ -111,7 +111,7 @@ test.describe('model management', () => {
   test.describe.serial('registry, health, assignment and execution flow', () => {
     test('connectivity, auth-degraded and offline checks produce distinct deterministic states', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
 
       await page.getByTestId(`provider-check-${await providerId(page, 'e2e-ok')}`).click();
       await expect(page.getByTestId(`provider-status-${await providerId(page, 'e2e-ok')}`)).toHaveText('healthy', { timeout: 15_000 });
@@ -131,7 +131,7 @@ test.describe('model management', () => {
 
     test('recovery: a failing endpoint recovers to healthy once reachable again', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const okId = await providerId(page, 'e2e-ok');
 
       await setProviderMode(page, 'down');
@@ -145,7 +145,7 @@ test.describe('model management', () => {
 
     test('discovery populates the model registry with stable rows', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const okId = await providerId(page, 'e2e-ok');
 
       await page.getByTestId(`provider-discover-${okId}`).click();
@@ -156,7 +156,7 @@ test.describe('model management', () => {
 
     test('inference check proves generation and records measured latency', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       await page.reload();
       await expect(page.getByTestId('model-registry-card')).toBeVisible();
 
@@ -169,7 +169,7 @@ test.describe('model management', () => {
 
     test('add provider via the UI stores credentials write-only', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       await page.getByTestId('add-provider-btn').click();
       await page.getByTestId('provider-name-input').fill('e2e-ui');
       await page.getByTestId('provider-displayname-input').fill('Added from UI');
@@ -190,7 +190,7 @@ test.describe('model management', () => {
 
     test('edit provider: rename, replace then remove the stored key', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const id = await providerId(page, 'e2e-ui');
 
       await page.getByTestId(`provider-edit-${id}`).click();
@@ -206,7 +206,7 @@ test.describe('model management', () => {
 
     test('SSRF guard refuses cloud-metadata endpoints in the UI form', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       await page.getByTestId('add-provider-btn').click();
       await page.getByTestId('provider-name-input').fill('evil');
       await page.getByTestId('provider-baseurl-input').fill('http://169.254.169.254/latest/meta-data');
@@ -218,7 +218,7 @@ test.describe('model management', () => {
 
     test('disable and re-enable a model, then an agent model assignment persists across reload', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const okId = await providerId(page, 'e2e-ok');
       const row = modelRow(page, await modelIdForWireId(page, 'e2e-model'));
 
@@ -240,7 +240,7 @@ test.describe('model management', () => {
 
     test('real execution reaches the fake provider with the exact assigned model id', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       await resetProviderRequests(page);
 
       const execute = await page.request.post(`${FIXTURE_API}/api/workflows/wf_model_mgmt/execute`);
@@ -261,7 +261,7 @@ test.describe('model management', () => {
 
     test('disabled assignment fails the execution explicitly — no silent fallback', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const row = modelRow(page, await modelIdForWireId(page, 'e2e-model'));
       await row.getByTestId(/^model-toggle/).click();
       await expect(row.getByTestId(/^model-status/)).toHaveText('disabled', { timeout: 15_000 });
@@ -282,7 +282,7 @@ test.describe('model management', () => {
       await expect(item.getByTestId('execution-detail')).toContainText('no automatic fallback');
 
       // Re-enable for later scenarios.
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const reenabledRow = modelRow(page, await modelIdForWireId(page, 'e2e-model'));
       await reenabledRow.getByTestId(/^model-toggle/).click();
       await expect(reenabledRow.getByTestId(/^model-status/)).not.toHaveText('disabled', { timeout: 15_000 });
@@ -290,27 +290,38 @@ test.describe('model management', () => {
 
     test('deleting a referenced provider is refused; clearing the assignment allows deletion', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const okId = await providerId(page, 'e2e-ok');
 
-      page.once('dialog', (dialog) => dialog.accept());
+      // Deletion confirms inline (no native dialog); a provider referenced by
+      // assignments is refused with the server's own message.
       await page.getByTestId(`provider-delete-${okId}`).click();
+      await expect(page.getByTestId('provider-delete-confirm')).toBeVisible();
+      await page.getByTestId('provider-delete-confirm-btn').click();
       await expect(page.getByTestId('model-notice')).toContainText('referenced by active agent assignments', { timeout: 15_000 });
       await expect(page.locator(`[data-provider-id="${okId}"]`)).toBeVisible();
+      await expect(page.getByTestId('provider-delete-confirm')).toHaveCount(0);
 
       await page.getByTestId('clear-btn-build').click();
       await expect(page.getByTestId('assignment-model-build')).toHaveText('Default (global config)', { timeout: 15_000 });
 
-      // Deleting the UI-created provider (no assignments) succeeds.
+      // Cancelling the inline confirmation deletes nothing.
       const uiId = await providerId(page, 'e2e-ui');
-      page.once('dialog', (dialog) => dialog.accept());
       await page.getByTestId(`provider-delete-${uiId}`).click();
+      await expect(page.getByTestId('provider-delete-confirm')).toBeVisible();
+      await page.getByTestId('provider-delete-cancel-btn').click();
+      await expect(page.getByTestId('provider-delete-confirm')).toHaveCount(0);
+      await expect(page.locator(`[data-provider-id="${uiId}"]`)).toBeVisible();
+
+      // Deleting the UI-created provider (no assignments) succeeds.
+      await page.getByTestId(`provider-delete-${uiId}`).click();
+      await page.getByTestId('provider-delete-confirm-btn').click();
       await expect(page.locator(`[data-provider-id="${uiId}"]`)).toHaveCount(0, { timeout: 15_000 });
     });
 
     test('assignment back to a registered model works after clearing', async ({ page }, testInfo) => {
       desktopOnly(testInfo);
-      await openAgentsPage(page);
+      await openProvidersPage(page);
       const okId = await providerId(page, 'e2e-ok');
       await page.getByTestId('assignment-provider-build').selectOption(okId);
       await page.getByTestId('assignment-model-select-build').selectOption(await modelIdForWireId(page, 'e2e-model-2'));

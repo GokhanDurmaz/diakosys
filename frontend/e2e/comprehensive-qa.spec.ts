@@ -324,7 +324,8 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
     await settingsLink.focus();
     await expect(settingsLink).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/settings$/);
+    // The Settings index redirects to its first section, Projects.
+    await expect(page).toHaveURL(/\/settings\/projects$/);
     await expect(drawer).toHaveCount(0);
   });
 
@@ -504,9 +505,16 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
       await assertHealthContrast(theme, 'Disconnected');
     };
 
+    // The app defaults to Dark Slate, so each contrast phase sets the stored
+    // preference explicitly instead of following the emulated OS color scheme.
+    const setStoredTheme = async (theme: 'light' | 'dark') => {
+      await page.evaluate((value) => localStorage.setItem('diakosys-theme', value), theme);
+      await page.reload();
+    };
+
     // Light theme, degraded health: destructive badge.
-    await page.emulateMedia({ colorScheme: 'light' });
     await page.goto('/overview');
+    await setStoredTheme('light');
     await disableTransitions();
     await assertTheme('light');
 
@@ -519,8 +527,7 @@ test.describe('Diakosys Frontend - Comprehensive QA', () => {
 
     // Dark theme, degraded health: destructive badge.
     healthResponse = degradedResponse;
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await page.reload();
+    await setStoredTheme('dark');
     await disableTransitions();
     await assertTheme('dark');
 
