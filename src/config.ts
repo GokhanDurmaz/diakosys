@@ -53,10 +53,26 @@ export interface UserConfig {
   modelName?: string;
   /** Primary agent saved by the first-run setup (e.g. "build"). */
   agent?: string;
+  /** Orchestrator startup timeout override (ms). */
+  startupTimeoutMs?: number;
+  /** Task execution/verification lease TTL override (ms). */
+  taskLeaseTtlMs?: number;
+  /** Retry policy override; each field optional, validated on read. */
+  retry?: { maxAttempts?: number; baseMs?: number; maxMs?: number };
+  /** Run interrupted-lease recovery + retry passes at cycle start. */
+  recoverOnStart?: boolean;
+  /** Interval between automatic abandoned-workflow recovery passes (ms). */
+  recoveryCheckIntervalMs?: number;
+  /** Max validated proposals kept per discovery area. */
+  discoveryMaxProposals?: number;
+  /** Max areas analyzed per discovery run. */
+  discoveryMaxAreas?: number;
   /**
    * Anything else is accepted and ignored. The keys the orchestrator reads
-   * are `endpoint`, `provider`, `modelId` and `agent`; extra keys are
-   * tolerated so a hand-written file is not rejected wholesale.
+   * are `endpoint`, `provider`, `modelId`, `agent` and the execution-policy
+   * fields above; extra keys are tolerated so a hand-written file is not
+   * rejected wholesale. Credentials never belong here — they live in the
+   * model registry, encrypted.
    */
   [key: string]: unknown;
 }
@@ -227,6 +243,77 @@ function writeUserConfigAtomic(configFile: string, config: UserConfig): void {
 }
 
 /**
+ * Persist the user config atomically. Exported for the settings API, which
+ * validates incoming values and then writes the merged config.
+ */
+export function writeUserConfig(config: UserConfig): void {
+  writeUserConfigAtomic(userConfigPath(), config);
+}
+
+/**
+ * A saved positive-integer config value. Invalid values throw with an
+ * actionable message: a hand-edited file must not silently fall back to a
+ * default, the same philosophy as the endpoint validation above.
+ */
+function savedPositiveInt(config: UserConfig | undefined, key: string): number | undefined {
+  const value = config?.[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`${key} in user config must be a positive integer, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/** A saved boolean config value; invalid values throw. */
+function savedBool(config: UserConfig | undefined, key: string): boolean | undefined {
+  const value = config?.[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") {
+    throw new Error(`${key} in user config must be a boolean, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The saved retry policy, validated as a whole. Absent fields stay undefined
+ * so one bad field does not discard the others; an unusable value throws.
+ */
+function savedRetryPolicy(
+  config: UserConfig | undefined,
+): { maxAttempts?: number; baseMs?: number; maxMs?: number } | undefined {
+  const value = config?.retry;
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    throw new Error(`retry in user config must be an object, got ${JSON.stringify(value)}`);
+  }
+  const policy: { maxAttempts?: number; baseMs?: number; maxMs?: number } = {};
+  for (const key of ["maxAttempts", "baseMs", "maxMs"] as const) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+      throw new Error(`retry.${key} in user config must be a positive integer, got ${JSON.stringify(raw)}`);
+    }
+    policy[key] = raw;
+  }
+  if (policy.baseMs !== undefined && policy.maxMs !== undefined && policy.maxMs < policy.baseMs) {
+    throw new Error(`retry.maxMs (${policy.maxMs}) in user config must be >= retry.baseMs (${policy.baseMs})`);
+  }
+  return policy;
+}
+
+/** Resolution order for one setting: env override, saved config, default. */
+function resolvedInt(envName: string, savedValue: number | undefined, fallback: number): number {
+  if (env(envName) !== undefined) return num(envName, fallback);
+  return savedValue ?? fallback;
+}
+
+/** Resolution order for one setting: env override, saved config, default. */
+function resolvedBool(envName: string, savedValue: boolean | undefined, fallback: boolean): boolean {
+  if (env(envName) !== undefined) return bool(envName, fallback);
+  return savedValue ?? fallback;
+}
+
+/**
  * Resolve the model endpoint in precedence order:
  *   1. DIAKOSYS_ENDPOINT
  *   2. ~/.config/diakosys/config.json "endpoint"
@@ -267,6 +354,7 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
   // built-in defaults: explicit env vars still win, but a saved
   // provider/modelId/agent replaces the defaults when no env override exists.
   const user = readUserConfig();
+  const savedRetry = savedRetryPolicy(user);
 
   // Fallback to global OpenCode config if no explicit model is configured
   let providerOnly: string | undefined;
@@ -329,15 +417,31 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
     model,
     endpoint,
     port: num("DIAKOSYS_ORCHESTRATOR_PORT", DEFAULT_PORT),
-    startupTimeoutMs: num("DIAKOSYS_ORCHESTRATOR_STARTUP_TIMEOUT_MS", DEFAULT_STARTUP_TIMEOUT_MS),
+    startupTimeoutMs: resolvedInt(
+      "DIAKOSYS_ORCHESTRATOR_STARTUP_TIMEOUT_MS",
+      savedPositiveInt(user, "startupTimeoutMs"),
+      DEFAULT_STARTUP_TIMEOUT_MS,
+    ),
     agent: env("DIAKOSYS_ORCHESTRATOR_AGENT") ?? savedString(user?.agent),
-    discoveryMaxProposals: num("DIAKOSYS_ORCHESTRATOR_DISCOVERY_MAX_PROPOSALS", DEFAULT_DISCOVERY_MAX_PROPOSALS),
-    discoveryMaxAreas: num("DIAKOSYS_ORCHESTRATOR_DISCOVERY_MAX_AREAS", DEFAULT_DISCOVERY_MAX_AREAS),
+    discoveryMaxProposals: resolvedInt(
+      "DIAKOSYS_ORCHESTRATOR_DISCOVERY_MAX_PROPOSALS",
+      savedPositiveInt(user, "discoveryMaxProposals"),
+      DEFAULT_DISCOVERY_MAX_PROPOSALS,
+    ),
+    discoveryMaxAreas: resolvedInt(
+      "DIAKOSYS_ORCHESTRATOR_DISCOVERY_MAX_AREAS",
+      savedPositiveInt(user, "discoveryMaxAreas"),
+      DEFAULT_DISCOVERY_MAX_AREAS,
+    ),
   };
   // The lease used to be sized from the two prompt deadlines; with no
   // per-prompt deadline left, it is a standalone constant (overridable via
-  // DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS).
-  const taskLeaseTtlMs = num("DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS", DEFAULT_TASK_LEASE_TTL_MS);
+  // DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS or the saved config).
+  const taskLeaseTtlMs = resolvedInt(
+    "DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS",
+    savedPositiveInt(user, "taskLeaseTtlMs"),
+    DEFAULT_TASK_LEASE_TTL_MS,
+  );
 
   // If no explicit model was configured (env var or saved config), auto-discover
   // from the server and update the user config. This happens after all explicit
@@ -421,13 +525,18 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
     lockTtlMs: num("DIAKOSYS_ORCHESTRATOR_LOCK_TTL_MS", Math.max(120_000, 2 * taskLeaseTtlMs)),
     taskLeaseTtlMs,
     retry: {
-      maxAttempts: num("DIAKOSYS_ORCHESTRATOR_RETRY_MAX_ATTEMPTS", DEFAULT_RETRY_POLICY.maxAttempts),
-      baseMs: num("DIAKOSYS_ORCHESTRATOR_RETRY_BASE_MS", DEFAULT_RETRY_POLICY.baseMs),
-      maxMs: num("DIAKOSYS_ORCHESTRATOR_RETRY_MAX_MS", DEFAULT_RETRY_POLICY.maxMs),
+      maxAttempts: resolvedInt(
+        "DIAKOSYS_ORCHESTRATOR_RETRY_MAX_ATTEMPTS",
+        savedRetry?.maxAttempts,
+        DEFAULT_RETRY_POLICY.maxAttempts,
+      ),
+      baseMs: resolvedInt("DIAKOSYS_ORCHESTRATOR_RETRY_BASE_MS", savedRetry?.baseMs, DEFAULT_RETRY_POLICY.baseMs),
+      maxMs: resolvedInt("DIAKOSYS_ORCHESTRATOR_RETRY_MAX_MS", savedRetry?.maxMs, DEFAULT_RETRY_POLICY.maxMs),
     },
-    recoverOnStart: bool("DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START", true),
-    recoveryCheckIntervalMs: num(
+    recoverOnStart: resolvedBool("DIAKOSYS_ORCHESTRATOR_RECOVER_ON_START", savedBool(user, "recoverOnStart"), true),
+    recoveryCheckIntervalMs: resolvedInt(
       "DIAKOSYS_ORCHESTRATOR_RECOVERY_INTERVAL_MS",
+      savedPositiveInt(user, "recoveryCheckIntervalMs"),
       DEFAULT_RECOVERY_CHECK_INTERVAL_MS,
     ),
   };
@@ -435,12 +544,12 @@ export async function resolveConfig(options: { autoDiscover?: boolean } = {}): P
 
 const DEFAULT_PROJECT_DIR = process.cwd();
 const DEFAULT_PORT = 4096;
-const DEFAULT_STARTUP_TIMEOUT_MS = 20_000;
+export const DEFAULT_STARTUP_TIMEOUT_MS = 20_000;
 export const DEFAULT_TASK_LEASE_TTL_MS = 1_200_000;
 /** Default interval between automatic workflow-recovery passes. */
 export const DEFAULT_RECOVERY_CHECK_INTERVAL_MS = 30_000;
-const DEFAULT_DISCOVERY_MAX_PROPOSALS = 3;
-const DEFAULT_DISCOVERY_MAX_AREAS = 8;
+export const DEFAULT_DISCOVERY_MAX_PROPOSALS = 3;
+export const DEFAULT_DISCOVERY_MAX_AREAS = 8;
 export const ALL_DISCOVERY_AREAS = [
   "architecture",
   "reliability",

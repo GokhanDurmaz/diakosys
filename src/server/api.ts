@@ -31,6 +31,7 @@ import { resolveConfig, DEFAULT_RECOVERY_CHECK_INTERVAL_MS } from "../config.ts"
 import { DiscoveryRunStore } from "../discovery.ts";
 import { LiveOpenCodeAdapter } from "../opencode.ts";
 import type { OpenCodeAdapter } from "../opencode.ts";
+import { CatalogUnavailableError } from "../errors.ts";
 import type { CoordinatorAuthority } from "../locks.ts";
 import type { WorkflowExecution } from "../workflow.ts";
 import {
@@ -99,6 +100,7 @@ import {
 } from "../model-health-monitor.ts";
 import type { ProbeTransport } from "../provider-probes.ts";
 import { registerModelRoutes } from "./model-routes.ts";
+import { registerSettingsRoutes } from "./settings-routes.ts";
 import { ModelRoutedAdapter } from "./model-routed-adapter.ts";
 
 // Helper function for default database path (uses same logic as CLI)
@@ -355,18 +357,37 @@ export async function createApiServer(
   /**
    * Build an adapter for catalog reads. Tests inject a deterministic factory;
    * production resolves the orchestrator config and spawns a live server.
+   *
+   * Two failure modes are handled explicitly:
+   *
+   * - An unresolvable orchestrator configuration (missing file is fine; a
+   *   malformed file or an invalid endpoint throws) is wrapped in a
+   *   CatalogUnavailableError, so the routes answer with the controlled 503
+   *   and an actionable detail instead of an unexpected 500.
+   * - The catalog adapter is built WITHOUT the endpoint override: agent
+   *   enumeration never infers, and the override exists solely to keep
+   *   inference off a stale provider baseURL. Requiring a parsable provider
+   *   block in the global OpenCode config here made the catalog fail with a
+   *   500 whenever the configured provider had no block there, even though
+   *   listing agents does not depend on providers. Stage execution keeps its
+   *   own strict endpoint handling through the execution adapters.
    */
   const createCatalogAdapter = async (): Promise<OpenCodeAdapter> => {
     if (options.catalogAdapterFactory !== undefined) return options.catalogAdapterFactory();
     if (options.adapterFactory !== undefined) return options.adapterFactory();
-    const config = await resolveConfig();
+    const config = await resolveConfig().catch((err: unknown) => {
+      throw new CatalogUnavailableError(
+        `orchestrator configuration could not be resolved: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    });
     return new LiveOpenCodeAdapter({
       projectDirectory: config.projectDirectory,
       model: config.model,
       agent: config.agent,
       port: config.port,
       startupTimeoutMs: config.startupTimeoutMs,
-      endpoint: config.endpoint,
+      // No endpoint override: catalog reads never infer (see above).
     });
   };
 
@@ -440,6 +461,9 @@ export async function createApiServer(
   // Model management HTTP surface. Registered right after the core plugins so
   // its errors flow through the same error handler as the rest of /api.
   registerModelRoutes(server, { registry: modelRegistry, monitor: modelHealthMonitor, transport: options.modelHealth?.transport });
+  // Application configuration HTTP surface (settings hub). File-based like the
+  // rest of the orchestrator config; carries no credentials by design.
+  registerSettingsRoutes(server);
   server.addHook("onClose", () => {
     modelHealthMonitor.stop();
   });
@@ -1377,18 +1401,10 @@ export async function createApiServer(
 
   server.delete("/api/projects/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
     try {
-      // Check if any workflows use this project
-      const usage = db.prepare("SELECT COUNT(*) as count FROM workflows WHERE project_directory = ?").get(request.params.id);
-      if (usage && Number(usage.count) > 0) {
-        return reply.status(409).send({
-          statusCode: 409,
-          error: "Conflict",
-          message: `Cannot delete project "${request.params.id}" - it is referenced by existing workflows`,
-        });
-      }
-
-      const deleted = db.prepare("DELETE FROM projects WHERE id = ?").run(request.params.id);
-      if (deleted.changes === 0) {
+      const project = db.prepare("SELECT id, name, path FROM projects WHERE id = ?").get(request.params.id) as
+        | { id: string; name: string; path: string }
+        | undefined;
+      if (!project) {
         return reply.status(404).send({
           statusCode: 404,
           error: "Not Found",
@@ -1396,9 +1412,63 @@ export async function createApiServer(
         });
       }
 
+      // Workflows store the project directory path they execute in
+      // (projectDirectory), not the registry row id, so the reference check
+      // must match the stored path.
+      const usage = db.prepare("SELECT COUNT(*) as count FROM workflows WHERE project_directory = ?").get(project.path);
+      if (usage && Number(usage.count) > 0) {
+        return reply.status(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message: `Cannot delete project "${project.name}" - it is referenced by existing workflows`,
+        });
+      }
+
+      db.prepare("DELETE FROM projects WHERE id = ?").run(request.params.id);
+
       return reply.status(204).send();
     } catch (err) {
       console.error("[API] Error deleting project:", err instanceof Error ? err.message : String(err));
+      return reply.status(500).send({
+        statusCode: 500,
+        error: "Internal Server Error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.put("/api/projects/:id/default", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const existing = db.prepare("SELECT id FROM projects WHERE id = ?").get(request.params.id);
+      if (!existing) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: "Not Found",
+          message: `Project ${request.params.id} not found`,
+        });
+      }
+
+      const now = Date.now();
+      // Exactly one project is the default: one atomic statement flips the
+      // chosen row on and every other row off so ordering never depends on
+      // which flag was written last.
+      db.prepare(
+        `UPDATE projects
+         SET is_default = CASE WHEN id = ? THEN 1 ELSE 0 END,
+             updated_at = CASE WHEN id = ? THEN ? ELSE updated_at END`,
+      ).run(request.params.id, request.params.id, now);
+
+      const updated = db.prepare("SELECT * FROM projects WHERE id = ?").get(request.params.id) as SqlRow;
+      return reply.send({
+        id: String(updated.id),
+        name: String(updated.name),
+        path: String(updated.path),
+        isDefault: Boolean(updated.is_default),
+        createdAt: Number(updated.created_at),
+        updatedAt: Number(updated.updated_at),
+      });
+    } catch (err) {
+      console.error("[API] Error setting default project:", err instanceof Error ? err.message : String(err));
       return reply.status(500).send({
         statusCode: 500,
         error: "Internal Server Error",

@@ -17,6 +17,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
+import { decryptSecret, encryptSecret } from "./secret-cipher.ts";
 import type { SqlRow, SqlValue } from "./sql-row.ts";
 
 export type HealthStatus = "healthy" | "degraded" | "offline" | "unknown" | "checking" | "disabled";
@@ -185,6 +186,18 @@ function stringOrNull(value: SqlValue | undefined): string | null {
   return value === null || value === undefined ? null : String(value);
 }
 
+/**
+ * Credential values at an internal read boundary: SQL NULL and the legacy
+ * empty string pass through unchanged; anything else is decrypted. Legacy
+ * plaintext rows (no `enc:v1:` prefix) survive untouched until their next
+ * write upgrades them.
+ */
+function decryptCredential(value: SqlValue | undefined): string | null {
+  const plain = stringOrNull(value);
+  if (plain === null || plain === "") return plain;
+  return decryptSecret(plain);
+}
+
 function numberOrNull(value: SqlValue | undefined): number | null {
   if (value === null || value === undefined) return null;
   const n = Number(value);
@@ -317,7 +330,7 @@ export class ModelRegistry {
            (id, name, display_name, base_url, api_key, enabled, status, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, 1, 'unknown', ?, ?)`,
       )
-      .run(id, name, displayName, baseUrl, input.apiKey ?? null, now, now);
+      .run(id, name, displayName, baseUrl, input.apiKey === null || input.apiKey === undefined || input.apiKey === "" ? null : encryptSecret(input.apiKey), now, now);
     return this.getProviderPublic(id)!;
   }
 
@@ -363,7 +376,8 @@ export class ModelRegistry {
     }
     if (patch.apiKey !== undefined) {
       sets.push("api_key = ?");
-      params.push(patch.apiKey);
+      // Encrypt on write; null (or an empty string) removes the stored credential.
+      params.push(patch.apiKey === null || patch.apiKey === "" ? null : encryptSecret(patch.apiKey));
     }
     if (patch.enabled !== undefined) {
       sets.push("enabled = ?");
@@ -410,9 +424,18 @@ export class ModelRegistry {
 
   /** Internal view INCLUDING the credential. Never serialize this. */
   getProviderRow(id: string): SqlRow | undefined {
-    return this.db
+    const row = this.db
       .prepare(`SELECT ${PROVIDER_PUBLIC_COLUMNS} FROM model_providers WHERE id = ?`)
       .get(id) as SqlRow | undefined;
+    if (row === undefined) return undefined;
+    // Decrypt at the internal boundary: every in-process consumer (adapter
+    // factory, health monitor, discovery route) receives the plaintext key,
+    // while public views still expose only the hasApiKey boolean.
+    const apiKey = row.api_key;
+    if (typeof apiKey === "string" && apiKey !== "") {
+      return { ...row, api_key: decryptSecret(apiKey) };
+    }
+    return row;
   }
 
   getProviderPublic(id: string): ModelProvider | undefined {
@@ -724,7 +747,7 @@ export class ModelRegistry {
       providerId: String(row.provider_id),
       providerName: String(row.provider_name),
       baseUrl: String(row.base_url),
-      apiKey: stringOrNull(row.api_key),
+      apiKey: decryptCredential(row.api_key),
       providerModelId: String(row.provider_model_id),
       modelId: String(row.model_id),
       providerEnabled: boolFromSql(row.provider_enabled),

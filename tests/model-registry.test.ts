@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase, closeDatabase } from "../src/db.ts";
@@ -27,6 +27,19 @@ import {
   RegistryValidationError,
   sanitizeModelMetadata,
 } from "../src/model-registry.ts";
+
+/**
+ * The registry encrypts credentials with a key file under HOME. Isolate HOME
+ * so these tests never touch the developer's real key file.
+ */
+const ISOLATED_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-registry-home-"));
+const ORIGINAL_HOME = process.env.HOME;
+process.env.HOME = ISOLATED_HOME;
+after(() => {
+  if (ORIGINAL_HOME === undefined) delete process.env.HOME;
+  else process.env.HOME = ORIGINAL_HOME;
+  fs.rmSync(ISOLATED_HOME, { recursive: true, force: true });
+});
 
 function tempDb(name: string): { db: DatabaseSync; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `diakosys-registry-`));
@@ -434,6 +447,73 @@ void test("getExecutionStages surfaces the stored snapshot", () => {
       providerModelId: "claude",
       modelId: null,
     });
+  } finally {
+    closeDatabase(db);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------- credential encryption
+
+void test("provider credentials are encrypted at rest and decrypted only at the internal boundary", () => {
+  const { db, dir } = tempDb("registry.db");
+  try {
+    const reg = new ModelRegistry(db, { now: () => 1_000 });
+    const secret = "sk-at-rest-secret-123456";
+    const provider = reg.createProvider({
+      name: "lan",
+      baseUrl: "http://100.111.93.73:8080/v1",
+      apiKey: secret,
+    });
+
+    // The raw SQL row must NOT contain the plaintext.
+    const raw = db
+      .prepare("SELECT api_key FROM model_providers WHERE id = ?")
+      .get(provider.id) as { api_key: string | null };
+    assert.equal(typeof raw.api_key, "string");
+    assert.ok(raw.api_key!.startsWith("enc:v1:"), "stored credential is encrypted, not plaintext");
+    assert.ok(!raw.api_key!.includes(secret), "plaintext never reaches disk");
+
+    // The internal view decrypts for in-process consumers.
+    const row = reg.getProviderRow(provider.id);
+    assert.equal((row as Record<string, unknown>).api_key, secret);
+
+    // Public views still expose only the boolean.
+    const publicView = reg.listProviders()[0];
+    assert.equal(publicView?.hasApiKey, true);
+    assert.ok(!JSON.stringify(reg.listProviders()).includes(secret));
+    assert.ok(!JSON.stringify(reg.getProviderPublic(provider.id)).includes(secret));
+  } finally {
+    closeDatabase(db);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("legacy plaintext rows keep working; a key rewrite encrypts them", () => {
+  const { db, dir } = tempDb("registry.db");
+  try {
+    const reg = new ModelRegistry(db, { now: () => 1_000 });
+    const legacy = "sk-legacy-plaintext-row";
+    const provider = reg.createProvider({
+      name: "legacy",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      apiKey: legacy,
+    });
+    // Simulate a row written before encryption existed.
+    db.prepare("UPDATE model_providers SET api_key = ? WHERE id = ?").run(legacy, provider.id);
+
+    // Legacy passthrough: the internal view returns the plaintext unchanged.
+    const row = reg.getProviderRow(provider.id);
+    assert.equal((row as Record<string, unknown>).api_key, legacy);
+
+    // The next credential write encrypts the row.
+    const updated = reg.updateProvider(provider.id, { apiKey: "sk-rotated-key" });
+    assert.equal(updated.hasApiKey, true);
+    const raw = db
+      .prepare("SELECT api_key FROM model_providers WHERE id = ?")
+      .get(provider.id) as { api_key: string | null };
+    assert.ok(raw.api_key!.startsWith("enc:v1:"), "rewritten credential is encrypted");
+    assert.equal((reg.getProviderRow(provider.id) as Record<string, unknown>).api_key, "sk-rotated-key");
   } finally {
     closeDatabase(db);
     fs.rmSync(dir, { recursive: true, force: true });

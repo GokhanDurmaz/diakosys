@@ -360,3 +360,60 @@ void test("recovery interval defaults to 30s and rejects non-positive values", a
     });
   }
 });
+
+void test("execution policy resolves env > config file > default", async () => {
+  await withUserConfig(
+    JSON.stringify({
+      taskLeaseTtlMs: 5_000,
+      startupTimeoutMs: 9_000,
+      recoveryCheckIntervalMs: 1_500,
+      recoverOnStart: false,
+      discoveryMaxProposals: 7,
+      discoveryMaxAreas: 2,
+      retry: { maxAttempts: 5, baseMs: 250, maxMs: 1_000 },
+    }),
+    async () => {
+      const c = await resolveConfig({ autoDiscover: false });
+      assert.equal(c.taskLeaseTtlMs, 5_000, "saved lease is honored");
+      assert.equal(c.startupTimeoutMs, 9_000);
+      assert.equal(c.recoveryCheckIntervalMs, 1_500);
+      assert.equal(c.recoverOnStart, false);
+      assert.equal(c.discoveryMaxProposals, 7);
+      assert.equal(c.discoveryMaxAreas, 2);
+      assert.deepEqual(c.retry, { maxAttempts: 5, baseMs: 250, maxMs: 1_000 });
+    },
+  );
+
+  // Environment still wins over the saved file; unset env falls back to it.
+  await withUserConfig(
+    JSON.stringify({ taskLeaseTtlMs: 5_000, retry: { maxAttempts: 5, baseMs: 250, maxMs: 1_000 } }),
+    () =>
+      withEnv(
+        {
+          DIAKOSYS_ORCHESTRATOR_LEASE_TTL_MS: "7000",
+          DIAKOSYS_ORCHESTRATOR_RETRY_MAX_ATTEMPTS: "2",
+        },
+        async () => {
+          const c = await resolveConfig({ autoDiscover: false });
+          assert.equal(c.taskLeaseTtlMs, 7_000, "env beats the saved file");
+          assert.equal(c.retry.maxAttempts, 2);
+          assert.equal(c.retry.baseMs, 250, "unset env falls back to the saved file");
+        },
+      ),
+  );
+});
+
+void test("malformed saved execution policy fails explicitly instead of silently defaulting", async () => {
+  await withUserConfig(JSON.stringify({ taskLeaseTtlMs: "abc" }), async () => {
+    await assert.rejects(() => resolveConfig({ autoDiscover: false }), /taskLeaseTtlMs/);
+  });
+  await withUserConfig(
+    JSON.stringify({ retry: { maxAttempts: 3, baseMs: 5_000, maxMs: 1_000 } }),
+    async () => {
+      await assert.rejects(() => resolveConfig({ autoDiscover: false }), /retry\.maxMs/);
+    },
+  );
+  await withUserConfig(JSON.stringify({ recoverOnStart: "yes" }), async () => {
+    await assert.rejects(() => resolveConfig({ autoDiscover: false }), /recoverOnStart/);
+  });
+});

@@ -383,6 +383,69 @@ void describe("POST /api/projects/select-directory", () => {
     }
   });
 
+  void it("refuses to delete a project referenced as a workflow directory, and deletes it once unreferenced", async () => {
+    const selected = fs.mkdtempSync(path.join(os.tmpdir(), "diakosys-selected-"));
+    const harness = await startHarness(() => ({ status: "cancelled" }));
+
+    try {
+      const createProjectResponse = await fetch(`${harness.baseUrl}/api/projects`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Referenced Project", projectDirPath: selected }),
+      });
+      assert.equal(createProjectResponse.status, 201);
+      const project = (await createProjectResponse.json()) as { id: string; name: string };
+
+      const createWorkflowResponse = await fetch(`${harness.baseUrl}/api/workflows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "wf_project_reference",
+          name: "Uses the project",
+          description: "",
+          projectDirectory: selected,
+          stages: [{ id: "st_1", name: "Stage", agentAssignments: [], order: 0 }],
+        }),
+      });
+      assert.equal(createWorkflowResponse.status, 201);
+
+      // A workflow stores the directory path, not the registry id; deletion
+      // must refuse while that path is referenced.
+      const blocked = await fetch(
+        `${harness.baseUrl}/api/projects/${encodeURIComponent(project.id)}`,
+        { method: "DELETE" },
+      );
+      assert.equal(blocked.status, 409);
+      const blockedBody = (await blocked.json()) as { message: string };
+      assert.match(blockedBody.message, /referenced by existing workflows/);
+      assert.match(blockedBody.message, new RegExp(project.name));
+
+      const stillListed = (await (await fetch(`${harness.baseUrl}/api/projects`)).json()) as { id: string }[];
+      assert.deepEqual(stillListed.map((row) => row.id), [project.id]);
+
+      const deleteWorkflow = await fetch(`${harness.baseUrl}/api/workflows/wf_project_reference`, {
+        method: "DELETE",
+      });
+      assert.equal(deleteWorkflow.status, 204);
+
+      const deleted = await fetch(
+        `${harness.baseUrl}/api/projects/${encodeURIComponent(project.id)}`,
+        { method: "DELETE" },
+      );
+      assert.equal(deleted.status, 204);
+      assert.deepEqual(await (await fetch(`${harness.baseUrl}/api/projects`)).json(), []);
+
+      const missing = await fetch(
+        `${harness.baseUrl}/api/projects/${encodeURIComponent(project.id)}`,
+        { method: "DELETE" },
+      );
+      assert.equal(missing.status, 404);
+    } finally {
+      await closeHarness(harness);
+      fs.rmSync(selected, { recursive: true, force: true });
+    }
+  });
+
   void it("keeps registration validation for missing paths and relative traversal", async () => {
     const harness = await startHarness(() => ({ status: "cancelled" }));
 
