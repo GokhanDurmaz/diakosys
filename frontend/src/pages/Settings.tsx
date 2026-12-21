@@ -1,1 +1,157 @@
-import { Link } from 'react-router-dom';import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';import { Badge } from '../components/ui/badge';import { Button } from '../components/ui/button';import { Input } from '../components/ui/input';import { Label } from '../components/ui/label';import { ArrowLeft } from 'lucide-react';export function SettingsPage() {  return (    <div className="space-y-6">      <div className="flex items-center justify-between">        <div>          <h1 className="text-3xl font-bold tracking-tight">Settings</h1>          <p className="text-muted-foreground mt-1">Configure system preferences and options</p>        </div>        <Link to="/overview">          <Button variant="outline">            <ArrowLeft className="mr-2 h-4 w-4" />            Back to Overview          </Button>        </Link>      </div>      <div className="grid gap-6 lg:grid-cols-2">        {/* General Settings */}        <Card>          <CardHeader>            <CardTitle>General</CardTitle>            <CardDescription>Basic application settings</CardDescription>          </CardHeader>          <CardContent className="space-y-4">            <div className="space-y-2">              <Label htmlFor="api-url">API URL</Label>              <Input id="api-url" defaultValue="http://127.0.0.1:3000/api" />              <p className="text-xs text-muted-foreground">                Base URL for API requests              </p>            </div>            <div className="space-y-2">              <Label>Notifications</Label>              <div className="flex items-center gap-2">                <input type="checkbox" id="notifications" defaultChecked className="h-4 w-4 rounded border-gray-300" />                <Label htmlFor="notifications" className="ml-2 cursor-pointer">Enable desktop notifications</Label>              </div>            </div>          </CardContent>        </Card>        {/* About */}        <Card>          <CardHeader>            <CardTitle>About Diakosys</CardTitle>            <CardDescription>Version and license information</CardDescription>          </CardHeader>          <CardContent className="space-y-4">            <div className="rounded-lg bg-muted/50 p-4">              <div className="text-sm">                <div className="font-medium">Version</div>                <div className="text-muted-foreground mt-1">0.1.0</div>                <div className="font-medium mt-3">License</div>                <div className="text-muted-foreground mt-1">MIT</div>                <div className="font-medium mt-3">Build</div>                <div className="text-muted-foreground mt-1">2026-11-24</div>              </div>            </div>            <div className="flex gap-2">              <Button variant="outline" size="sm">                Check for Updates              </Button>              <Button variant="outline" size="sm">                View Documentation              </Button>            </div>          </CardContent>        </Card>        {/* API Configuration */}        <Card>          <CardHeader>            <CardTitle>API Configuration</CardTitle>            <CardDescription>API endpoint and authentication settings</CardDescription>          </CardHeader>          <CardContent className="space-y-4">            <div className="rounded-lg border bg-muted/50 p-4 text-center">              <p className="text-sm text-muted-foreground mb-2">                API integration is active              </p>              <Badge variant="success">Connected</Badge>            </div>            <div className="space-y-2">              <Label htmlFor="polling-interval">Polling Interval (ms)</Label>              <Input id="polling-interval" type="number" defaultValue="30000" />              <p className="text-xs text-muted-foreground">                How often to refresh data from the server              </p>            </div>          </CardContent>        </Card>        {/* Appearance */}        <Card>          <CardHeader>            <CardTitle>Appearance</CardTitle>            <CardDescription>Theme and display preferences</CardDescription>          </CardHeader>          <CardContent className="space-y-4">            <div className="space-y-2">              <Label>Dark Mode</Label>              <div className="flex gap-2">                <Button variant="outline" size="sm" className="flex-1">System Default</Button>                <Button variant="outline" size="sm" className="flex-1">Light</Button>                <Button variant="outline" size="sm" className="flex-1">Dark</Button>              </div>            </div>            <div className="space-y-2">              <Label>Font Size</Label>              <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">                <option>Small</option>                <option selected>Medium</option>                <option>Large</option>              </select>            </div>          </CardContent>        </Card>      </div>    </div>  );}
+import { useRef, type KeyboardEvent } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '../components/ui/card';
+import { useTheme } from '../theme/ThemeProvider';
+import { cn } from '../theme/hooks';
+
+/**
+ * Diakosys persists exactly one application-wide preference: the theme.
+ * `ThemeProvider` stores it under `localStorage["diakosys-theme"]` and applies the
+ * resolved appearance to `<html>`, so this control is the only one on the page that
+ * changes real, persisted state.
+ *
+ * Everything else that looks configurable in this app is owned by a dedicated page —
+ * agents and models on `/agents`, runs on `/workflow` and `/executions` — so no control
+ * for those lives here. The page offers no setting that has no source of truth.
+ */
+type ThemePreference = 'system' | 'light' | 'dark';
+
+interface ThemeOption {
+  value: ThemePreference;
+  label: string;
+  description: string;
+  Icon: typeof Monitor;
+}
+
+const THEME_OPTIONS: ThemeOption[] = [
+  {
+    value: 'system',
+    label: 'System',
+    description: 'Follow the operating system appearance',
+    Icon: Monitor,
+  },
+  {
+    value: 'light',
+    label: 'Light',
+    description: 'Always use the light appearance',
+    Icon: Sun,
+  },
+  {
+    value: 'dark',
+    label: 'Dark',
+    description: 'Always use the dark appearance',
+    Icon: Moon,
+  },
+];
+
+export function SettingsPage() {
+  const { theme, setTheme, resolvedTheme } = useTheme();
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  /**
+   * Radiogroup semantics: arrows move the selection and follow focus, so the
+   * keyboard behaves like the native control this group stands in for.
+   */
+  const selectOption = (index: number) => {
+    const count = THEME_OPTIONS.length;
+    const next = ((index % count) + count) % count;
+    optionRefs.current[next]?.focus();
+    setTheme(THEME_OPTIONS[next].value);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowRight':
+        event.preventDefault();
+        selectOption(index + 1);
+        break;
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        event.preventDefault();
+        selectOption(index - 1);
+        break;
+      case 'Home':
+        event.preventDefault();
+        selectOption(0);
+        break;
+      case 'End':
+        event.preventDefault();
+        selectOption(THEME_OPTIONS.length - 1);
+        break;
+      default:
+        break;
+    }
+  };
+
+  return (
+    <div className="space-y-6" data-testid="settings-page">
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
+        <p className="text-muted-foreground mt-1">
+          Application-wide preferences. Agents, models and executions are managed on their
+          own pages.
+        </p>
+      </div>
+
+      <Card className="max-w-2xl">
+        <CardHeader>
+          <CardTitle>Appearance</CardTitle>
+          <CardDescription data-testid="settings-theme-resolved">
+            Currently rendering the {resolvedTheme} appearance.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div
+            role="radiogroup"
+            aria-label="Theme"
+            data-testid="settings-theme-group"
+            className="grid gap-2 sm:grid-cols-3"
+          >
+            {THEME_OPTIONS.map((option, index) => {
+              const { value, label, description, Icon } = option;
+              const selected = theme === value;
+
+              return (
+                <button
+                  key={value}
+                  ref={(node) => {
+                    optionRefs.current[index] = node;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  tabIndex={selected ? 0 : -1}
+                  data-testid={`settings-theme-option-${value}`}
+                  onClick={() => setTheme(value)}
+                  onKeyDown={(event) => handleKeyDown(event, index)}
+                  className={cn(
+                    'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+                    selected
+                      ? 'border-primary bg-accent/40'
+                      : 'border-input hover:bg-accent/30',
+                  )}
+                >
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {description}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
